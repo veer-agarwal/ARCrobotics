@@ -15,7 +15,6 @@ Testing/
 install_manifest.txt
 compile_commands.json
 Makefile
-*.cmake
 
 # Object and dependency files
 *.o
