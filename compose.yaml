@@ -1,0 +1,10 @@
+services:
+  ros:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: robomaster-nav:humble-dev
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/workspace
