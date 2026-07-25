@@ -1,173 +1,131 @@
-# Viewing Odin1 Data in RViz
+# Inspecting Odin1 Mapping Locally in RViz
 
-RViz is a ROS visualization client. It subscribes to the same topics as any
-other ROS node; it does not perform SLAM or create the map. For this project,
-the Odin continues doing odometry and mapping onboard while RViz renders its
-point clouds, pose, and transform tree.
+RViz is the simplest supported way to inspect Odin mapping while working
+directly at the Jetson. The Odin still performs mapping onboard; RViz only
+subscribes to and renders its ROS topics.
 
-## Current support status
+The project launcher starts the Odin in mapping mode and opens RViz with a
+preconfigured mapping view. You do not need to start a container or configure
+RViz by hand.
 
-The Odin topics and transforms documented below are verified on the real
-device. The repository's container is intentionally headless and does not
-currently install `rviz2`, expose a desktop display, or use host networking.
-The supported remote visualization path is now the scoped
-[Foxglove bridge](FOXGLOVE.md), which does not require ROS on the operator PC.
+## First-time initialization
 
-Remote RViz networking has not yet been implemented or verified in this
-repository. The networking prerequisite below must be completed before
-expecting the workstation to discover the container.
-
-## Why use a separate workstation?
-
-Rendering large point clouds consumes GPU memory, RAM, and display resources
-that the Jetson also needs for perception and navigation. A workstation gives
-the operator a larger display and keeps the robot computer headless. It also
-avoids forwarding X11 or Wayland sockets into the robot container.
-
-Use the same ROS distribution and middleware implementation on both
-computers. ROS does not guarantee communication across ROS distributions or
-different DDS implementations.
-
-## Prerequisites
-
-On the visualization workstation:
-
-1. Use Ubuntu 22.04.
-2. Install ROS 2 Humble Desktop by following the official
-   [Ubuntu package installation guide][humble-install]. The Desktop package
-   includes RViz.
-3. Connect the workstation and Jetson to the same trusted local network.
-   Client isolation or a guest Wi-Fi network can block ROS discovery.
-4. Keep the clocks on both computers synchronized.
-
-On the Jetson:
-
-1. Run the driver container with host networking so DDS can advertise
-   reachable Jetson addresses. Docker bridge addresses are not normally
-   reachable from another computer.
-2. Set the same `ROS_DOMAIN_ID` in the driver container and workstation.
-3. Keep `ROS_LOCALHOST_ONLY=0` on both computers.
-
-Domain ID `42` is a reasonable project default, but it is only a namespace for
-DDS traffic, not a security boundary. ROS nodes with the same domain ID can
-discover each other when the network permits multicast.
-
-The repository does not yet configure these networking values. Add and verify
-them as a separate infrastructure change before treating remote RViz as a
-supported entry point.
-
-## Verify discovery before opening RViz
-
-Start Odin mapping on the Jetson:
+Run these commands in a terminal on the Jetson host, from the graphical
+desktop:
 
 ```bash
-./scripts/run-odin-mapping.sh
+cd ~/Documents/Controls_Odin1_Nav
+./scripts/install-odin-udev.sh
+./scripts/build-image.sh
+./scripts/import-dependencies.sh
+./scripts/build-workspace.sh
 ```
 
-On the workstation, open a new terminal:
+The udev command is a one-time host setup. If it installs the rule while the
+Odin is already connected, unplug and reconnect the Odin before continuing.
+The other commands build the container, import the pinned vendor driver, apply
+the project compatibility patch, and build the ROS workspace.
+
+Repeat the image build only after `docker/Dockerfile` or image dependencies
+change. Repeat the dependency import after the pinned dependency or its patch
+changes. Repeat the workspace build after ROS package code, launch files, or
+configuration changes.
+
+## Start a mapping session
+
+Power and connect the Odin over USB 3, keep it stationary during startup, and
+run on the Jetson host:
 
 ```bash
-source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=42
-export ROS_LOCALHOST_ONLY=0
-ros2 topic list
+cd ~/Documents/Controls_Odin1_Nav
+./scripts/run-odin-rviz.sh
 ```
 
-Do not open RViz until the workstation lists at least:
+Do not first enter the development container. The wrapper starts the container,
+Odin mapping, and RViz together. It must be launched from a Jetson graphical
+desktop terminal because RViz needs the active X11 display.
+
+Wait for the terminal to report:
 
 ```text
-/odin1/cloud_raw
-/odin1/cloud_slam
-/odin1/odometry
-/tf
+Device ready and streams activated
 ```
 
-This command is the important diagnostic boundary: if the topics are missing,
-the problem is ROS discovery or networking, not an RViz display setting.
+RViz should already be open. Move the handheld rig slowly after that message.
+Press `Ctrl+C` in the launch terminal to stop the driver, close RViz, release
+the USB device, and remove the temporary container.
 
-## Configure RViz
+## What the saved view shows
 
-Start RViz from the same workstation terminal so it inherits the ROS
-environment:
+The RViz fixed frame is `odom`, matching the currently verified handheld TF
+tree.
 
-```bash
-rviz2
-```
-
-Make these changes in the RViz window:
-
-1. Under **Global Options**, set **Fixed Frame** to `odom`.
-2. Select **Add**, choose **By display type**, and add **TF**.
-3. Add a **PointCloud2** display.
-4. Set its **Topic** to `/odin1/cloud_slam` while mapping.
-5. If the display reports a quality-of-service mismatch, change its
-   **Reliability Policy** to **Best Effort**.
-6. Add another **PointCloud2** display for `/odin1/cloud_raw` when inspecting
-   the live depth sensor output.
-7. Add an **Odometry** display and select `/odin1/odometry` to show the
-   estimated pose and orientation.
-
-The two point clouds serve different purposes:
-
-- `/odin1/cloud_raw` is the current sensor observation in
+- **Ground Grid** is a stationary scale and orientation reference.
+- **TF Tree** shows the relationship between `odom` and
   `odin1_base_link`.
-- `/odin1/cloud_slam` is the Odin's mapping-mode cloud and should be used to
-  inspect accumulated mapping behavior.
+- **Odin SLAM Cloud** displays `/odin1/cloud_slam` and is enabled by default.
+  Use it to assess the mapping result.
+- **Odin Raw Cloud** displays the current `/odin1/cloud_raw` observation and
+  is disabled by default to reduce rendering load. Select its checkbox in the
+  Displays panel when you need to compare raw sensor data.
+- **Odin Odometry** shows the pose axes from `/odin1/odometry`.
 
-Start with point size around `0.01` metres. If RViz becomes sluggish, disable
-the raw cloud, reduce the SLAM cloud history or decay time, and avoid displaying
-both clouds simultaneously.
+Use the left mouse button to rotate the camera, the middle mouse button to pan,
+and the scroll wheel to zoom. Press `F` while the mouse is over a selected
+object to focus the camera on it.
 
-## What a healthy view should show
+## A useful first mapping test
 
-- The TF display contains `odom` with a moving child
-  `odin1_base_link`.
-- The Odin pose moves through `odom` as the handheld rig moves.
-- The raw cloud moves with the sensor.
-- In mapping mode, the SLAM cloud remains spatially consistent as the rig
-  revisits previously observed areas.
+1. Leave the rig stationary until the device-ready message appears.
+2. Confirm that **Odin SLAM Cloud** has a green **OK** status in the Displays
+   panel.
+3. Walk slowly around a small room while keeping nearby walls and furniture in
+   view.
+4. Return to the starting area and inspect whether previously observed
+   surfaces align rather than appearing as duplicated walls.
+5. Briefly enable **Odin Raw Cloud** if you need to distinguish the current
+   observation from the mapping cloud.
+6. Stop the session with `Ctrl+C`.
 
-The project has not yet defined the final `base_link` or turret mounting
-transform. Use the verified `odom` fixed frame during handheld testing rather
-than inventing a transform that has not been measured.
+This checks the live mapping view only. Saving a map and relocalizing from a
+saved map are separate, not-yet-verified milestones.
 
 ## Troubleshooting
 
-### No Odin topics on the workstation
+### The wrapper says no graphical display is available
 
-- Confirm both terminals use ROS 2 Humble.
-- Compare `echo "$ROS_DOMAIN_ID"` on both computers.
-- Confirm `ROS_LOCALHOST_ONLY` is unset or `0`.
-- Confirm the driver container uses host networking.
-- Check whether the Wi-Fi access point, VPN, or firewall blocks multicast or
-  peer-to-peer UDP traffic.
-- Run `ros2 daemon stop` and then repeat `ros2 topic list` after changing ROS
-  networking variables.
+Run it in a terminal opened from the Jetson desktop. A plain SSH session does
+not normally have access to the Jetson's display.
 
-### Topics exist but the cloud is blank
+### RViz opens but the cloud is blank
 
-- Set RViz's fixed frame to `odom`.
-- Check the PointCloud2 display's status message.
-- Try **Best Effort** reliability.
-- Confirm `/odin1/cloud_slam` is producing data with:
+In the Displays panel:
 
-  ```bash
-  ros2 topic hz /odin1/cloud_slam
-  ```
+1. Confirm **Global Options > Fixed Frame** is `odom`.
+2. Expand **Odin SLAM Cloud** and read its status message.
+3. Confirm its topic is `/odin1/cloud_slam`.
+4. Confirm its reliability policy is **Best Effort**.
+5. Confirm the terminal reported that the Odin was ready.
 
-- Use `./scripts/run-odin-mapping.sh`; the SLAM cloud was not observed in
-  odometry mode.
+Mapping mode is required for the SLAM cloud. The lower-overhead
+`run-odin.sh` odometry command does not produce this stream.
 
-### TF errors
+### RViz becomes sluggish
 
-Confirm that the workstation receives `/tf` and that the driver still
-publishes `odom -> odin1_base_link`:
+Leave **Odin Raw Cloud** disabled, close other GPU-heavy desktop applications,
+and display only the SLAM cloud. RViz is a development diagnostic and is not
+intended to run during the final headless robot workload.
 
-```bash
-ros2 run tf2_ros tf2_echo odom odin1_base_link
-```
+### X11 access and cleanup
 
-A point cloud cannot be rendered in `odom` if RViz cannot obtain the transform
-from the cloud's frame at the message timestamp.
+The wrapper grants the current host user access to the active X11 display
+while the container is running. Its exit handler revokes that access when the
+session ends, including after `Ctrl+C`. It does not grant unrestricted X
+server access.
 
-[humble-install]: https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debians.html
+## Remote visualization
+
+RViz in this guide runs locally on the Jetson. For a separate computer on the
+same trusted network, use the supported
+[Foxglove mapping workflow](FOXGLOVE.md). Direct remote RViz over ROS DDS is
+not currently configured.

@@ -83,6 +83,9 @@ milestone.
 - A read-only Foxglove bridge publishes `/odin1/*`, `/tf`, and `/tf_static`
   through Jetson TCP port `8765` for remote visualization. Client publishing,
   services, parameters, and asset retrieval are disabled.
+- A local RViz mapping launcher is verified on the Jetson's X11 desktop. It
+  renders through NVIDIA OpenGL, subscribes to the SLAM cloud using best-effort
+  QoS, and grants then revokes scoped X11 access for the host user.
 - Map saving and relocalization have not yet been tested. See
   [`../bringup/ODIN1.md`](../bringup/ODIN1.md) for measured results and known
   driver limitations.

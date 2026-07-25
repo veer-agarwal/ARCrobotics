@@ -17,8 +17,8 @@ This is maintained by the Controls Subteam at NYU ARC: Team Ultraviolet.
 - [`docs/decisions`](docs/decisions) contains architecture decision records.
 - [`docs/bringup/ODIN1.md`](docs/bringup/ODIN1.md) documents Odin hardware
   setup, compatibility, and verified results.
-- [`docs/visualization/RVIZ.md`](docs/visualization/RVIZ.md) explains the
-  ROS-native RViz workflow and its currently unimplemented DDS prerequisite.
+- [`docs/visualization/RVIZ.md`](docs/visualization/RVIZ.md) is the supported
+  local Jetson mapping view and troubleshooting guide.
 - [`docs/visualization/FOXGLOVE.md`](docs/visualization/FOXGLOVE.md) is the
   supported quick start for viewing live Odin mapping from another PC.
 
@@ -103,7 +103,23 @@ under the ignored `runtime/maps/` directory. Mapping streams have been
 verified, but map saving and relocalization have not.
 
 See the [RViz visualization guide](docs/visualization/RVIZ.md) for the
-ROS-native workstation architecture and its current networking prerequisite.
+saved display layout and mapping diagnostics.
+
+### Run mapping with local RViz
+
+From a terminal opened on the Jetson graphical desktop:
+
+```bash
+./scripts/run-odin-rviz.sh
+```
+
+This single command starts the container, Odin mapping, and the preconfigured
+RViz view. Do not enter the development container first. Keep the Odin
+stationary until the terminal reports that the device is ready, then move the
+handheld rig slowly. Stop the complete session with `Ctrl+C`.
+
+Follow the [local RViz guide](docs/visualization/RVIZ.md) for first-time
+initialization, interpreting the displays, and troubleshooting.
 
 ### Run mapping with remote Foxglove visualization
 
@@ -127,6 +143,7 @@ troubleshooting the connection.
 
 The ROS 2 image, GPU runtime, USB access, vendor driver build, firmware
 compatibility, project-owned configuration, odometry streams, mapping streams,
-and initial TF output are verified on the Jetson and Odin1. The next hardware
-milestone is to walk a small room-scale loop, save the resulting map, and
-verify relocalization after restarting the device.
+initial TF output, and local GPU-accelerated RViz view are verified on the
+Jetson and Odin1. The next hardware milestone is to walk a small room-scale
+loop, save the resulting map, and verify relocalization after restarting the
+device.

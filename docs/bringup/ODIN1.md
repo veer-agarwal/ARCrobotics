@@ -107,12 +107,11 @@ The SLAM cloud was not observed in mode `0`; it became active after the device
 accepted mapping mode `1`. Map file creation and saved-map relocalization have
 not yet been verified.
 
-To inspect these streams visually, follow the
-[Foxglove mapping guide](../visualization/FOXGLOVE.md). It is the supported
-remote path and does not expose the container's DDS network. The
-[RViz guide](../visualization/RVIZ.md) remains a reference for future
-ROS-native visualization; its remote networking prerequisite is not yet
-implemented.
+To inspect these streams directly on the Jetson, follow the supported
+[local RViz mapping guide](../visualization/RVIZ.md). It starts mapping and a
+preconfigured diagnostic view with one host-side command. For a separate
+computer on the same trusted network, use the
+[Foxglove mapping guide](../visualization/FOXGLOVE.md).
 
 ## Known driver behavior
 
@@ -124,11 +123,11 @@ implemented.
   container user and falls back to the normal scheduler. Core streams still
   met the rates above, so adding broad container privileges is not justified
   at this stage.
-- `Ctrl+C` stops streams, joins publisher threads, and releases USB. After SDK
-  deinitialization, the vendor executable reproducibly reports heap corruption
-  and aborts. The ROS launch process and container still return success. Treat
-  this as an upstream shutdown defect and confirm USB was released before
-  restarting.
+- Earlier `Ctrl+C` tests sometimes stopped all streams and released USB before
+  the vendor executable reported heap corruption during final SDK teardown.
+  The local RViz verification run exited cleanly without reproducing that
+  abort. Treat any future occurrence as an upstream shutdown defect and
+  confirm that USB was released before restarting.
 
 The next bring-up step is to map a small room, deliberately save the onboard
 map, inspect the resulting files outside Git, and then test relocalization
