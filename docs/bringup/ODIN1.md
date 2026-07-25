@@ -107,6 +107,11 @@ The SLAM cloud was not observed in mode `0`; it became active after the device
 accepted mapping mode `1`. Map file creation and saved-map relocalization have
 not yet been verified.
 
+To inspect these streams visually, follow the
+[RViz guide](../visualization/RVIZ.md). Remote ROS discovery is not yet
+configured in the repository, so complete its documented networking
+prerequisite before expecting a workstation to see the topics.
+
 ## Known driver behavior
 
 - The vendor driver ties RGB transport and decoding to `sendrgb`.

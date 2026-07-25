@@ -17,6 +17,8 @@ This is maintained by the Controls Subteam at NYU ARC: Team Ultraviolet.
 - [`docs/decisions`](docs/decisions) contains architecture decision records.
 - [`docs/bringup/ODIN1.md`](docs/bringup/ODIN1.md) documents Odin hardware
   setup, compatibility, and verified results.
+- [`docs/visualization/RVIZ.md`](docs/visualization/RVIZ.md) explains the
+  planned remote RViz workflow and the verified display configuration.
 
 ## Current Development Goals
 
@@ -97,6 +99,10 @@ Keep the Odin stationary while it starts, then run:
 This selects the Odin's onboard mapping mode and stores future map output
 under the ignored `runtime/maps/` directory. Mapping streams have been
 verified, but map saving and relocalization have not.
+
+See the [RViz visualization guide](docs/visualization/RVIZ.md) for the
+recommended workstation architecture, current networking prerequisite, and
+display settings for the raw and SLAM point clouds.
 
 ## Status
 
