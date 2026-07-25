@@ -1,0 +1,6 @@
+repositories:
+  odin_ros_driver:
+    type: git
+    url: https://github.com/manifoldsdk/odin_ros_driver.git
+    # v0.13.0, also pinned by Manifold's Odin-Nav-Stack on 2026-07-21.
+    version: 13aa528b1da581e2168ac858f8b144f0b4438a7a

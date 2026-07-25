@@ -3,9 +3,14 @@ build/
 install/
 log/
 
+# Third-party ROS source is reproduced from ros_ws/dependencies.repos
+/ros_ws/src/odin_ros_driver/
+
 # Editor and operating-system files
 .vscode/
 .idea/
+__pycache__/
+*.py[cod]
 *.swp
 *~
 .DS_Store
@@ -15,4 +20,4 @@ log/
 *.db3
 *.mcap
 *.pcd
-
+*.bin

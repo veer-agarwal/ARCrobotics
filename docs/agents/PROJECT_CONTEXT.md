@@ -3,7 +3,7 @@
 This document records durable facts and current project state. It should help
 an agent become useful without guessing or rediscovering settled context.
 
-Last reviewed: 2026-07-22
+Last reviewed: 2026-07-24
 
 ## People and purpose
 
@@ -25,8 +25,8 @@ asked.
   - Docker Engine and Docker Compose installed
   - NVIDIA Container Toolkit package installed
   - ROS 2 not installed on the host
-- Manifold Tech Odin1 Spatial Memory Module is physically available but is not
-  expected to remain connected during environment setup.
+- Manifold Tech Odin1 Spatial Memory Module is physically connected over
+  USB 3.2.
 
 Host observations can become stale after system updates. Verify them before
 depending on exact versions.
@@ -64,26 +64,31 @@ milestone.
 ## Current repository state
 
 - Git repository uses branch `main` with a GitLab remote.
-- Basic README, ignore rules, and architecture decision records exist.
-- Container work has begun, but the contents and behavior of the developer's
-  Dockerfile must be inspected rather than assumed.
-- No ROS workspace or project-owned ROS package is documented as working yet.
-- No Odin1 hardware test has been recorded.
+- The Ubuntu 22.04 / ROS 2 Humble image builds on ARM64.
+- Docker Compose exposes NVIDIA compute devices and scoped USB access.
+- The ROS workspace contains the project-owned `ultraviolet_odin1_nav`
+  package and a commit-pinned `odin_ros_driver` dependency.
+- Both ROS packages compile, and the project launch/config files install.
+- The Odin is visible from the container and completes a driver version
+  handshake.
+- Firmware `0.8.0` is too old for the pinned driver. The official 0.13.1
+  updater reproducibly fails before commit while starting its required
+  `db.bin` transfer. See
+  [`../bringup/ODIN1.md`](../bringup/ODIN1.md).
 
-## Proposed environment baseline
+## Environment baseline
 
-The current proposal is an Ubuntu 22.04 / ROS 2 Humble container because the
+The project uses an Ubuntu 22.04 / ROS 2 Humble container because the
 Odin1 vendor driver documents that combination. The Jetson host's Ubuntu 24.04
 release would otherwise favor ROS 2 Jazzy.
 
-This remains a proposal until the developer accepts it and a working image is
-verified. See
+The image and container runtime have been verified on the target Jetson. See
 [`../decisions/0002-ros-container-baseline.md`](../decisions/0002-ros-container-baseline.md).
 
 ## Important open questions
 
-- Will the vendor's ARM driver library run correctly in the chosen container
-  on Jetson Linux R39.2?
+- What official patch or intermediate firmware path will upgrade this Odin
+  from firmware `0.8.0` to `0.13.1`?
 - What exact frames and topic names does the installed Odin1 driver version
   publish?
 - How will vendor map files, ROS occupancy maps, and runtime recordings be
@@ -96,4 +101,3 @@ verified. See
 
 Resolve these through small experiments and new decision records rather than
 assumptions.
-

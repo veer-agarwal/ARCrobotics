@@ -1,0 +1,3 @@
+# Allow userspace drivers to communicate with Manifold Tech Odin1 devices.
+# The rule is scoped to the Odin1 USB vendor and product IDs.
+SUBSYSTEM=="usb", ATTR{idVendor}=="2207", ATTR{idProduct}=="0019", MODE="0666"

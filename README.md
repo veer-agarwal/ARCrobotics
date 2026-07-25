@@ -1,6 +1,9 @@
 # Controls Odin1 Nav
 
-This repository will contain the ROS2 enviorment and infra needed for Autonomous Navigation with Nav2. The target hardware is a Jetson Orin Nano Developer Kit (8 GB), as well as a Manifold Tech Odin1 Spatial Memory Module. The Odin1 is an external SLAM module, and is the only suite of sensors that will be used for mapping and localization.
+This repository contains the ROS 2 environment and infrastructure needed for
+autonomous navigation with Nav2. The target hardware is a Jetson Orin Nano
+Developer Kit (8 GB) and a Manifold Tech Odin1 Spatial Memory Module. The
+Odin1 is the only planned sensor suite for mapping and localization.
 
 This is maintained by the Controls Subteam at NYU ARC: Team Ultraviolet.
 
@@ -12,6 +15,8 @@ This is maintained by the Controls Subteam at NYU ARC: Team Ultraviolet.
 - [`docs/agents/WORKING_AGREEMENTS.md`](docs/agents/WORKING_AGREEMENTS.md)
   defines how developers and agents collaborate.
 - [`docs/decisions`](docs/decisions) contains architecture decision records.
+- [`docs/bringup/ODIN1.md`](docs/bringup/ODIN1.md) documents Odin hardware
+  setup, compatibility, and verified results.
 
 ## Current Development Goals
 
@@ -56,4 +61,32 @@ The image only needs to be rebuilt when its Dockerfile or build dependencies
 change. The development container can be started repeatedly from the existing
 image.
 
+### Import and build the ROS workspace
+
+From the repository root on the Jetson host:
+
+```bash
+./scripts/import-dependencies.sh
+./scripts/build-workspace.sh
+```
+
+The import wrapper checks out the exact Manifold driver revision recorded in
+`ros_ws/dependencies.repos`. The build wrapper serializes compilation to keep
+memory usage predictable on the 8 GB Jetson.
+
+### Run the minimal Odin driver
+
+After completing the one-time udev setup described in the
+[Odin1 bring-up guide](docs/bringup/ODIN1.md):
+
+```bash
+./scripts/run-odin.sh
+```
+
 ## Status
+
+The ROS 2 image, GPU runtime, USB access, vendor driver build, and
+project-owned headless launch path are verified. The connected Odin currently
+runs firmware `0.8.0`; its upgrade to the driver-compatible `0.13.1` release
+is blocked by a reproducible pre-commit `db.bin` transfer failure. No ROS
+sensor topics or TF output have been claimed as verified yet.

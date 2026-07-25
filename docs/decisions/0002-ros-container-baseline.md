@@ -1,6 +1,6 @@
 # 0002: Select the ROS 2 container baseline
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-07-22
 
 ## Context
@@ -13,9 +13,9 @@ Installing Humble directly on the host would mismatch its supported Ubuntu
 release. A container can provide the Ubuntu 22.04 userspace expected by the
 vendor without changing the Jetson host.
 
-## Proposed decision
+## Decision
 
-Begin with a single Ubuntu 22.04 / ROS 2 Humble container for the Odin1 driver,
+Use a single Ubuntu 22.04 / ROS 2 Humble container for the Odin1 driver,
 mapping experiments, and visualization tools.
 
 Do not split the system across Humble and Jazzy containers unless a concrete
@@ -30,4 +30,3 @@ requirement makes that added complexity worthwhile.
   configuration.
 - Risk: the Jetson's newer Linux-for-Tegra release still needs to be verified
   with an Ubuntu 22.04 container and the vendor's ARM library.
-

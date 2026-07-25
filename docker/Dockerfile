@@ -6,6 +6,35 @@ ARG USER_GID
 
 SHELL ["/bin/bash", "-c"]
 
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        libavcodec-dev \
+        libavformat-dev \
+        libeigen3-dev \
+        libgtk2.0-dev \
+        libopencv-dev \
+        libpcl-dev \
+        libssl-dev \
+        libswscale-dev \
+        libusb-1.0-0-dev \
+        libyaml-cpp-dev \
+        pkg-config \
+        python3-vcstool \
+        ros-humble-cv-bridge \
+        ros-humble-image-transport \
+        ros-humble-message-filters \
+        ros-humble-pcl-conversions \
+        ros-humble-rosidl-default-generators \
+        ros-humble-tf2-geometry-msgs \
+        ros-humble-visualization-msgs \
+        usbutils \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
     && useradd \
         --uid "${USER_UID}" \
