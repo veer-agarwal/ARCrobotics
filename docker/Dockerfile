@@ -36,6 +36,13 @@ RUN apt-get update \
         usbutils \
     && rm -rf /var/lib/apt/lists/*
 
+# Keep the optional local visualization tool in its own cached layer. RViz
+# renders on the Jetson's X server; it is not required for headless operation.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        ros-humble-rviz2 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
     && useradd \
         --uid "${USER_UID}" \
