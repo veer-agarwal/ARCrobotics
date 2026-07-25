@@ -47,3 +47,15 @@ or firmware packages.
   and a USB 3 connection.
 - A future driver or firmware change must update the pinned manifest and
   supersede this record if it changes the compatibility policy.
+
+## Follow-up outcome
+
+On 2026-07-24, Manifold support provided the required intermediate upgrade
+guidance. The device was successfully brought to the compatible release and
+then verified against the pinned driver. The live handshake reported driver
+`0.13.0`, SoC `0.13.1`, daemon `0.6.1`, SLAM `0.12.1`, kernel `5.10.209`, and
+MCU `1.5.2`.
+
+The earlier failed direct-upgrade attempts remain part of this record because
+they explain why unsupported firmware jumps must not be improvised. The
+compatibility policy and pinned driver decision are unchanged.

@@ -1,58 +1,30 @@
 # Odin1 Bring-up
 
-This guide covers the headless ROS 2 hardware driver only. It does not start
-mapping, Nav2, or robot motion.
+This guide covers headless odometry and handheld mapping with the Odin1. It
+does not start Nav2 or command any robot motion.
 
-## Known compatibility requirement
+## Verified compatibility
 
-The repository pins `odin_ros_driver` `v0.13.0`. Manifold documents that
-driver as supporting Odin firmware `v0.13.1`.
-
-The connected Odin completed a real driver and updater handshake on
-2026-07-24 and reported:
+The repository pins `odin_ros_driver` `v0.13.0` at commit
+`13aa528b1da581e2168ac858f8b144f0b4438a7a`. After a support-assisted
+intermediate firmware upgrade, a live handshake on 2026-07-24 reported:
 
 ```text
-SoC application: 0.8.1
-Installed firmware: 0.8.0
-Daemon: 0.6.0
+ROS driver: 0.13.0
+SoC: 0.13.1
+Daemon: 0.6.1
+SLAM: 0.12.1
+Kernel: 5.10.209
 MCU: 1.5.2
-Kernel: 4.8.0
+USB: 3.2
 ```
 
-Driver `v0.13.0` rejects that firmware before starting data streams.
+The old device could not jump directly from firmware `0.8.0` to `0.13.1`;
+Manifold support was required to provide the correct intermediate path. Do not
+repeat that direct upgrade or improvise a different firmware sequence.
 
-### Firmware 0.13.1 upgrade blocker
-
-The official release archive
-`odin1_firmware_update_pack_0.13.1_20260709_release.zip` was downloaded from
-Manifold's wiki. Its locally calculated SHA-256 is:
-
-```text
-fa14250093d169b112b225fdd2a73dd401c5126d79597f0c3694df7fa6ff6d9a
-```
-
-The bundled manual assigns updater `0.4.9` to devices running firmware
-`0.12.4` or earlier. Two clean attempts with
-`odin1_firmware_update_tool_0.4.9_aarch64`, each following a physical power
-cycle, behaved identically:
-
-1. the updater identified firmware `0.8.0` / SoC `0.8.1`;
-2. the main 0.13.1 image transferred to 100%;
-3. the device rejected the start of the required
-   `/userdata/slam/db.bin` transfer; and
-4. the updater exited before commit and explicitly reported that no change
-   was made.
-
-Updater `0.5.0_aarch64` was also exercised as a version-check diagnostic. It
-correctly refused the device without transferring data because `0.5.0`
-supports only firmware `0.13.0` and later.
-
-Do not repeat either attempt or remove `db.bin` / `feat.yml` from the vendor
-package. Send the complete result to Manifold support and request the patch or
-approved intermediate upgrade path for firmware `0.8.0`.
-
-Firmware packages, updater binaries, device serial numbers, calibration, and
-logs must remain outside Git.
+Firmware packages, updater binaries, device serial numbers, retrieved
+calibration, device logs, and maps must remain outside Git.
 
 ## One-time host setup
 
@@ -81,7 +53,14 @@ and generated colcon directories are intentionally excluded from Git.
 The workspace build is serialized because parallel compilation of the
 PCL-heavy driver can put unnecessary memory pressure on the 8 GB Jetson.
 
-## Start the driver
+The vendor ROS 2 launch API exposes a `config_file` parameter, but its
+executable ignored that parameter and always opened the vendor source-tree
+default. The import wrapper applies
+`ros_ws/patches/odin_ros_driver/0001-honor-ros2-config-file.patch` so the
+project's installed or source-tree configuration is actually used. Patch
+application is idempotent: repeated imports do not apply it twice.
+
+## Start odometry mode
 
 Confirm the Odin is stationary, powered, and connected over USB 3. Then run on
 the Jetson host:
@@ -96,19 +75,54 @@ The project launch file starts only Manifold's `host_sdk_sample` executable
 using odometry mode. It does not start RViz or Manifold's host-side demo
 processors, and it disables recording and device-status logs.
 
-Do not expect this launch to stream data until the firmware blocker above has
-been resolved.
+## Start mapping mode
 
-## Initial verification
-
-With the driver running, open a second host terminal:
+Keep the Odin stationary during startup, then run on the Jetson host:
 
 ```bash
-sudo docker compose exec ros ros2 topic list
+./scripts/run-odin-mapping.sh
 ```
 
-When the development service was started with `compose run`, identify that
-container with `sudo docker ps` and use its name with `sudo docker exec`
-instead. Verify actual topic and frame names from runtime output; do not rely
-solely on Manifold's topic table because published names have changed between
-driver releases.
+This uses the same headless driver with onboard map mode `1`, enables the SLAM
+cloud, and creates the ignored host directory `runtime/maps/` for future map
+output. Once the driver reports that the device is ready, the handheld rig can
+be moved slowly through a small test area.
+
+## Verified ROS interface
+
+The following output was measured from the real device in the container on
+2026-07-24. Rates are approximate and should be treated as a health baseline,
+not a hard API guarantee.
+
+| Topic | Observed mode | Approximate rate | Observed frame contract |
+| --- | --- | ---: | --- |
+| `/odin1/imu` | odometry | 400 Hz | `imu_link` |
+| `/odin1/odometry` | both | 10.2 Hz | `odom` to `odin1_base_link` |
+| `/odin1/odometry_highfreq` | odometry | 400 Hz | high-rate odometry |
+| `/odin1/cloud_raw` | both | 8–10 Hz | `odin1_base_link` |
+| `/odin1/cloud_slam` | mapping | 10.3 Hz | onboard mapping cloud |
+| `/tf` | both | 10.2 Hz | `odom -> odin1_base_link` |
+
+The SLAM cloud was not observed in mode `0`; it became active after the device
+accepted mapping mode `1`. Map file creation and saved-map relocalization have
+not yet been verified.
+
+## Known driver behavior
+
+- The vendor driver ties RGB transport and decoding to `sendrgb`.
+  `sendrgbcompressed=1` does not independently enable a compressed-only
+  stream in this revision. Both RGB flags remain off for low-overhead
+  headless bring-up.
+- The driver cannot obtain real-time scheduling from the current non-root
+  container user and falls back to the normal scheduler. Core streams still
+  met the rates above, so adding broad container privileges is not justified
+  at this stage.
+- `Ctrl+C` stops streams, joins publisher threads, and releases USB. After SDK
+  deinitialization, the vendor executable reproducibly reports heap corruption
+  and aborts. The ROS launch process and container still return success. Treat
+  this as an upstream shutdown defect and confirm USB was released before
+  restarting.
+
+The next bring-up step is to map a small room, deliberately save the onboard
+map, inspect the resulting files outside Git, and then test relocalization
+after a full restart.

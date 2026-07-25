@@ -69,12 +69,20 @@ milestone.
 - The ROS workspace contains the project-owned `ultraviolet_odin1_nav`
   package and a commit-pinned `odin_ros_driver` dependency.
 - Both ROS packages compile, and the project launch/config files install.
-- The Odin is visible from the container and completes a driver version
-  handshake.
-- Firmware `0.8.0` is too old for the pinned driver. The official 0.13.1
-  updater reproducibly fails before commit while starting its required
-  `db.bin` transfer. See
-  [`../bringup/ODIN1.md`](../bringup/ODIN1.md).
+- Manifold support helped complete the required intermediate firmware upgrade.
+  The device now completes a driver handshake with driver `0.13.0`, SoC
+  `0.13.1`, daemon `0.6.1`, SLAM `0.12.1`, kernel `5.10.209`, and MCU `1.5.2`.
+- Odometry mode publishes IMU, odometry, raw point cloud, and TF data.
+- Mapping mode publishes the onboard SLAM cloud in addition to the core
+  streams.
+- The observed dynamic transform is `odom -> odin1_base_link`. Raw point
+  clouds use `odin1_base_link`, and IMU messages use `imu_link`.
+- A small downstream patch makes the vendor ROS 2 executable honor its
+  declared `config_file` parameter. The import wrapper applies it
+  reproducibly.
+- Map saving and relocalization have not yet been tested. See
+  [`../bringup/ODIN1.md`](../bringup/ODIN1.md) for measured results and known
+  driver limitations.
 
 ## Environment baseline
 
@@ -87,12 +95,13 @@ The image and container runtime have been verified on the target Jetson. See
 
 ## Important open questions
 
-- What official patch or intermediate firmware path will upgrade this Odin
-  from firmware `0.8.0` to `0.13.1`?
-- What exact frames and topic names does the installed Odin1 driver version
-  publish?
 - How will vendor map files, ROS occupancy maps, and runtime recordings be
   stored without bloating Git?
+- What files and ROS interfaces does a successful Odin map save produce?
+- Can the Odin relocalize reliably in a saved room-scale map after a full
+  restart?
+- What additional static transforms are required between `imu_link`,
+  `odin1_base_link`, and the future turret body frame?
 - Will RViz run locally on the Jetson, remotely on another workstation, or
   through a containerized display path?
 - What turret yaw measurement and lower-level controller will later convert

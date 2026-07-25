@@ -83,10 +83,25 @@ After completing the one-time udev setup described in the
 ./scripts/run-odin.sh
 ```
 
+This starts the Odin in odometry mode for a low-overhead communication and
+pose check. Stop it with `Ctrl+C`.
+
+### Run handheld mapping
+
+Keep the Odin stationary while it starts, then run:
+
+```bash
+./scripts/run-odin-mapping.sh
+```
+
+This selects the Odin's onboard mapping mode and stores future map output
+under the ignored `runtime/maps/` directory. Mapping streams have been
+verified, but map saving and relocalization have not.
+
 ## Status
 
-The ROS 2 image, GPU runtime, USB access, vendor driver build, and
-project-owned headless launch path are verified. The connected Odin currently
-runs firmware `0.8.0`; its upgrade to the driver-compatible `0.13.1` release
-is blocked by a reproducible pre-commit `db.bin` transfer failure. No ROS
-sensor topics or TF output have been claimed as verified yet.
+The ROS 2 image, GPU runtime, USB access, vendor driver build, firmware
+compatibility, project-owned configuration, odometry streams, mapping streams,
+and initial TF output are verified on the Jetson and Odin1. The next hardware
+milestone is to walk a small room-scale loop, save the resulting map, and
+verify relocalization after restarting the device.
