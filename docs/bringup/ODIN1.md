@@ -108,9 +108,11 @@ accepted mapping mode `1`. Map file creation and saved-map relocalization have
 not yet been verified.
 
 To inspect these streams visually, follow the
-[RViz guide](../visualization/RVIZ.md). Remote ROS discovery is not yet
-configured in the repository, so complete its documented networking
-prerequisite before expecting a workstation to see the topics.
+[Foxglove mapping guide](../visualization/FOXGLOVE.md). It is the supported
+remote path and does not expose the container's DDS network. The
+[RViz guide](../visualization/RVIZ.md) remains a reference for future
+ROS-native visualization; its remote networking prerequisite is not yet
+implemented.
 
 ## Known driver behavior
 

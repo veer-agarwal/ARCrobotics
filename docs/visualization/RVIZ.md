@@ -10,8 +10,8 @@ point clouds, pose, and transform tree.
 The Odin topics and transforms documented below are verified on the real
 device. The repository's container is intentionally headless and does not
 currently install `rviz2`, expose a desktop display, or use host networking.
-Therefore, the preferred design is to run RViz on a separate Ubuntu 22.04
-workstation on the same local network as the Jetson.
+The supported remote visualization path is now the scoped
+[Foxglove bridge](FOXGLOVE.md), which does not require ROS on the operator PC.
 
 Remote RViz networking has not yet been implemented or verified in this
 repository. The networking prerequisite below must be completed before

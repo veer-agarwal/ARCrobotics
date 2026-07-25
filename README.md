@@ -18,7 +18,9 @@ This is maintained by the Controls Subteam at NYU ARC: Team Ultraviolet.
 - [`docs/bringup/ODIN1.md`](docs/bringup/ODIN1.md) documents Odin hardware
   setup, compatibility, and verified results.
 - [`docs/visualization/RVIZ.md`](docs/visualization/RVIZ.md) explains the
-  planned remote RViz workflow and the verified display configuration.
+  ROS-native RViz workflow and its currently unimplemented DDS prerequisite.
+- [`docs/visualization/FOXGLOVE.md`](docs/visualization/FOXGLOVE.md) is the
+  supported quick start for viewing live Odin mapping from another PC.
 
 ## Current Development Goals
 
@@ -101,8 +103,25 @@ under the ignored `runtime/maps/` directory. Mapping streams have been
 verified, but map saving and relocalization have not.
 
 See the [RViz visualization guide](docs/visualization/RVIZ.md) for the
-recommended workstation architecture, current networking prerequisite, and
-display settings for the raw and SLAM point clouds.
+ROS-native workstation architecture and its current networking prerequisite.
+
+### Run mapping with remote Foxglove visualization
+
+Start onboard Odin mapping and the read-only visualization bridge:
+
+```bash
+./scripts/run-odin-foxglove.sh
+```
+
+On a separate PC on the same trusted network, connect Foxglove to:
+
+```text
+ws://JETSON_IP:8765
+```
+
+Follow the [Foxglove mapping guide](docs/visualization/FOXGLOVE.md) for the
+one-time build, finding the Jetson address, configuring the 3D panel, and
+troubleshooting the connection.
 
 ## Status
 

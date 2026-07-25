@@ -80,6 +80,9 @@ milestone.
 - A small downstream patch makes the vendor ROS 2 executable honor its
   declared `config_file` parameter. The import wrapper applies it
   reproducibly.
+- A read-only Foxglove bridge publishes `/odin1/*`, `/tf`, and `/tf_static`
+  through Jetson TCP port `8765` for remote visualization. Client publishing,
+  services, parameters, and asset retrieval are disabled.
 - Map saving and relocalization have not yet been tested. See
   [`../bringup/ODIN1.md`](../bringup/ODIN1.md) for measured results and known
   driver limitations.
@@ -102,8 +105,6 @@ The image and container runtime have been verified on the target Jetson. See
   restart?
 - What additional static transforms are required between `imu_link`,
   `odin1_base_link`, and the future turret body frame?
-- Will RViz run locally on the Jetson, remotely on another workstation, or
-  through a containerized display path?
 - What turret yaw measurement and lower-level controller will later convert
   turret-frame commands into chassis commands?
 - What final conservative collision footprint will Nav2 use?
