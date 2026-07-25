@@ -26,6 +26,7 @@ RUN apt-get update \
         pkg-config \
         python3-vcstool \
         ros-humble-cv-bridge \
+        ros-humble-foxglove-bridge \
         ros-humble-image-transport \
         ros-humble-message-filters \
         ros-humble-pcl-conversions \

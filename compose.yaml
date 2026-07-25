@@ -10,6 +10,10 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     device_cgroup_rules:
       - "c 189:* rmw"
+    ports:
+      # Foxglove WebSocket. The bridge itself is started only by the
+      # Foxglove-specific launch wrapper.
+      - "8765:8765"
     stdin_open: true
     tty: true
     volumes:
