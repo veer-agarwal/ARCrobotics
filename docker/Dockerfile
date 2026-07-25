@@ -26,6 +26,7 @@ RUN apt-get update \
         pkg-config \
         python3-vcstool \
         ros-humble-cv-bridge \
+        ros-humble-foxglove-bridge \
         ros-humble-image-transport \
         ros-humble-message-filters \
         ros-humble-pcl-conversions \
@@ -33,6 +34,13 @@ RUN apt-get update \
         ros-humble-tf2-geometry-msgs \
         ros-humble-visualization-msgs \
         usbutils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Keep the optional local visualization tool in its own cached layer. RViz
+# renders on the Jetson's X server; it is not required for headless operation.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        ros-humble-rviz2 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
