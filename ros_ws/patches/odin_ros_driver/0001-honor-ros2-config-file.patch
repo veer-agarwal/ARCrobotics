@@ -1,0 +1,16 @@
+diff --git a/src/host_sdk_sample.cpp b/src/host_sdk_sample.cpp
+--- a/src/host_sdk_sample.cpp
++++ b/src/host_sdk_sample.cpp
+@@ -2174,0 +2175,5 @@ int main(int argc, char *argv[])
++        node->declare_parameter<std::string>("config_file", "");
++        std::string config_file = node->get_parameter("config_file").as_string();
++        if (config_file.empty()) {
++            config_file = package_path + "/config/control_command.yaml";
++        }
+@@ -2176,0 +2182 @@ int main(int argc, char *argv[])
++        std::string config_file = package_path + "/config/control_command.yaml";
+@@ -2178,2 +2184,2 @@ int main(int argc, char *argv[])
+-        std::string config_dir = package_path + "/config";
+-        std::string config_file = config_dir + "/control_command.yaml";
++        std::string config_dir =
++            std::filesystem::path(config_file).parent_path().string();

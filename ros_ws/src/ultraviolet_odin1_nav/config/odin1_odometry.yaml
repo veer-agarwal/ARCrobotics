@@ -5,8 +5,10 @@ register_keys:
   use_host_ros_time: 0
   streamctrl: 1
 
-  # Keep compressed camera data available without host-side decoding.
-  sendrgbcompressed: 1
+  # The vendor driver currently ties all RGB transport and decoding to
+  # sendrgb, regardless of sendrgbcompressed. Keep both off for this
+  # low-overhead odometry check.
+  sendrgbcompressed: 0
   sendrgb: 0
   sendrgbundistort: 0
 
