@@ -1,34 +1,36 @@
-# New Jetson Bring-up and Redeployment
+# Set Up a New Jetson
 
-This is the complete sequence for reproducing the project on another NVIDIA
-Jetson Orin Nano Developer Kit and for redeploying later code changes. Project
-commands run on the Jetson host from the repository root; do not manually enter
-the ROS container first.
+Use this procedure on a Jetson Orin Nano Developer Kit. Run project commands
+on the Jetson host. Run them from the repository root.
 
-## 1. Provision the Jetson host
+Last review: 2026-07-25.
 
-Install a supported NVIDIA Jetson Linux / JetPack release and complete the
-first-boot user, network, locale, and time configuration. Follow NVIDIA's
-[Jetson Orin Nano quick-start guide][jetson-quick-start] for a newly flashed
-device.
+## 1. Install Jetson Linux
 
-This project was verified on a Jetson Orin Nano Developer Kit with ARM64,
-Ubuntu 24.04, and Jetson Linux R39.2. ROS 2 Humble runs inside the project's
-Ubuntu 22.04 container, not on the host. A future Jetson Linux change should
-be revalidated with preflight and a hardware smoke test before being treated
-as supported.
+Install a supported NVIDIA Jetson Linux release. Complete the first-boot user,
+network, locale, and time setup. Use the NVIDIA
+[Jetson Orin Nano quick-start guide][jetson-quick-start].
 
-Install the small host tools needed before cloning:
+This project works with this host:
+
+- ARM64 Jetson Orin Nano Developer Kit
+- Ubuntu 24.04
+- Jetson Linux R39.2
+
+ROS 2 Humble runs in the Ubuntu 22.04 ROS container. It does not run on the
+host. Test the project again after a Jetson Linux update.
+
+**Host:** Install the tools that you need to clone the project:
 
 ```bash
 sudo apt update
 sudo apt install -y ca-certificates curl git
 ```
 
-## 2. Install Docker and the NVIDIA runtime
+## 2. Install Docker and NVIDIA support
 
-Use NVIDIA's current [Jetson Docker setup guide][jetson-docker]. Its current
-Jetson flow is:
+Use the current NVIDIA [Jetson Docker guide][jetson-docker]. Its current
+procedure uses these host commands:
 
 ```bash
 sudo apt update
@@ -40,12 +42,10 @@ sudo systemctl restart docker
 sudo usermod -aG docker "$USER"
 ```
 
-Log out and back in after changing Docker group membership. Avoid using
-`newgrp` as a permanent substitute for a fresh login shell. Membership in the
-Docker group effectively grants root-level control of the host; add only
-trusted developer accounts.
+Log out. Then log in again. This action updates your Docker group membership.
+The Docker group gives root-level host access. Add only trusted users.
 
-Verify the host tools:
+Verify the installation:
 
 ```bash
 docker version
@@ -53,14 +53,13 @@ docker compose version
 nvidia-ctk --version
 ```
 
-If Docker's install script is inappropriate for the deployment environment,
-use Docker's official [Ubuntu Engine instructions][docker-ubuntu] and install
-the [Compose plugin][docker-compose] instead. The repository requires Compose
-V2 syntax: `docker compose`, not the old `docker-compose` command.
+If you cannot use the Docker install script, use the Docker
+[Ubuntu Engine guide][docker-ubuntu]. Install the
+[Compose plugin][docker-compose]. Use `docker compose`, not `docker-compose`.
 
-## 3. Clone the repository
+## 3. Clone the project
 
-Configure GitLab SSH access for the developer account, then run:
+Set up GitLab SSH access. Then run:
 
 ```bash
 mkdir -p ~/Documents
@@ -70,95 +69,90 @@ git clone git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git \
 cd Controls_Odin1_Nav
 ```
 
-Confirm that the intended deployment branch or commit is checked out:
+Record the branch and commit:
 
 ```bash
 git status --short --branch
 git log -1 --oneline
 ```
 
-Do not deploy an arbitrary moving branch to competition hardware without first
-recording the tested commit.
+Deploy only a branch or commit that the team has tested.
 
-## 4. Initialize the project
+## 4. Set up the project
 
-Run the single setup entry point:
+**Host:** Run:
 
 ```bash
 ./scripts/setup.sh
 ```
 
-It performs, in order:
+The script does these tasks:
 
-1. installs the scoped `2207:0019` Odin USB udev rule;
-2. builds `robomaster-nav:humble-dev` for the host user's UID and GID;
-3. imports the commit-pinned Odin driver;
-4. applies the downstream config-file compatibility patch; and
-5. builds both ROS packages serially for the 8 GB Jetson.
+1. Install the `2207:0019` Odin1 USB rule.
+2. Build `robomaster-nav:humble-dev` for your user ID.
+3. Import the pinned Odin1 driver.
+4. Apply the driver configuration patch.
+5. Build the two ROS packages with one build worker.
 
-The first build downloads the ROS base image and Ubuntu/ROS dependencies and
-will take substantially longer than later cached builds.
+The first build downloads all image dependencies. It takes more time than a
+cached build.
 
-## 5. Connect and check the Odin
+## 5. Connect and check the Odin1
 
-Power the Odin from a stable supply and connect it to a USB 3 port with a
-known-good cable. If it was connected while `setup.sh` installed the udev rule,
-unplug and reconnect it.
+Use stable Odin1 power. Use a good USB 3 cable and port. If the Odin1 was
+connected during setup, disconnect it and connect it again.
 
-Run the passive checklist:
+Run the passive check:
 
 ```bash
 ./scripts/preflight.sh
 ```
 
-Required checks must show zero failures. Firmware recovery archives are
-optional for ordinary mapping, so missing archives are warnings rather than
-failures.
+Correct each `FAIL`. Firmware archives are not necessary for normal mapping.
+Preflight gives a `WARN` if an archive is not present.
 
-When no Odin driver or updater is already running, perform one explicit live
-handshake:
+If no driver or updater is active, run the short hardware probe:
 
 ```bash
 ./scripts/preflight.sh --probe-odin
 ```
 
-This opens the normal odometry driver for at most 25 seconds, verifies that
-streams activate, reports only nonsensitive version lines, then stops and
-removes the temporary container. It never upgrades firmware.
+The probe has a 25-second limit. It checks the driver connection and streams.
+It does not update firmware.
 
-## 6. Run the desired function
+## 6. Start a mode
 
-Headless mapping, suitable over SSH:
+Start headless mapping:
 
 ```bash
 ./scripts/run.sh mapping
 ```
 
-Mapping with local RViz, launched from a Jetson desktop terminal:
+Start mapping and local RViz from a Jetson desktop terminal:
 
 ```bash
 ./scripts/run.sh mapping --visualize
 ```
 
-Minimal hardware/odometry diagnostic:
+Start the odometry diagnostic:
 
 ```bash
 ./scripts/run.sh odometry
 ```
 
-Keep the Odin stationary until `Device ready and streams activated` appears.
-Use `Ctrl+C` to stop the complete session and release USB.
+Keep the Odin1 stationary until the driver reports
+`Device ready and streams activated`. Press `Ctrl+C` to stop the session.
 
-Saved-map relocalization is not yet a supported run mode. When implemented, it
-will load a frozen Odin `.bin` map and verify `map -> odom`; it will not modify
-that saved map through continued SLAM.
+The project does not yet have a map-save or localization command. Manifold
+requires an explicit save request while mapping is active. Stopping the current
+mapping command does not save a map. See the official
+[mapping and localization flow][odin-map-flow].
 
-## Code-change and redeployment workflow
+## Deploy a code change
 
-Stop the running Odin session before updating. Preserve maps and firmware under
-ignored `runtime/`; do not add them to Git.
+Stop the Odin1 session. Keep maps and firmware in ignored `runtime/`.
 
-Start every update with:
+Check your worktree before you pull:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
@@ -166,63 +160,46 @@ git status --short
 git pull --ff-only
 ```
 
-If `git status` reports developer changes, review and commit or deliberately
-stash them before pulling. Do not overwrite them.
+Do not pull over local changes that you do not understand.
 
-Then use the smallest rebuild appropriate to the change:
+Use this table to select the next command:
 
-| What changed | Required action |
+| Changed file | Required action |
 | --- | --- |
-| Markdown documentation only | No container or ROS rebuild |
-| Host scripts under `scripts/` only | No build; run `bash -n scripts/*.sh` and then preflight |
-| Project launch files, YAML/RViz config, `package.xml`, CMake, or ROS source | Run `./scripts/build.sh` |
-| `compose.yaml` only | No image rebuild; run preflight to validate Compose |
-| `docker/Dockerfile` or image packages | Run `./scripts/setup.sh` to rebuild the image and workspace |
-| Odin USB udev rule | Run `./scripts/setup.sh`, then reconnect the Odin |
-| Pinned vendor revision or downstream vendor patch | Follow the change's dedicated migration instructions; do not assume an existing patched checkout can be replaced safely |
-| Odin firmware | This is a separate hardware maintenance operation; follow the firmware guide and Manifold support, never the normal code deployment path |
+| Markdown only | No build |
+| `scripts/` only | Run `bash -n scripts/*.sh`, then preflight |
+| ROS source, launch, YAML, RViz, CMake, or `package.xml` | Run `./scripts/build.sh` |
+| `compose.yaml` only | Run preflight |
+| `docker/Dockerfile` or image packages | Run `./scripts/setup.sh` |
+| USB udev rule | Run setup, then reconnect the Odin1 |
+| Driver pin or driver patch | Use the migration instructions for that change |
+| Odin1 firmware | Use the firmware guide and Manifold support |
 
-For the common ROS-only change, the complete redeploy is:
+For a normal ROS change, run:
 
 ```bash
-git pull --ff-only
 ./scripts/build.sh
 ./scripts/preflight.sh
 ./scripts/preflight.sh --probe-odin
 ./scripts/run.sh mapping --visualize
 ```
 
-For a container dependency change, the complete redeploy is:
+For an image change, replace `build.sh` with `setup.sh`.
 
-```bash
-git pull --ff-only
-./scripts/setup.sh
-# Reconnect the Odin if setup refreshed its active device permissions.
-./scripts/preflight.sh
-./scripts/preflight.sh --probe-odin
-./scripts/run.sh mapping --visualize
-```
+The active probe is optional after a documentation-only change. Use it after a
+driver, image, runtime, or hardware change.
 
-The active probe is recommended after hardware-facing, driver, image, or
-runtime changes. It is optional after documentation-only changes.
+## Persistent files
 
-`build.sh` removes only the generated build and install directories for the
-project-owned `ultraviolet_odin1_nav` package before rebuilding it. This
-prevents deleted launch/config files from surviving as stale symlinks. It does
-not remove vendor source, maps, firmware, or the vendor driver's build output.
-
-## What persists across rebuilds
-
-- The repository is bind-mounted into the disposable container.
-- `ros_ws/build`, `ros_ws/install`, and `ros_ws/log` persist on the host but
-  remain ignored by Git.
-- Imported vendor source is reproduced from `ros_ws/dependencies.repos` and
-  remains ignored by the top-level repository.
-- Maps and firmware under `runtime/` persist on the host and remain ignored.
-- `docker compose run --rm` removes the temporary container, not the image,
-  source tree, maps, or firmware archives.
+- The repository is a bind mount in each temporary container.
+- `ros_ws/build`, `ros_ws/install`, and `ros_ws/log` stay on the host.
+- Imported driver source stays on the host and stays outside the top-level Git
+  repository.
+- Maps and firmware in `runtime/` stay on the host and stay outside Git.
+- `docker compose run --rm` removes the temporary container only.
 
 [jetson-quick-start]: https://docs.nvidia.com/jetson/orin-nano-devkit/user-guide/latest/quick_start.html
 [jetson-docker]: https://docs.nvidia.com/jetson/orin-nano-devkit/user-guide/latest/setup_docker.html
 [docker-ubuntu]: https://docs.docker.com/engine/install/ubuntu/
 [docker-compose]: https://docs.docker.com/compose/install/linux/
+[odin-map-flow]: https://manifoldtechltd.github.io/wiki/odin_series/odin1/6.%20map%20and%20relocalizaiton%20api.html

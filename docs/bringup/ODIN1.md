@@ -1,134 +1,124 @@
-# Odin1 Bring-up
+# Use the Odin1
 
-This guide covers headless odometry and handheld mapping with the Odin1. It
-does not start Nav2 or command any robot motion.
+Use this guide for Odin1 odometry and handheld mapping. These commands do not
+start Nav2 or move a robot.
 
-## Verified compatibility
+## Verified versions
 
-The repository pins `odin_ros_driver` `v0.13.0` at commit
-`13aa528b1da581e2168ac858f8b144f0b4438a7a`. After a support-assisted
-intermediate firmware upgrade, a live handshake on 2026-07-24 reported:
+The project pins `odin_ros_driver` `v0.13.0` at commit
+`13aa528b1da581e2168ac858f8b144f0b4438a7a`.
+
+A hardware test on 2026-07-24 reported:
 
 ```text
 ROS driver: 0.13.0
-SoC: 0.13.1
-Daemon: 0.6.1
-SLAM: 0.12.1
-Kernel: 5.10.209
-MCU: 1.5.2
-USB: 3.2
+SoC:        0.13.1
+Daemon:     0.6.1
+SLAM:       0.12.1
+Kernel:     5.10.209
+MCU:        1.5.2
+USB:        3.2
 ```
 
-The old device could not jump directly from firmware `0.8.0` to `0.13.1`;
-Manifold support was required to provide the correct intermediate path. Do not
-repeat that direct upgrade or improvise a different firmware sequence.
+The original module could not update directly from `0.8.0` to `0.13.1`.
+Manifold support supplied an intermediate update. Do not invent a firmware
+sequence. Use the [firmware guide](../firmware/ODIN1_UPGRADE.md).
 
-Firmware packages, updater binaries, device serial numbers, retrieved
-calibration, device logs, and maps must remain outside Git.
+Keep firmware, calibration, serial numbers, logs, recordings, and maps outside
+Git.
 
-## First-time setup
+Manifold documents slight point-cloud noise and inaccurate NTP time in firmware
+`0.13.1`. This project has not measured these conditions. Validate device time
+before you use it for sensor fusion or Nav2.
 
-Run on the Jetson host:
+## Set up the Odin1
+
+**Host:** Run:
 
 ```bash
 ./scripts/setup.sh
 ```
 
-The setup script installs a udev rule granting userspace access only to USB
-device `2207:0019`, builds the container image, imports the pinned vendor
-driver, applies the compatibility patch, and builds the ROS workspace.
-Disconnect and reconnect the Odin if it was attached during setup.
+Setup installs the USB rule, builds the image, imports the driver, applies the
+driver patch, and builds the workspace. Reconnect the Odin1 after setup.
 
-Imported vendor source and generated colcon directories are intentionally
-excluded from Git.
-
-After reconnecting the device, verify the complete environment and passive
-USB connection:
+Then run:
 
 ```bash
 ./scripts/preflight.sh
 ```
 
-Add `--probe-odin` only when no driver session is already running and a brief
-live firmware/stream handshake is desired.
+Use `--probe-odin` only when no other driver or updater is active.
 
-The workspace build is serialized because parallel compilation of the
-PCL-heavy driver can put unnecessary memory pressure on the 8 GB Jetson.
+The build uses one worker. This limit reduces memory use on the 8 GB Jetson.
 
-The vendor ROS 2 launch API exposes a `config_file` parameter, but its
-executable ignored that parameter and always opened the vendor source-tree
-default. The setup script applies
-`ros_ws/patches/odin_ros_driver/0001-honor-ros2-config-file.patch` so the
-project's installed or source-tree configuration is actually used. Patch
-application is idempotent: repeated imports do not apply it twice.
+The vendor executable originally ignored its `config_file` parameter. Setup
+applies this patch:
+
+```text
+ros_ws/patches/odin_ros_driver/0001-honor-ros2-config-file.patch
+```
+
+Setup does not apply the patch a second time.
 
 ## Start odometry mode
 
-Confirm the Odin is stationary, powered, and connected over USB 3. Then run on
-the Jetson host:
+Keep the Odin1 stationary. Then run on the host:
 
 ```bash
 ./scripts/run.sh odometry
 ```
 
-Stop the foreground driver with `Ctrl+C`.
-
-The project launch file starts only Manifold's `host_sdk_sample` executable
-using odometry mode. It does not start RViz or Manifold's host-side demo
-processors, and it disables recording and device-status logs.
+Press `Ctrl+C` to stop the driver. This mode disables recording, logs, RGB
+data, RViz, and vendor demo processors.
 
 ## Start mapping mode
 
-Keep the Odin stationary during startup, then run on the Jetson host:
+Keep the Odin1 stationary. Then run on the host:
 
 ```bash
 ./scripts/run.sh mapping
 ```
 
-This uses the same headless driver with onboard map mode `1`, enables the SLAM
-cloud, and creates the ignored host directory `runtime/maps/` for future map
-output. Once the driver reports that the device is ready, the handheld rig can
-be moved slowly through a small test area.
+This command sets Odin1 map mode `1`. It enables the SLAM cloud and creates
+`runtime/maps/`. Move the rig slowly after the ready message.
+
+To include RViz, use:
+
+```bash
+./scripts/run.sh mapping --visualize
+```
+
+Read the [RViz guide](../visualization/RVIZ.md) for display checks.
 
 ## Verified ROS interface
 
-The following output was measured from the real device in the container on
-2026-07-24. Rates are approximate and should be treated as a health baseline,
-not a hard API guarantee.
+The team measured this interface on 2026-07-24. Rates are approximate.
 
-| Topic | Observed mode | Approximate rate | Observed frame contract |
+| Topic | Mode | Rate | Frame data |
 | --- | --- | ---: | --- |
 | `/odin1/imu` | odometry | 400 Hz | `imu_link` |
 | `/odin1/odometry` | both | 10.2 Hz | `odom` to `odin1_base_link` |
-| `/odin1/odometry_highfreq` | odometry | 400 Hz | high-rate odometry |
-| `/odin1/cloud_raw` | both | 8–10 Hz | `odin1_base_link` |
-| `/odin1/cloud_slam` | mapping | 10.3 Hz | onboard mapping cloud |
+| `/odin1/odometry_highfreq` | odometry | 400 Hz | High-rate odometry |
+| `/odin1/cloud_raw` | both | 8 to 10 Hz | `odin1_base_link` |
+| `/odin1/cloud_slam` | mapping | 10.3 Hz | On-device SLAM cloud |
 | `/tf` | both | 10.2 Hz | `odom -> odin1_base_link` |
 
-The SLAM cloud was not observed in mode `0`; it became active after the device
-accepted mapping mode `1`. Map file creation and saved-map relocalization have
-not yet been verified.
+Mode `0` did not publish the SLAM cloud. Mode `1` published it. The project has
+not tested map save or saved-map localization.
 
-For the recommended mapping workflow with a local diagnostic view, use
-`./scripts/run.sh mapping --visualize` and follow the
-[local RViz mapping guide](../visualization/RVIZ.md).
+## Known driver limits
 
-## Known driver behavior
+- `sendrgbcompressed=1` does not start compressed RGB by itself. The driver
+  also requires `sendrgb`. The project keeps both values off.
+- The non-root container cannot use real-time scheduling. The driver uses the
+  normal scheduler. The measured stream rates were stable.
+- `Ctrl+C` stops the streams and releases USB. During final shutdown, the
+  vendor executable can report heap corruption. A clean exit can also occur.
+  Confirm that USB is free before you restart the driver.
+- Stopping mapping does not save a map. The project must send a save request
+  while mapping is active. It must then wait for the `.bin` transfer. This
+  command is not implemented.
 
-- The vendor driver ties RGB transport and decoding to `sendrgb`.
-  `sendrgbcompressed=1` does not independently enable a compressed-only
-  stream in this revision. Both RGB flags remain off for low-overhead
-  headless bring-up.
-- The driver cannot obtain real-time scheduling from the current non-root
-  container user and falls back to the normal scheduler. Core streams still
-  met the rates above, so adding broad container privileges is not justified
-  at this stage.
-- `Ctrl+C` stops all streams and releases USB, but the vendor executable may
-  then report heap corruption during final SDK teardown. Both clean exits and
-  this post-release abort have been observed, including the latter during the
-  unified `mapping --visualize` verification. Treat it as an upstream shutdown
-  defect and confirm that USB was released before restarting.
-
-The next bring-up step is to map a small room, deliberately save the onboard
-map, inspect the resulting files outside Git, and then test relocalization
-after a full restart.
+The next task is to implement map save. Then test localization with the saved
+map after a full restart.

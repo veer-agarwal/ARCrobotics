@@ -1,4 +1,4 @@
-# 0006: Retire the remote visualization bridge
+# 0006: Remove Remote Visualization
 
 - Status: accepted
 - Date: 2026-07-25
@@ -6,28 +6,20 @@
 
 ## Context
 
-The remote WebSocket visualization path was harder for the developer to
-interpret and troubleshoot than local RViz. Maintaining it added another ROS
-package, launch file, public TCP port, operating mode, and long user guide
-without contributing to the immediate handheld mapping and relocalization
-milestone.
-
-The project needs one mapping workflow with visualization available when
-requested, not separate headless and visualization products.
+The WebSocket view was difficult to use. It also added a ROS package, launch
+file, network port, run mode, and guide. These items did not help the current
+mapping milestone.
 
 ## Decision
 
-Remove the remote visualization bridge, dependency, launch file, TCP port,
-runtime mode, and user guide.
+Remove the remote bridge and its files. Use one mapping command.
 
-Expose mapping through `scripts/run.sh mapping`. Accept `--visualize` on that
-same command to start the saved local RViz view. Keep headless mapping as the
-default so it remains usable over SSH and during resource-constrained tests.
+- `./scripts/run.sh mapping` starts headless mapping.
+- `./scripts/run.sh mapping --visualize` also starts local RViz.
 
-## Consequences
+## Effects
 
-- Mapping has one entry point and one ROS launch description.
-- No visualization service listens on a Jetson network port.
-- Local visualization requires an active X11 desktop on the Jetson.
-- A future remote-observability requirement needs a new decision based on a
-  concrete operator workflow and security model.
+- Mapping has one entry point.
+- The Jetson does not publish a visualization port.
+- Local RViz needs the Jetson X11 desktop.
+- A future remote view needs a new workflow and security decision.

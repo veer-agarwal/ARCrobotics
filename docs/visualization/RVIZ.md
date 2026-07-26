@@ -1,118 +1,98 @@
-# Inspecting Odin1 Mapping Locally in RViz
+# View Odin1 Mapping in RViz
 
-RViz is the simplest supported way to inspect Odin mapping while working
-directly at the Jetson. The Odin still performs mapping onboard; RViz only
-subscribes to and renders its ROS topics.
+RViz shows the live Odin1 map on the Jetson. The Odin1 builds the map. RViz
+only displays ROS topics.
 
-The project launcher starts the Odin in mapping mode and opens RViz with a
-preconfigured mapping view. You do not need to start a container or configure
-RViz by hand.
+Last hardware test: 2026-07-25.
 
-## First-time initialization
+## First setup
 
-Run these commands in a terminal on the Jetson host, from the graphical
-desktop:
+Open a terminal on the Jetson desktop. Run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
 ./scripts/setup.sh
 ```
 
-This single command installs the Odin USB rule, builds the image, imports and
-patches the pinned vendor driver, and builds the workspace. If the Odin was
-already connected, unplug and reconnect it before continuing.
+Reconnect the Odin1 if it was connected during setup.
 
-## Start a mapping session
+## Start the view
 
-Power and connect the Odin over USB 3, keep it stationary during startup, and
-run on the Jetson host:
+Power the Odin1. Connect it with USB 3. Keep it stationary. Then run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
 ./scripts/run.sh mapping --visualize
 ```
 
-Do not first enter the development container. The wrapper starts the container,
-Odin mapping, and RViz together. It must be launched from a Jetson graphical
-desktop terminal because RViz needs the active X11 display.
+Do not enter the ROS container first. The script starts the container, driver,
+mapping mode, and RViz.
 
-Wait for the terminal to report:
+Wait for this message:
 
 ```text
 Device ready and streams activated
 ```
 
-RViz should already be open. Move the handheld rig slowly after that message.
-Press `Ctrl+C` in the launch terminal to stop the driver, close RViz, release
-the USB device, and remove the temporary container.
+Move the rig slowly after this message. Press `Ctrl+C` in the terminal to stop
+RViz and the driver.
 
-## What the saved view shows
+The driver releases USB before it exits. The driver can then report a heap
+error during final shutdown. This is a known vendor defect. Read the
+[Odin1 guide](../bringup/ODIN1.md) for details.
 
-The RViz fixed frame is `odom`, matching the currently verified handheld TF
-tree.
+## RViz displays
 
-- **Ground Grid** is a stationary scale and orientation reference.
-- **TF Tree** shows the relationship between `odom` and
-  `odin1_base_link`.
-- **Odin SLAM Cloud** displays `/odin1/cloud_slam` and is enabled by default.
-  Use it to assess the mapping result.
-- **Odin Raw Cloud** displays the current `/odin1/cloud_raw` observation and
-  is disabled by default to reduce rendering load. Select its checkbox in the
-  Displays panel when you need to compare raw sensor data.
-- **Odin Odometry** shows the pose axes from `/odin1/odometry`.
+RViz uses `odom` as its fixed frame.
 
-Use the left mouse button to rotate the camera, the middle mouse button to pan,
-and the scroll wheel to zoom. Press `F` while the mouse is over a selected
-object to focus the camera on it.
+- **Ground Grid:** Shows scale and orientation.
+- **TF Tree:** Shows `odom` and `odin1_base_link`.
+- **Odin SLAM Cloud:** Shows `/odin1/cloud_slam`. It is on by default.
+- **Odin Raw Cloud:** Shows `/odin1/cloud_raw`. It is off by default.
+- **Odin Odometry:** Shows `/odin1/odometry` pose axes.
 
-## A useful first mapping test
+Use the left mouse button to rotate the view. Use the middle button to move the
+view. Use the wheel to zoom. Select an object and press `F` to focus on it.
 
-1. Leave the rig stationary until the device-ready message appears.
-2. Confirm that **Odin SLAM Cloud** has a green **OK** status in the Displays
-   panel.
-3. Walk slowly around a small room while keeping nearby walls and furniture in
-   view.
-4. Return to the starting area and inspect whether previously observed
-   surfaces align rather than appearing as duplicated walls.
-5. Briefly enable **Odin Raw Cloud** if you need to distinguish the current
-   observation from the mapping cloud.
-6. Stop the session with `Ctrl+C`.
+## First mapping check
 
-This checks the live mapping view only. Saving a map and relocalizing from a
-saved map are separate, not-yet-verified milestones.
+1. Keep the rig stationary until the ready message appears.
+2. Make sure **Odin SLAM Cloud** has a green **OK** status.
+3. Walk slowly around a small room.
+4. Keep walls and furniture in the sensor view.
+5. Return to the start area.
+6. Look for duplicate or misaligned surfaces.
+7. Turn on **Odin Raw Cloud** only if you need a comparison.
+8. Press `Ctrl+C` to stop the session.
 
-## Troubleshooting
+This procedure checks the live map only. It does not save the map.
 
-### The wrapper says no graphical display is available
+## Fault isolation
 
-Run it in a terminal opened from the Jetson desktop. A plain SSH session does
-not normally have access to the Jetson's display.
+### The script reports no display
 
-### RViz opens but the cloud is blank
+Run the command in a terminal on the Jetson desktop. A normal SSH session does
+not have access to the Jetson display.
 
-In the Displays panel:
+### RViz does not show the SLAM cloud
 
-1. Confirm **Global Options > Fixed Frame** is `odom`.
-2. Expand **Odin SLAM Cloud** and read its status message.
-3. Confirm its topic is `/odin1/cloud_slam`.
-4. Confirm its reliability policy is **Best Effort**.
-5. Confirm the terminal reported that the Odin was ready.
+Check these RViz values:
 
-Mapping mode is required for the SLAM cloud. The lower-overhead
-`./scripts/run.sh odometry` command does not produce this stream.
+1. Set **Global Options > Fixed Frame** to `odom`.
+2. Set the SLAM cloud topic to `/odin1/cloud_slam`.
+3. Set its reliability to **Best Effort**.
+4. Make sure the driver printed the ready message.
 
-### RViz becomes sluggish
+Use mapping mode. Odometry mode does not publish the SLAM cloud.
 
-Leave **Odin Raw Cloud** disabled, close other GPU-heavy desktop applications,
-and display only the SLAM cloud. RViz is a development diagnostic and is not
-intended to run during the final headless robot workload.
+### RViz is slow
 
-### X11 access and cleanup
+Turn off **Odin Raw Cloud**. Close other GPU applications. Use RViz only for
+development tests. Do not use it in the final headless robot process.
 
-The wrapper grants the current host user access to the active X11 display
-while the container is running. Its exit handler revokes that access when the
-session ends, including after `Ctrl+C`. It does not grant unrestricted X
-server access.
+### X11 access
 
-RViz in this guide runs locally on the Jetson. Direct remote RViz over ROS DDS
-is not currently configured.
+The script gives the current host user temporary access to X11. It removes the
+access when the command stops. It does not give unrestricted X11 access.
+
+The project does not configure remote RViz or remote ROS DDS.

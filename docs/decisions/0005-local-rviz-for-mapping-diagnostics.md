@@ -1,41 +1,35 @@
-# 0005: Support local RViz for mapping diagnostics
+# 0005: Use Local RViz for Mapping Tests
 
 - Status: accepted
 - Date: 2026-07-24
 
 ## Context
 
-Remote visualization adds unnecessary complexity while learning ROS and
-diagnosing the first room-scale Odin maps. The Jetson is currently operated
-with a local X11 desktop and its NVIDIA container runtime can expose the
-graphics libraries and devices RViz needs.
+Remote visualization was difficult to diagnose. The Jetson has an X11 desktop.
+Its container runtime can supply the NVIDIA graphics devices to RViz.
 
-The immediate milestone needs an easy way to compare the Odin SLAM cloud, raw
-cloud, odometry, and TF tree. This is a development workflow rather than the
-eventual headless competition runtime.
+The first mapping tests need a clear view of the SLAM cloud, raw cloud,
+odometry, and TF.
 
 ## Decision
 
-Install ROS 2 Humble RViz in the development image and provide one project
-launcher that starts Odin mapping and RViz in the same ROS graph.
+Install RViz in the ROS image. Store one project RViz configuration.
 
-Store a project-owned RViz layout with `odom` as the fixed frame, the SLAM
-cloud enabled using best-effort QoS, the raw cloud disabled by default, and TF
-and odometry displays enabled.
+Use `odom` as the fixed frame. Show TF, odometry, and the best-effort SLAM
+cloud. Keep the raw cloud off by default.
 
-Launch RViz through a host-side wrapper that passes the active X11 socket,
-enables the NVIDIA graphics/display driver capabilities, grants X access only
-to the current local user, and revokes that access when the command exits.
+The host script supplies X11 and NVIDIA display access. It gives access only to
+the current user. It removes the access when the command stops.
 
-## Consequences
+## Effects
 
-- A developer at the Jetson can start mapping and its diagnostic view with one
-  command and does not need to understand container display forwarding first.
-- RViz sees the same in-container ROS graph as the Odin driver, so no DDS
-  network configuration is required.
-- The image is larger because it includes RViz and its graphical dependencies.
-- Rendering point clouds consumes Jetson GPU and memory resources. This
-  launcher is for bring-up and diagnosis, not the final headless navigation
-  runtime.
-- The wrapper requires an active Jetson X11 desktop. It does not support plain
-  SSH or Wayland-only sessions.
+- One command starts mapping and RViz.
+- RViz uses the same ROS graph as the driver.
+- The image is larger.
+- RViz uses Jetson GPU and memory.
+- Local RViz needs an X11 desktop. It does not work in a normal SSH session.
+
+## Current command
+
+Use `./scripts/run.sh mapping --visualize`. Use
+`./scripts/run.sh mapping` for headless operation.
