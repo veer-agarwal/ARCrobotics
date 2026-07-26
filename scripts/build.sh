@@ -5,6 +5,11 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 docker_command=(docker)
 
+if ! command -v docker >/dev/null 2>&1; then
+    echo "Docker is not installed or is not available on PATH."
+    exit 1
+fi
+
 if ! docker info >/dev/null 2>&1; then
     docker_command=(sudo docker)
 fi
