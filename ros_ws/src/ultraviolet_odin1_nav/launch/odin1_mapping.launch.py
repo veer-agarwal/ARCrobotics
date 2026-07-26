@@ -1,8 +1,9 @@
-"""Start Odin1 mapping and the project mapping view in RViz."""
+"""Start Odin1 mapping with an optional local RViz view."""
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -16,13 +17,19 @@ def generate_launch_description():
     rviz_config = os.path.join(package_share, "config", "odin1_mapping.rviz")
 
     config_file = LaunchConfiguration("config_file")
+    visualize = LaunchConfiguration("visualize")
 
     return LaunchDescription(
         [
             DeclareLaunchArgument(
                 "config_file",
                 default_value=default_config,
-                description="Absolute path to an Odin1 control configuration.",
+                description="Absolute path to an Odin1 mapping configuration.",
+            ),
+            DeclareLaunchArgument(
+                "visualize",
+                default_value="false",
+                description="Start the project RViz mapping view.",
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(odin_launch),
@@ -34,6 +41,7 @@ def generate_launch_description():
                 name="odin1_mapping_rviz",
                 output="screen",
                 arguments=["-d", rviz_config],
+                condition=IfCondition(visualize),
             ),
         ]
     )

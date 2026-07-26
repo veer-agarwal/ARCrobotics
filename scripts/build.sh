@@ -18,9 +18,22 @@ cd "${repo_root}"
 "${docker_command[@]}" compose run --rm ros bash -lc \
     "cd /workspace/ros_ws \
     && source /opt/ros/humble/setup.bash \
+    && if [[ -d build/ultraviolet_odin1_nav ]]; then \
+        rm -r -- build/ultraviolet_odin1_nav; \
+    fi \
+    && if [[ -d install/ultraviolet_odin1_nav ]]; then \
+        rm -r -- install/ultraviolet_odin1_nav; \
+    fi \
     && export CMAKE_BUILD_PARALLEL_LEVEL=1 \
     && colcon build \
+        --packages-select odin_ros_driver \
         --executor sequential \
         --parallel-workers 1 \
         --symlink-install \
-        --cmake-args -DBUILD_SYSTEM=ROS2"
+        --cmake-args -DBUILD_SYSTEM=ROS2 \
+    && source install/setup.bash \
+    && colcon build \
+        --packages-select ultraviolet_odin1_nav \
+        --executor sequential \
+        --parallel-workers 1 \
+        --symlink-install"
