@@ -202,6 +202,10 @@ not include a full Odin1 power cycle.
 - `Ctrl+C` stops the streams and releases USB. During final shutdown, the
   vendor executable can report heap corruption. A clean exit can also occur.
   Confirm that USB is free before you restart the driver.
+- A 2026-07-25 test ended with a host USB disconnect and no automatic
+  re-enumeration. The kernel log did not give a cause. If preflight reports
+  that `2207:0019` is absent after shutdown, power-cycle the Odin1, reconnect
+  USB, and run preflight again.
 - Stopping mapping does not save a map. Run `save-map.sh` while mapping is
   active and wait for the `.bin` and `.pcd` results.
 

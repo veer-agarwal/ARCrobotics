@@ -108,6 +108,11 @@ mode also publishes the SLAM cloud.
 The observed dynamic transform is `odom -> odin1_base_link`. Raw clouds use
 `odin1_base_link`. IMU messages use `imu_link`.
 
+One 2026-07-25 shutdown test caused the Odin1 USB device to disappear from the
+host. The kernel reported only a USB disconnect. Power-cycle and reconnect the
+Odin1 if preflight cannot find `2207:0019` after a driver shutdown. The cause
+is not established.
+
 Manifold documents slight point-cloud noise and inaccurate NTP time in firmware
 `0.13.1`. This project has not measured these two conditions.
 
