@@ -83,6 +83,10 @@ Use this command after a change to ROS source, launch files, or configuration:
 Use `./scripts/setup.sh` after a Dockerfile or image dependency change. A
 driver pin or driver patch change needs separate migration instructions.
 
+The Docker image installs Nav2 from the ROS 2 Humble package repository. The
+setup script builds that image. Run scripts do not install packages or change
+the image.
+
 ## Public scripts
 
 - `setup.sh`: Set up the complete project environment.
@@ -106,5 +110,7 @@ start the Odin1.
 ## Current status
 
 The container, GPU runtime, USB access, driver, firmware, odometry, mapping
-streams, TF, and local RViz work on the target hardware. The next test must
-save an Odin1 map and use that map for localization after a restart.
+streams, TF, local RViz, and Nav2 packages work on the target hardware. An
+initial Nav2 parameter file exists, but no project command starts Nav2. The
+next test must save an Odin1 map and use that map for localization after a
+restart.

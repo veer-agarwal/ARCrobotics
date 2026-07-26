@@ -62,7 +62,9 @@ future work.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
 - The container includes the released ROS 2 Humble Nav2 packages.
-- Nav2 launch files and robot-specific parameters do not exist yet.
+- An initial Nav2 parameter file uses the observed Odin1 frames and topics.
+- A project Nav2 launch file does not exist yet.
+- The Nav2 robot radius and velocity limits are provisional and untested.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
 
