@@ -26,18 +26,14 @@ network-specific check.
 
 ## One-time setup on the Jetson
 
-From the repository root, build the updated image and workspace:
+From the repository root, initialize the complete environment:
 
 ```bash
-./scripts/build-image.sh
-./scripts/import-dependencies.sh
-./scripts/build-workspace.sh
+./scripts/setup.sh
 ```
 
-The image build installs the ROS 2 Humble Foxglove bridge. The workspace build
-installs the project launch file that starts mapping and the bridge together.
-You only need to rebuild after pulling changes that affect the image or ROS
-workspace.
+The image includes the ROS 2 Humble Foxglove bridge. The workspace contains
+the project launch file that starts mapping and the bridge together.
 
 ## Start mapping and streaming
 
@@ -45,7 +41,7 @@ Make sure the Odin is powered, stationary, and connected over USB 3. From the
 repository root on the Jetson, run:
 
 ```bash
-./scripts/run-odin-foxglove.sh
+./scripts/run.sh foxglove
 ```
 
 This one command:

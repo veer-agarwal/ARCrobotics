@@ -26,36 +26,28 @@ repeat that direct upgrade or improvise a different firmware sequence.
 Firmware packages, updater binaries, device serial numbers, retrieved
 calibration, device logs, and maps must remain outside Git.
 
-## One-time host setup
+## First-time setup
 
 Run on the Jetson host:
 
 ```bash
-./scripts/install-odin-udev.sh
+./scripts/setup.sh
 ```
 
-The rule grants userspace access only to USB device `2207:0019`. Disconnect
-and reconnect the Odin if the existing device node does not pick up the rule.
+The setup script installs a udev rule granting userspace access only to USB
+device `2207:0019`, builds the container image, imports the pinned vendor
+driver, applies the compatibility patch, and builds the ROS workspace.
+Disconnect and reconnect the Odin if it was attached during setup.
 
-## Reproduce the workspace
-
-Run on the Jetson host:
-
-```bash
-./scripts/build-image.sh
-./scripts/import-dependencies.sh
-./scripts/build-workspace.sh
-```
-
-The dependency manifest pins the exact vendor revision. Imported vendor source
-and generated colcon directories are intentionally excluded from Git.
+Imported vendor source and generated colcon directories are intentionally
+excluded from Git.
 
 The workspace build is serialized because parallel compilation of the
 PCL-heavy driver can put unnecessary memory pressure on the 8 GB Jetson.
 
 The vendor ROS 2 launch API exposes a `config_file` parameter, but its
 executable ignored that parameter and always opened the vendor source-tree
-default. The import wrapper applies
+default. The setup script applies
 `ros_ws/patches/odin_ros_driver/0001-honor-ros2-config-file.patch` so the
 project's installed or source-tree configuration is actually used. Patch
 application is idempotent: repeated imports do not apply it twice.
@@ -66,7 +58,7 @@ Confirm the Odin is stationary, powered, and connected over USB 3. Then run on
 the Jetson host:
 
 ```bash
-./scripts/run-odin.sh
+./scripts/run.sh odometry
 ```
 
 Stop the foreground driver with `Ctrl+C`.
@@ -80,7 +72,7 @@ processors, and it disables recording and device-status logs.
 Keep the Odin stationary during startup, then run on the Jetson host:
 
 ```bash
-./scripts/run-odin-mapping.sh
+./scripts/run.sh mapping
 ```
 
 This uses the same headless driver with onboard map mode `1`, enables the SLAM
@@ -107,10 +99,10 @@ The SLAM cloud was not observed in mode `0`; it became active after the device
 accepted mapping mode `1`. Map file creation and saved-map relocalization have
 not yet been verified.
 
-To inspect these streams directly on the Jetson, follow the supported
-[local RViz mapping guide](../visualization/RVIZ.md). It starts mapping and a
-preconfigured diagnostic view with one host-side command. For a separate
-computer on the same trusted network, use the
+For the recommended mapping workflow with a local diagnostic view, use
+`./scripts/run.sh rviz` and follow the
+[local RViz mapping guide](../visualization/RVIZ.md). For a separate computer
+on the same trusted network, use `./scripts/run.sh foxglove` and follow the
 [Foxglove mapping guide](../visualization/FOXGLOVE.md).
 
 ## Known driver behavior

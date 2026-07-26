@@ -15,21 +15,12 @@ desktop:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/install-odin-udev.sh
-./scripts/build-image.sh
-./scripts/import-dependencies.sh
-./scripts/build-workspace.sh
+./scripts/setup.sh
 ```
 
-The udev command is a one-time host setup. If it installs the rule while the
-Odin is already connected, unplug and reconnect the Odin before continuing.
-The other commands build the container, import the pinned vendor driver, apply
-the project compatibility patch, and build the ROS workspace.
-
-Repeat the image build only after `docker/Dockerfile` or image dependencies
-change. Repeat the dependency import after the pinned dependency or its patch
-changes. Repeat the workspace build after ROS package code, launch files, or
-configuration changes.
+This single command installs the Odin USB rule, builds the image, imports and
+patches the pinned vendor driver, and builds the workspace. If the Odin was
+already connected, unplug and reconnect it before continuing.
 
 ## Start a mapping session
 
@@ -38,7 +29,7 @@ run on the Jetson host:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/run-odin-rviz.sh
+./scripts/run.sh rviz
 ```
 
 Do not first enter the development container. The wrapper starts the container,
@@ -108,7 +99,7 @@ In the Displays panel:
 5. Confirm the terminal reported that the Odin was ready.
 
 Mapping mode is required for the SLAM cloud. The lower-overhead
-`run-odin.sh` odometry command does not produce this stream.
+`./scripts/run.sh odometry` command does not produce this stream.
 
 ### RViz becomes sluggish
 

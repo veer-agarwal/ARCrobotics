@@ -3,7 +3,7 @@
 This document records durable facts and current project state. It should help
 an agent become useful without guessing or rediscovering settled context.
 
-Last reviewed: 2026-07-24
+Last reviewed: 2026-07-25
 
 ## People and purpose
 
@@ -78,7 +78,7 @@ milestone.
 - The observed dynamic transform is `odom -> odin1_base_link`. Raw point
   clouds use `odin1_base_link`, and IMU messages use `imu_link`.
 - A small downstream patch makes the vendor ROS 2 executable honor its
-  declared `config_file` parameter. The import wrapper applies it
+  declared `config_file` parameter. The setup script applies it
   reproducibly.
 - A read-only Foxglove bridge publishes `/odin1/*`, `/tf`, and `/tf_static`
   through Jetson TCP port `8765` for remote visualization. Client publishing,
@@ -86,6 +86,9 @@ milestone.
 - A local RViz mapping launcher is verified on the Jetson's X11 desktop. It
   renders through NVIDIA OpenGL, subscribes to the SLAM cloud using best-effort
   QoS, and grants then revokes scoped X11 access for the host user.
+- The public host-side interface is deliberately limited to `scripts/setup.sh`,
+  `scripts/build.sh`, and `scripts/run.sh <mode>`. Supported run modes are
+  `rviz`, `foxglove`, `mapping`, and `odometry`.
 - Map saving and relocalization have not yet been tested. See
   [`../bringup/ODIN1.md`](../bringup/ODIN1.md) for measured results and known
   driver limitations.
