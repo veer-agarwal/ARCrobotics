@@ -24,6 +24,7 @@ mode="$1"
 option="${2:-}"
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 docker_command=(docker)
+mapping_container_name="ultraviolet-odin1-mapping"
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "Docker is not installed or is not available on PATH."
@@ -53,6 +54,7 @@ trap cleanup_display_access EXIT
 
 case "${mode}" in
     mapping)
+        compose_arguments+=(--name "${mapping_container_name}")
         visualize="false"
         if [[ -n "${option}" && "${option}" != "--visualize" ]]; then
             echo "Unknown mapping option: ${option}"

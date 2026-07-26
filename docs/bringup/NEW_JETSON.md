@@ -143,9 +143,15 @@ Start the odometry diagnostic:
 Keep the Odin1 stationary until the driver reports
 `Device ready and streams activated`. Press `Ctrl+C` to stop the session.
 
-The project does not yet have a map-save or localization command. Manifold
-requires an explicit save request while mapping is active. Stopping the current
-mapping command does not save a map. See the official
+To save a map, keep mapping open. In a second host terminal, run:
+
+```bash
+./scripts/save-map.sh test_room
+```
+
+Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. Stopping
+mapping before this command completes does not save the map. The project does
+not yet have a saved-map localization command. See the official
 [mapping and localization flow][odin-map-flow].
 
 ## Deploy a code change

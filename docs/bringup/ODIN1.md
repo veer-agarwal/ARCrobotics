@@ -91,6 +91,36 @@ To include RViz, use:
 
 Read the [RViz guide](../visualization/RVIZ.md) for display checks.
 
+## Save an Odin map
+
+Keep the mapping command open. From a second Jetson host terminal, run:
+
+```bash
+./scripts/save-map.sh test_room
+```
+
+The name must contain only lowercase letters, numbers, hyphens, and
+underscores. The command refuses to overwrite an existing map.
+
+The save command sends `save_map=1` to the driver in the active mapping
+container. The driver generates the map on the Odin1 and transfers it to the
+Jetson. Keep the mapping command and Odin1 connected during this operation.
+The driver allows up to 120 seconds for generation. The project command allows
+an additional 15 seconds for startup and file handling.
+
+Wait for this result:
+
+```text
+Map transfer completed.
+Odin map: .../runtime/maps/test_room/odin_map.bin
+```
+
+Then stop mapping with `Ctrl+C`. The output directory also contains
+`metadata.yaml`. Both files are runtime data and stay outside Git.
+
+This operation saves the proprietary Odin localization map. It does not create
+the PGM and YAML occupancy map that Nav2 needs.
+
 ## Verified ROS interface
 
 The team measured this interface on 2026-07-24. Rates are approximate.
@@ -117,8 +147,8 @@ not tested map save or saved-map localization.
   vendor executable can report heap corruption. A clean exit can also occur.
   Confirm that USB is free before you restart the driver.
 - Stopping mapping does not save a map. The project must send a save request
-  while mapping is active. It must then wait for the `.bin` transfer. This
-  command is not implemented.
+  while mapping is active and wait for the `.bin` transfer.
 
-The next task is to implement map save. Then test localization with the saved
-map after a full restart.
+The map-save workflow is implemented but has not completed a hardware test.
+The next task is to test it. Then test localization with the saved map after a
+full restart.

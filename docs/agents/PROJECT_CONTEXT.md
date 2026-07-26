@@ -57,7 +57,8 @@ future work.
 - `odin_ros_driver` is a pinned third-party package.
 - Both packages build.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
-- The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, and `run.sh`.
+- The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`, and
+  `save-map.sh`.
 - The run modes are `mapping`, `mapping --visualize`, and `odometry`.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
@@ -65,6 +66,10 @@ future work.
 - An initial Nav2 parameter file uses the observed Odin1 frames and topics.
 - A project Nav2 launch file does not exist yet.
 - The Nav2 robot radius and velocity limits are provisional and untested.
+- Mapping uses the fixed container name `ultraviolet-odin1-mapping` so the host
+  save command can reach the driver's container-local command file.
+- Named Odin maps use `runtime/maps/<name>/odin_map.bin`. The save workflow is
+  implemented but has not completed a hardware test.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
 
@@ -103,7 +108,8 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 
 ## Open questions
 
-- How will the project store Odin1 maps and ROS occupancy maps?
+- How will the project generate and store ROS occupancy maps with each Odin
+  map?
 - Which files and ROS interfaces does a successful map save produce?
 - Does localization work after a full restart?
 - Which static transforms connect `imu_link`, `odin1_base_link`, and the turret?

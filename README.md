@@ -69,8 +69,20 @@ Start the odometry diagnostic:
 Keep the Odin1 stationary during startup. Move it only after the driver says
 `Device ready and streams activated`. Press `Ctrl+C` to stop the session.
 
-The project does not yet save maps or start saved-map localization. For RViz
-help, read the [RViz guide](docs/visualization/RVIZ.md).
+To save the active mapping session, keep mapping open. Run this command from a
+second host terminal:
+
+```bash
+./scripts/save-map.sh test_room
+```
+
+Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. The command
+does not overwrite an existing map. It stores the Odin map at
+`runtime/maps/test_room/odin_map.bin`.
+
+The project does not yet start saved-map localization or create a Nav2
+occupancy map. For RViz help, read the
+[RViz guide](docs/visualization/RVIZ.md).
 
 ## Rebuild after a change
 
@@ -93,6 +105,7 @@ the image.
 - `preflight.sh`: Check the environment and the Odin1.
 - `build.sh`: Build the ROS workspace.
 - `run.sh`: Start `mapping`, `mapping --visualize`, or `odometry`.
+- `save-map.sh`: Save the active mapping session with a unique name.
 
 Run `./scripts/run.sh` with no mode to show its help. This action does not
 start the Odin1.
@@ -111,6 +124,6 @@ start the Odin1.
 
 The container, GPU runtime, USB access, driver, firmware, odometry, mapping
 streams, TF, local RViz, and Nav2 packages work on the target hardware. An
-initial Nav2 parameter file exists, but no project command starts Nav2. The
-next test must save an Odin1 map and use that map for localization after a
-restart.
+initial Nav2 parameter file and an unverified Odin map-save command exist. No
+project command starts saved-map localization or Nav2. The next hardware test
+must save an Odin1 map and use that map for localization after a restart.
