@@ -50,7 +50,7 @@ future work.
 ## Current repository state
 
 - The GitLab integration branch is `main`.
-- Current workflow work is on `visualization-support`.
+- Current workflow work is on `nav2-scaffolding`.
 - The ROS 2 Humble image builds on ARM64.
 - Compose supplies NVIDIA devices and Odin1 USB access.
 - `ultraviolet_odin1_nav` is the project ROS package.
@@ -61,6 +61,8 @@ future work.
 - The run modes are `mapping`, `mapping --visualize`, and `odometry`.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
+- The container includes the released ROS 2 Humble Nav2 packages.
+- Nav2 launch files and robot-specific parameters do not exist yet.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
 

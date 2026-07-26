@@ -28,6 +28,8 @@ RUN apt-get update \
         ros-humble-cv-bridge \
         ros-humble-image-transport \
         ros-humble-message-filters \
+        ros-humble-navigation2 \
+        ros-humble-nav2-bringup \
         ros-humble-pcl-conversions \
         ros-humble-rosidl-default-generators \
         ros-humble-tf2-geometry-msgs \
