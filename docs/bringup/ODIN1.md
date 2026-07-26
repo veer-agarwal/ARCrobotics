@@ -42,6 +42,16 @@ Disconnect and reconnect the Odin if it was attached during setup.
 Imported vendor source and generated colcon directories are intentionally
 excluded from Git.
 
+After reconnecting the device, verify the complete environment and passive
+USB connection:
+
+```bash
+./scripts/preflight.sh
+```
+
+Add `--probe-odin` only when no driver session is already running and a brief
+live firmware/stream handshake is desired.
+
 The workspace build is serialized because parallel compilation of the
 PCL-heavy driver can put unnecessary memory pressure on the 8 GB Jetson.
 
@@ -100,10 +110,8 @@ accepted mapping mode `1`. Map file creation and saved-map relocalization have
 not yet been verified.
 
 For the recommended mapping workflow with a local diagnostic view, use
-`./scripts/run.sh rviz` and follow the
-[local RViz mapping guide](../visualization/RVIZ.md). For a separate computer
-on the same trusted network, use `./scripts/run.sh foxglove` and follow the
-[Foxglove mapping guide](../visualization/FOXGLOVE.md).
+`./scripts/run.sh mapping --visualize` and follow the
+[local RViz mapping guide](../visualization/RVIZ.md).
 
 ## Known driver behavior
 
@@ -115,11 +123,11 @@ on the same trusted network, use `./scripts/run.sh foxglove` and follow the
   container user and falls back to the normal scheduler. Core streams still
   met the rates above, so adding broad container privileges is not justified
   at this stage.
-- Earlier `Ctrl+C` tests sometimes stopped all streams and released USB before
-  the vendor executable reported heap corruption during final SDK teardown.
-  The local RViz verification run exited cleanly without reproducing that
-  abort. Treat any future occurrence as an upstream shutdown defect and
-  confirm that USB was released before restarting.
+- `Ctrl+C` stops all streams and releases USB, but the vendor executable may
+  then report heap corruption during final SDK teardown. Both clean exits and
+  this post-release abort have been observed, including the latter during the
+  unified `mapping --visualize` verification. Treat it as an upstream shutdown
+  defect and confirm that USB was released before restarting.
 
 The next bring-up step is to map a small room, deliberately save the onboard
 map, inspect the resulting files outside Git, and then test relocalization

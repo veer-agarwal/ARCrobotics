@@ -5,11 +5,10 @@
 
 ## Context
 
-The remote Foxglove bridge remains useful for monitoring from another
-computer, but its panel and connection model add unnecessary complexity while
-learning ROS and diagnosing the first room-scale Odin maps. The Jetson is
-currently operated with a local X11 desktop and its NVIDIA container runtime
-can expose the graphics libraries and devices RViz needs.
+Remote visualization adds unnecessary complexity while learning ROS and
+diagnosing the first room-scale Odin maps. The Jetson is currently operated
+with a local X11 desktop and its NVIDIA container runtime can expose the
+graphics libraries and devices RViz needs.
 
 The immediate milestone needs an easy way to compare the Odin SLAM cloud, raw
 cloud, odometry, and TF tree. This is a development workflow rather than the
@@ -40,5 +39,3 @@ to the current local user, and revokes that access when the command exits.
   runtime.
 - The wrapper requires an active Jetson X11 desktop. It does not support plain
   SSH or Wayland-only sessions.
-- The Foxglove decision remains unchanged for visualization from another
-  computer.

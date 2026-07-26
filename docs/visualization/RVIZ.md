@@ -29,7 +29,7 @@ run on the Jetson host:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/run.sh rviz
+./scripts/run.sh mapping --visualize
 ```
 
 Do not first enter the development container. The wrapper starts the container,
@@ -114,9 +114,5 @@ while the container is running. Its exit handler revokes that access when the
 session ends, including after `Ctrl+C`. It does not grant unrestricted X
 server access.
 
-## Remote visualization
-
-RViz in this guide runs locally on the Jetson. For a separate computer on the
-same trusted network, use the supported
-[Foxglove mapping workflow](FOXGLOVE.md). Direct remote RViz over ROS DDS is
-not currently configured.
+RViz in this guide runs locally on the Jetson. Direct remote RViz over ROS DDS
+is not currently configured.

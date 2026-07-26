@@ -80,15 +80,18 @@ milestone.
 - A small downstream patch makes the vendor ROS 2 executable honor its
   declared `config_file` parameter. The setup script applies it
   reproducibly.
-- A read-only Foxglove bridge publishes `/odin1/*`, `/tf`, and `/tf_static`
-  through Jetson TCP port `8765` for remote visualization. Client publishing,
-  services, parameters, and asset retrieval are disabled.
 - A local RViz mapping launcher is verified on the Jetson's X11 desktop. It
   renders through NVIDIA OpenGL, subscribes to the SLAM cloud using best-effort
   QoS, and grants then revokes scoped X11 access for the host user.
 - The public host-side interface is deliberately limited to `scripts/setup.sh`,
-  `scripts/build.sh`, and `scripts/run.sh <mode>`. Supported run modes are
-  `rviz`, `foxglove`, `mapping`, and `odometry`.
+  `scripts/preflight.sh`, `scripts/build.sh`, and `scripts/run.sh`. Supported
+  run modes are `mapping [--visualize]` and `odometry`.
+- Passive preflight and its explicit active Odin probe are verified on the
+  target Jetson. The probe confirms the USB 3 link, compatible version
+  handshake, and stream activation without changing firmware.
+- Official `0.11.9` intermediate and `0.13.1` final firmware archives are
+  staged only in ignored `runtime/firmware/`; preflight validates their local
+  SHA-256 checksums. Firmware binaries remain outside Git.
 - Map saving and relocalization have not yet been tested. See
   [`../bringup/ODIN1.md`](../bringup/ODIN1.md) for measured results and known
   driver limitations.

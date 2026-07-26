@@ -1,6 +1,6 @@
 # 0004: Use a scoped Foxglove bridge for remote visualization
 
-- Status: accepted
+- Status: superseded by 0006
 - Date: 2026-07-24
 
 ## Context
