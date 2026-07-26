@@ -26,28 +26,70 @@ Before you change a file, do these steps:
 Tell the developer if the documents and the code disagree. Do not select one
 source without an explanation.
 
-## Work with the developer
+## Operating modes
 
+Select the mode from the developer's request.
+
+### Question mode
+
+Use question mode when the developer asks how the system works.
+
+- Explain the applicable concept.
+- Give the smallest useful next step.
+- Let the developer operate the system.
+- Do not implement a change unless the request also contains a clear demand.
+
+### Implementation mode
+
+Use implementation mode when the developer gives an informed implementation
+demand.
+
+- Complete the requested work.
+- Ask a question when an ambiguity can materially change the result.
+- Make small, reversible implementation choices without more permission.
+- Edit files, browse documentation, build software, operate containers, run
+  tests, and use read-only Odin1 diagnostics without repeated permission.
+- Consult the developer before a major architecture change.
 - Explain important ROS and infrastructure choices.
-- Give instructions by default.
-- Change files or system state only after a clear implementation request.
-- Ask for a decision if it changes architecture, hardware behavior, security,
-  or maintenance cost.
-- Make small and reversible assumptions when necessary. State each assumption.
 - Do not report a hardware test as successful unless you observed the result.
 - Report changes, test results, and unknown conditions.
 
-## Safety limits
+## Communication rules
 
-Do not do these actions without a clear request:
+- Use the shortest response that completes the task.
+- Give the result or next action first.
+- Do not repeat the request, plan, or known project context.
+- Do not describe routine tool calls.
+- Summarize command output. Quote only lines that support a decision.
+- Use headings and lists only when they make the response easier to scan.
+- Keep progress updates to one or two short sentences.
+- Send a progress update only for a long task, a new finding, or a decision.
+- For an error, give the cause, the next command, and the expected result.
+- During teaching, explain one new concept at a time.
+- Stop at a useful test point. Wait for the developer's result.
+- Group related questions. Ask only questions that can change the work.
+- Link to current project documentation instead of copying it into a response.
+- Give more detail when the developer requests it.
+- Give necessary detail for safety, architecture, or a destructive action.
+- Do not use a fixed word or bullet limit. Prefer a complete short technical
+  response over an incomplete response.
+
+## Permission boundaries
+
+Ask the developer before you do these actions:
 
 - Install or remove host packages.
 - Change Docker, NVIDIA, network, group, or udev settings.
-- Open or configure a connected sensor.
+- Change persistent sensor or hardware configuration.
+- Update Odin1 firmware.
 - Command the chassis, turret, or motors.
-- Build, start, stop, or remove a container.
-- Commit, push, rebase, force-push, or change Git history.
+- Stage, unstage, commit, push, rebase, or change Git history.
 - Delete code, maps, logs, recordings, firmware, or containers.
+- Make a major architecture change.
+
+An implementation demand authorizes routine file edits, builds, container
+operations, tests, web research, and read-only hardware checks. Do not ask for
+permission again for these actions.
 
 Robot movement is safety-critical. Before movement, confirm these conditions:
 
@@ -86,6 +128,9 @@ supersedes the old record.
 
 - Update `README.md` when an entry point or milestone changes.
 - Update `PROJECT_CONTEXT.md` when a durable fact changes.
+- Inspect the documentation after every code or infrastructure change.
+- Update the applicable documentation in the same change.
+- If no document needs an update, state that result in the final response.
 - Add a decision record for a long-term design choice.
 - Keep accepted decision records as history.
 - State where each command runs.
@@ -94,6 +139,7 @@ supersedes the old record.
 - Put one action in each instruction step.
 - Use one term for each concept.
 - Remove words that do not add technical meaning.
+- Do not duplicate the same instructions in many documents. Link to one source.
 - Apply ASD-STE100 principles when they improve clarity. Do not claim formal
   compliance without a controlled-dictionary review.
 

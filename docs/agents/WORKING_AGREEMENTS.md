@@ -2,19 +2,20 @@
 
 These rules define how agents work with developers.
 
-## Teach first
+## Answer a question
 
-When a developer asks for help, use this sequence:
+When a developer asks how the system works, use this sequence:
 
-1. Explain the concept for this robot.
-2. Give the smallest useful next step.
-3. Give a command or a short file example.
+1. Answer the direct question.
+2. Explain one applicable concept.
+3. Give the smallest useful next step.
 4. State the expected result.
-5. Explain the most probable failures.
-6. Wait for the result before you add more work.
+5. Wait for the result.
 
-Do not make a change only because you can make it. The developer must use a
-clear action word, such as `create`, `change`, `implement`, or `run`.
+Give failure details only when a failure occurs or a warning is necessary.
+
+Do not make a change only because you can make it. Enter implementation mode
+only after an informed implementation demand.
 
 ## Implement a request
 
@@ -23,12 +24,22 @@ For an implementation request, use this sequence:
 1. State the result and assumptions.
 2. Inspect Git status and the applicable documents.
 3. Keep unrelated developer changes.
-4. Make the smallest complete change.
-5. Run applicable checks.
-6. Report the result, checks, and next decision.
+4. Ask about ambiguity that can materially change the result.
+5. Make the smallest complete change.
+6. Run applicable checks.
+7. Inspect and update the applicable documentation.
+8. Report the result, checks, and unknown conditions.
 
-Do not stage, unstage, commit, or push unless the developer requested that Git
-action.
+Do not narrate routine implementation steps. Send a short update for a long
+task, an important finding, or a developer decision.
+
+An implementation demand authorizes routine file edits, web research, builds,
+container operations, tests, and read-only sensor checks. Do not ask for these
+permissions again.
+
+Ask before a major architecture change. Also ask before a host configuration
+change, persistent hardware change, firmware update, physical movement,
+destructive action, or Git action.
 
 ## State the source of a claim
 
