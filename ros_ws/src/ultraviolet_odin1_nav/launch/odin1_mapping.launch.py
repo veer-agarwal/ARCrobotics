@@ -17,6 +17,7 @@ def generate_launch_description():
     rviz_config = os.path.join(package_share, "config", "odin1_mapping.rviz")
 
     config_file = LaunchConfiguration("config_file")
+    cloud_output = LaunchConfiguration("cloud_output")
     visualize = LaunchConfiguration("visualize")
 
     return LaunchDescription(
@@ -27,6 +28,10 @@ def generate_launch_description():
                 description="Absolute path to an Odin1 mapping configuration.",
             ),
             DeclareLaunchArgument(
+                "cloud_output",
+                description="Absolute path for the voxel-filtered mapping PCD.",
+            ),
+            DeclareLaunchArgument(
                 "visualize",
                 default_value="false",
                 description="Start the project RViz mapping view.",
@@ -34,6 +39,13 @@ def generate_launch_description():
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(odin_launch),
                 launch_arguments={"config_file": config_file}.items(),
+            ),
+            Node(
+                package="ultraviolet_odin1_nav",
+                executable="map_cloud_recorder.py",
+                name="map_cloud_recorder",
+                output="screen",
+                parameters=[{"output_path": cloud_output}],
             ),
             Node(
                 package="rviz2",

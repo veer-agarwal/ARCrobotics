@@ -1,8 +1,8 @@
 # Controls Odin1 Nav
 
 This project provides ROS 2 software for an NVIDIA Jetson Orin Nano and a
-Manifold Tech Odin1. It supports Odin1 odometry, mapping, and local RViz.
-Saved-map localization and Nav2 are future work.
+Manifold Tech Odin1. It supports Odin1 odometry, mapping, map saving, saved-map
+localization, and local RViz. Nav2 motion is future work.
 
 The NYU ARC Controls Subteam maintains this project for Team Ultraviolet.
 
@@ -20,14 +20,9 @@ Toolkit. For a new Jetson, use the [new Jetson guide](docs/bringup/NEW_JETSON.md
 ./scripts/setup.sh
 ```
 
-This command does these tasks:
-
-1. Install the Odin1 USB permission rule.
-2. Build the ROS image for your user ID.
-3. Import and patch the pinned Odin1 driver.
-4. Build the ROS workspace.
-
-Reconnect the Odin1 if it was connected during setup.
+This command installs the Odin1 USB rule, builds the ROS image, imports the
+pinned driver, applies its patch, and builds the ROS workspace. Reconnect the
+Odin1 if it was connected during setup.
 
 ### 2. Do the preflight check
 
@@ -46,43 +41,66 @@ driver connection, use:
 
 This probe does not change the firmware.
 
-### 3. Start a mode
+### 3. Make and save a map
 
-Start headless mapping:
-
-```bash
-./scripts/run.sh mapping
-```
-
-Start mapping and local RViz from a Jetson desktop terminal:
+Choose the map name before you start. Start headless mapping:
 
 ```bash
-./scripts/run.sh mapping --visualize
+./scripts/run.sh mapping test_room
 ```
 
-Start the odometry diagnostic:
+Start mapping with local RViz from a Jetson desktop terminal:
 
 ```bash
-./scripts/run.sh odometry
+./scripts/run.sh mapping test_room --visualize
 ```
 
-Keep the Odin1 stationary during startup. Move it only after the driver says
-`Device ready and streams activated`. Press `Ctrl+C` to stop the session.
+Keep the Odin1 stationary during startup. Move it slowly after the driver says
+`Device ready and streams activated`.
 
-To save the active mapping session, keep mapping open. Run this command from a
-second host terminal:
+Keep mapping open. In a second host terminal, run:
 
 ```bash
 ./scripts/save-map.sh test_room
 ```
 
-Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. The command
-does not overwrite an existing map. It stores the Odin map at
-`runtime/maps/test_room/odin_map.bin`.
+Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. The save
+command stores these ignored runtime files:
 
-The project does not yet start saved-map localization or create a Nav2
-occupancy map. For RViz help, read the
-[RViz guide](docs/visualization/RVIZ.md).
+- `runtime/maps/test_room/odin_map.bin`: proprietary Odin localization map
+- `runtime/maps/test_room/source_cloud.pcd`: viewable voxel-filtered XYZ cloud
+- `runtime/maps/test_room/metadata.yaml`: map-pair metadata
+
+The commands do not overwrite an existing map name.
+
+### 4. View a recorded cloud
+
+Run this command from a Jetson desktop terminal. The Odin1 is not required.
+
+```bash
+./scripts/run.sh view-map test_room
+```
+
+Old maps saved before PCD recording do not have a viewable cloud.
+
+### 5. Localize in the saved Odin map
+
+Place the Odin1 near the original mapping path and orientation. Start it
+stationary. Then run:
+
+```bash
+./scripts/run.sh localization test_room --visualize
+```
+
+The driver prints `relocalization success!` and publishes `map -> odom` after
+it matches the environment. The map file does not provide a Nav2 occupancy
+grid. Read the [Odin1 guide](docs/bringup/ODIN1.md) for test limits.
+
+### Odometry diagnostic
+
+```bash
+./scripts/run.sh odometry
+```
 
 ## Rebuild after a change
 
@@ -95,26 +113,25 @@ Use this command after a change to ROS source, launch files, or configuration:
 Use `./scripts/setup.sh` after a Dockerfile or image dependency change. A
 driver pin or driver patch change needs separate migration instructions.
 
-The Docker image installs Nav2 from the ROS 2 Humble package repository. The
-setup script builds that image. Run scripts do not install packages or change
-the image.
+The Docker image installs Nav2 from the ROS 2 Humble package repository. Run
+scripts do not install packages or change the image.
 
 ## Public scripts
 
 - `setup.sh`: Set up the complete project environment.
 - `preflight.sh`: Check the environment and the Odin1.
 - `build.sh`: Build the ROS workspace.
-- `run.sh`: Start `mapping`, `mapping --visualize`, or `odometry`.
-- `save-map.sh`: Save the active mapping session with a unique name.
+- `run.sh`: Start mapping, localization, offline map view, or odometry.
+- `save-map.sh`: Save the active named mapping session.
 
-Run `./scripts/run.sh` with no mode to show its help. This action does not
-start the Odin1.
+Run `./scripts/run.sh --help` to show its modes. This action does not start the
+Odin1.
 
 ## Documentation
 
 - [New Jetson](docs/bringup/NEW_JETSON.md): Install and deploy the project.
-- [Odin1](docs/bringup/ODIN1.md): Use the hardware and ROS interfaces.
-- [RViz](docs/visualization/RVIZ.md): Inspect a live map.
+- [Odin1](docs/bringup/ODIN1.md): Use maps and the hardware interfaces.
+- [RViz](docs/visualization/RVIZ.md): Inspect live and recorded data.
 - [Firmware](docs/firmware/ODIN1_UPGRADE.md): Use the firmware update policy.
 - [Project context](docs/agents/PROJECT_CONTEXT.md): Read the current facts.
 - [Decisions](docs/decisions): Read the architecture records.
@@ -122,8 +139,9 @@ start the Odin1.
 
 ## Current status
 
-The container, GPU runtime, USB access, driver, firmware, odometry, mapping
-streams, TF, local RViz, and Nav2 packages work on the target hardware. An
-initial Nav2 parameter file and an unverified Odin map-save command exist. No
-project command starts saved-map localization or Nav2. The next hardware test
-must save an Odin1 map and use that map for localization after a restart.
+The container, GPU runtime, USB access, driver, firmware, odometry, mapping,
+map saving, TF, local RViz, and Nav2 packages work on the target hardware. The
+project has hardware-verified saved-map localization and PCD capture. The
+complete paired save needs a hardware test. No project command starts Nav2.
+The next milestone is to verify a paired map and convert its cloud to a Nav2
+occupancy map.

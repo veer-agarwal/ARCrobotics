@@ -22,7 +22,7 @@ Power the Odin1. Connect it with USB 3. Keep it stationary. Then run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/run.sh mapping --visualize
+./scripts/run.sh mapping test_room --visualize
 ```
 
 Do not enter the ROS container first. The script starts the container, driver,
@@ -67,6 +67,32 @@ view. Use the wheel to zoom. Select an object and press `F` to focus on it.
 
 This procedure checks the live map only. It does not save the map.
 
+## View a recorded cloud
+
+Save the map before you stop the mapping session. Then run:
+
+```bash
+./scripts/run.sh view-map test_room
+```
+
+The Odin1 is not required. The command publishes
+`runtime/maps/test_room/source_cloud.pcd` on `/odin1/cloud_slam`. RViz uses the
+mapping session's `odom` frame. This PCD is a 5 cm voxel-filtered source cloud.
+It is not a Nav2 occupancy grid.
+
+## View saved-map localization
+
+Place the Odin1 near its original path and orientation. Then run:
+
+```bash
+./scripts/run.sh localization test_room --visualize
+```
+
+RViz uses `map` as its fixed frame. Before the Odin1 matches the saved map,
+RViz can report that the `map` frame does not exist. This condition is normal.
+Wait for `relocalization success!`. Then check that the TF display contains
+`map -> odom -> odin1_base_link`.
+
 ## Fault isolation
 
 ### The script reports no display
@@ -83,7 +109,8 @@ Check these RViz values:
 3. Set its reliability to **Best Effort**.
 4. Make sure the driver printed the ready message.
 
-Use mapping mode. Odometry mode does not publish the SLAM cloud.
+Use mapping or localization mode. Odometry mode does not publish the SLAM
+cloud.
 
 ### RViz is slow
 

@@ -31,5 +31,5 @@ the current user. It removes the access when the command stops.
 
 ## Current command
 
-Use `./scripts/run.sh mapping --visualize`. Use
-`./scripts/run.sh mapping` for headless operation.
+Use `./scripts/run.sh mapping MAP_NAME --visualize`. Remove `--visualize` for
+headless operation.

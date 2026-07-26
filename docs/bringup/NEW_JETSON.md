@@ -125,13 +125,13 @@ It does not update firmware.
 Start headless mapping:
 
 ```bash
-./scripts/run.sh mapping
+./scripts/run.sh mapping test_room
 ```
 
 Start mapping and local RViz from a Jetson desktop terminal:
 
 ```bash
-./scripts/run.sh mapping --visualize
+./scripts/run.sh mapping test_room --visualize
 ```
 
 Start the odometry diagnostic:
@@ -150,9 +150,25 @@ To save a map, keep mapping open. In a second host terminal, run:
 ```
 
 Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. Stopping
-mapping before this command completes does not save the map. The project does
-not yet have a saved-map localization command. See the official
-[mapping and localization flow][odin-map-flow].
+mapping before this command completes does not save the map. The output
+directory contains the Odin `.bin`, a viewable PCD, and metadata.
+
+View the PCD without the Odin1:
+
+```bash
+./scripts/run.sh view-map test_room
+```
+
+Restart the Odin1 near its original path and orientation. Then test saved-map
+localization:
+
+```bash
+./scripts/run.sh localization test_room --visualize
+```
+
+Wait for `relocalization success!`. The driver then publishes `map -> odom`.
+See the official [mapping and localization flow][odin-map-flow] for Odin mode
+`2` behavior.
 
 ## Deploy a code change
 
@@ -187,7 +203,7 @@ For a normal ROS change, run:
 ./scripts/build.sh
 ./scripts/preflight.sh
 ./scripts/preflight.sh --probe-odin
-./scripts/run.sh mapping --visualize
+./scripts/run.sh mapping deploy_test --visualize
 ```
 
 For an image change, replace `build.sh` with `setup.sh`.

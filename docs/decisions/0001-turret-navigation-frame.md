@@ -29,5 +29,6 @@ For handheld tests, use the Odin1 frames. Do not add chassis frames.
 The driver publishes `odom -> odin1_base_link`. Raw clouds use
 `odin1_base_link`. IMU messages use `imu_link`.
 
-The turret frame, static transforms, and saved-map `map -> odom` transform are
-not final. This result does not change the decision.
+The turret frame and static transforms are not final. A handheld mode `2` test
+verified that the Odin1 publishes `map -> odom` after relocalization. This
+result does not change the decision.

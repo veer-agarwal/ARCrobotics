@@ -24,6 +24,7 @@ RUN apt-get update \
         libusb-1.0-0-dev \
         libyaml-cpp-dev \
         pkg-config \
+        python3-numpy \
         python3-vcstool \
         ros-humble-cv-bridge \
         ros-humble-image-transport \
@@ -32,7 +33,10 @@ RUN apt-get update \
         ros-humble-nav2-bringup \
         ros-humble-pcl-conversions \
         ros-humble-rosidl-default-generators \
+        ros-humble-sensor-msgs-py \
+        ros-humble-std-srvs \
         ros-humble-tf2-geometry-msgs \
+        ros-humble-tf2-ros \
         ros-humble-visualization-msgs \
         usbutils \
     && rm -rf /var/lib/apt/lists/*

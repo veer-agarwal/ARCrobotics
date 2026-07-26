@@ -43,9 +43,10 @@ Use the Jetson and Odin1 as a handheld rig. Complete these tests:
 3. Build and save a room map.
 4. Start localization with the saved map.
 
-The first two tests are complete. Live mapping streams also work. Map save and
-saved-map localization are not complete. Nav2 motion and robot control are
-future work.
+All four tests are complete for the Odin `.bin` map in one powered session.
+Live mapping streams and PCD capture also work. A full-power-cycle
+localization test and a complete paired save remain. Nav2 motion and robot
+control are future work.
 
 ## Current repository state
 
@@ -59,7 +60,8 @@ future work.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
 - The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`, and
   `save-map.sh`.
-- The run modes are `mapping`, `mapping --visualize`, and `odometry`.
+- The run modes are named mapping, saved-map localization, offline map view,
+  and odometry. Mapping and localization can start local RViz.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
 - The container includes the released ROS 2 Humble Nav2 packages.
@@ -68,8 +70,19 @@ future work.
 - The Nav2 robot radius and velocity limits are provisional and untested.
 - Mapping uses the fixed container name `ultraviolet-odin1-mapping` so the host
   save command can reach the driver's container-local command file.
-- Named Odin maps use `runtime/maps/<name>/odin_map.bin`. The save workflow is
-  implemented but has not completed a hardware test.
+- Named mapping reserves `runtime/maps/<name>/` at startup. The save command
+  accepts only the active session name.
+- A completed map directory contains `odin_map.bin`, `source_cloud.pcd`, and
+  `metadata.yaml`. Runtime map data stays outside Git.
+- The Odin `.bin` save completed a hardware test on 2026-07-25.
+- The PCD recorder subscribes to `/odin1/cloud_slam`, transforms points to
+  `odom`, uses a 5 cm voxel filter, and stops at one million points.
+- The PCD writer and reader completed synthetic and hardware round-trip tests.
+  The hardware smoke test saved 12,759 finite XYZ points.
+- Localization generates a runtime-only mode `2` driver configuration. It
+  loads `runtime/maps/<name>/odin_map.bin`.
+- A hardware test on 2026-07-25 verified `relocalization success!` and a stable
+  `map -> odom`. The test did not include a full Odin1 power cycle.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
 
@@ -110,8 +123,7 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 
 - How will the project generate and store ROS occupancy maps with each Odin
   map?
-- Which files and ROS interfaces does a successful map save produce?
-- Does localization work after a full restart?
+- Does localization produce a stable `map -> odom` after a full restart?
 - Which static transforms connect `imu_link`, `odin1_base_link`, and the turret?
 - How will the drive controller measure turret yaw?
 - Which conservative Nav2 footprint will the robot use?

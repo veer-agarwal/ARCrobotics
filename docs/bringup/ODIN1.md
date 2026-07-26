@@ -72,26 +72,30 @@ Keep the Odin1 stationary. Then run on the host:
 Press `Ctrl+C` to stop the driver. This mode disables recording, logs, RGB
 data, RViz, and vendor demo processors.
 
-## Start mapping mode
+## Make and save a map
 
-Keep the Odin1 stationary. Then run on the host:
+Choose the map name before you start. Keep the Odin1 stationary. Then run on
+the host:
 
 ```bash
-./scripts/run.sh mapping
+./scripts/run.sh mapping test_room
 ```
 
-This command sets Odin1 map mode `1`. It enables the SLAM cloud and creates
-`runtime/maps/`. Move the rig slowly after the ready message.
+This command sets Odin1 map mode `1`. It starts an automatic recorder for
+`/odin1/cloud_slam`. The recorder keeps one XYZ sample per 5 cm voxel. It
+stops at one million samples to limit memory use.
+
+Move the rig slowly after the ready message. Avoid rapid height or orientation
+changes. A hardware test saw unbounded Odin odometry after a rapid height
+change. A later slow height test was stable. The test did not prove the cause.
 
 To include RViz, use:
 
 ```bash
-./scripts/run.sh mapping --visualize
+./scripts/run.sh mapping test_room --visualize
 ```
 
 Read the [RViz guide](../visualization/RVIZ.md) for display checks.
-
-## Save an Odin map
 
 Keep the mapping command open. From a second Jetson host terminal, run:
 
@@ -99,27 +103,77 @@ Keep the mapping command open. From a second Jetson host terminal, run:
 ./scripts/save-map.sh test_room
 ```
 
-The name must contain only lowercase letters, numbers, hyphens, and
-underscores. The command refuses to overwrite an existing map.
+Use the same name in both commands. The name must contain only lowercase
+letters, numbers, hyphens, and underscores. The commands refuse to overwrite
+an existing map directory.
 
-The save command sends `save_map=1` to the driver in the active mapping
-container. The driver generates the map on the Odin1 and transfers it to the
-Jetson. Keep the mapping command and Odin1 connected during this operation.
-The driver allows up to 120 seconds for generation. The project command allows
-an additional 15 seconds for startup and file handling.
+The save command first freezes and saves the voxel-filtered PCD. It then sends
+`save_map=1` to the Odin driver. The driver generates the localization map on
+the Odin1 and transfers it to the Jetson. Keep the mapping command and Odin1
+connected. The driver allows up to 120 seconds for generation. The project
+allows an additional 15 seconds for startup and file handling.
 
 Wait for this result:
 
 ```text
 Map transfer completed.
 Odin map: .../runtime/maps/test_room/odin_map.bin
+Map cloud: .../runtime/maps/test_room/source_cloud.pcd
 ```
 
 Then stop mapping with `Ctrl+C`. The output directory also contains
-`metadata.yaml`. Both files are runtime data and stay outside Git.
+`metadata.yaml`. These files are runtime data and stay outside Git.
 
-This operation saves the proprietary Odin localization map. It does not create
+The `.bin` and `.pcd` files record the same mapping session, but they have
+different purposes. The Odin1 uses the proprietary `.bin` for localization.
+RViz can show the `.pcd`. A later conversion step will use the PCD to create
 the PGM and YAML occupancy map that Nav2 needs.
+
+The team completed an Odin `.bin` transfer on 2026-07-25. A hardware PCD smoke
+test saved 12,759 finite XYZ points. The complete paired save command still
+needs one hardware test.
+
+## View a recorded map cloud
+
+Run this command from a Jetson desktop terminal:
+
+```bash
+./scripts/run.sh view-map test_room
+```
+
+The command starts RViz and publishes the saved PCD in the mapping session's
+`odom` frame. It does not start the Odin1. Old map directories do not have a
+PCD if they were saved before automatic recording was added.
+
+## Localize in an Odin map
+
+Stop mapping before localization. Put the Odin1 within approximately 1 m and
+10 degrees of a position on the original mapping path. Use a distinctive part
+of the room. Start the device stationary. Then run:
+
+```bash
+./scripts/run.sh localization test_room --visualize
+```
+
+Remove `--visualize` for headless operation. The run script validates the map
+and generates a runtime-only mode `2` configuration. It does not modify the
+saved `.bin`.
+
+Wait for these driver messages:
+
+```text
+Custom map mode: 2
+Relocalization map set successfully
+relocalization success!
+```
+
+After the last message, check that RViz uses `map` as its fixed frame. The
+driver publishes `map -> odom` only after a successful match. If the first
+match fails, Manifold states that fallback SLAM continues and retries in the
+background. Move the device slowly through a familiar area.
+
+Press `Ctrl+C` to stop. This command starts Odin localization only. It does not
+start Nav2 or load an occupancy grid.
 
 ## Verified ROS interface
 
@@ -135,7 +189,9 @@ The team measured this interface on 2026-07-24. Rates are approximate.
 | `/tf` | both | 10.2 Hz | `odom -> odin1_base_link` |
 
 Mode `0` did not publish the SLAM cloud. Mode `1` published it. The project has
-not tested map save or saved-map localization.
+verified Odin map saving. A mode `2` test on 2026-07-25 reported
+`relocalization success!` and published a stable `map -> odom`. This test did
+not include a full Odin1 power cycle.
 
 ## Known driver limits
 
@@ -146,9 +202,8 @@ not tested map save or saved-map localization.
 - `Ctrl+C` stops the streams and releases USB. During final shutdown, the
   vendor executable can report heap corruption. A clean exit can also occur.
   Confirm that USB is free before you restart the driver.
-- Stopping mapping does not save a map. The project must send a save request
-  while mapping is active and wait for the `.bin` transfer.
+- Stopping mapping does not save a map. Run `save-map.sh` while mapping is
+  active and wait for the `.bin` and `.pcd` results.
 
-The map-save workflow is implemented but has not completed a hardware test.
-The next task is to test it. Then test localization with the saved map after a
-full restart.
+The next hardware test must create a new paired map, power-cycle the Odin1, and
+verify the PCD and `map -> odom`.

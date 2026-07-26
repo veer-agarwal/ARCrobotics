@@ -14,8 +14,8 @@ mapping milestone.
 
 Remove the remote bridge and its files. Use one mapping command.
 
-- `./scripts/run.sh mapping` starts headless mapping.
-- `./scripts/run.sh mapping --visualize` also starts local RViz.
+- `./scripts/run.sh mapping MAP_NAME` starts headless mapping.
+- `./scripts/run.sh mapping MAP_NAME --visualize` also starts local RViz.
 
 ## Effects
 

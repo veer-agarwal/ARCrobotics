@@ -7,7 +7,7 @@ usage() {
 Usage: ./scripts/save-map.sh MAP_NAME
 
 Save the active Odin1 mapping session. Run this command on the Jetson host in
-a second terminal while ./scripts/run.sh mapping is still running.
+a second terminal while ./scripts/run.sh mapping MAP_NAME is still running.
 
 MAP_NAME must start with a lowercase letter or number. It can contain only
 lowercase letters, numbers, hyphens, and underscores.
@@ -40,8 +40,11 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 maps_root="${repo_root}/runtime/maps"
 target_dir="${maps_root}/${map_name}"
 target_map="${target_dir}/odin_map.bin"
+target_cloud="${target_dir}/source_cloud.pcd"
+recording_marker="${target_dir}/.recording"
 mapping_container_name="ultraviolet-odin1-mapping"
 save_timeout_seconds=135
+cloud_save_timeout_seconds=30
 docker_command=(docker)
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -63,6 +66,11 @@ if ! command -v flock >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! command -v timeout >/dev/null 2>&1; then
+    echo "The host timeout command is required for bounded map saves."
+    exit 1
+fi
+
 mkdir -p "${maps_root}"
 exec {map_save_lock_fd}>"${maps_root}/.save-map.lock"
 if ! flock --nonblock "${map_save_lock_fd}"; then
@@ -70,16 +78,22 @@ if ! flock --nonblock "${map_save_lock_fd}"; then
     exit 1
 fi
 
-if [[ -e "${target_dir}" ]]; then
-    echo "Map destination already exists: ${target_dir}"
-    echo "Choose another map name. This command does not overwrite maps."
+if [[ ! -d "${target_dir}" || ! -f "${recording_marker}" ]]; then
+    echo "No matching named mapping session was found: ${target_dir}"
+    echo "Start it with: ./scripts/run.sh mapping ${map_name}"
+    exit 1
+fi
+
+if [[ -e "${target_map}" ]]; then
+    echo "Odin map already exists: ${target_map}"
+    echo "This command does not overwrite maps."
     exit 1
 fi
 
 if ! "${docker_command[@]}" container inspect "${mapping_container_name}" \
     >/dev/null 2>&1; then
     echo "No active project mapping container was found."
-    echo "Start mapping in another terminal with: ./scripts/run.sh mapping"
+    echo "Start mapping in another terminal with: ./scripts/run.sh mapping ${map_name}"
     exit 1
 fi
 
@@ -90,6 +104,14 @@ container_running="$(
 if [[ "${container_running}" != "true" ]]; then
     echo "The project mapping container exists but is not running."
     echo "Start a new mapping session before saving a map."
+    exit 1
+fi
+
+active_map="$("${docker_command[@]}" exec "${mapping_container_name}" \
+    printenv ODIN_MAP_NAME 2>/dev/null || true)"
+if [[ "${active_map}" != "${map_name}" ]]; then
+    echo "The active mapping session is named '${active_map:-unknown}', not '${map_name}'."
+    echo "Use the same map name in run.sh and save-map.sh."
     exit 1
 fi
 
@@ -110,6 +132,32 @@ fi
 if ! "${docker_command[@]}" exec "${mapping_container_name}" \
     test ! -e /tmp/odin_command.txt; then
     echo "The Odin1 driver already has a pending command. Wait and try again."
+    exit 1
+fi
+
+echo "Saving the recorded map cloud..."
+if ! cloud_save_response="$(
+    timeout "${cloud_save_timeout_seconds}" \
+        "${docker_command[@]}" exec "${mapping_container_name}" bash -lc \
+        "source /opt/ros/humble/setup.bash \
+        && source /workspace/ros_ws/install/setup.bash \
+        && ros2 service call /map_cloud_recorder/save std_srvs/srv/Trigger '{}'" \
+        2>&1
+)"; then
+    echo "The map-cloud recorder did not complete within ${cloud_save_timeout_seconds} seconds."
+    echo "Check the mapping terminal for recorder errors."
+    exit 1
+fi
+
+if ! grep -q 'success=True' <<<"${cloud_save_response}"; then
+    echo "The map-cloud recorder rejected the save request."
+    echo "${cloud_save_response}"
+    exit 1
+fi
+
+if [[ ! -s "${target_cloud}" ]]; then
+    echo "The recorder reported success, but the PCD is missing or empty:"
+    echo "${target_cloud}"
     exit 1
 fi
 
@@ -199,12 +247,6 @@ if [[ ! -s "${raw_map_path}" ]]; then
     exit 1
 fi
 
-if ! mkdir "${target_dir}"; then
-    echo "Could not reserve the map destination: ${target_dir}"
-    echo "The downloaded file remains at: ${raw_map_path}"
-    exit 1
-fi
-
 mv -- "${raw_map_path}" "${target_map}"
 
 driver_revision="$(
@@ -216,11 +258,17 @@ saved_at_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'map_name: "%s"\n' "${map_name}"
     printf 'saved_at_utc: "%s"\n' "${saved_at_utc}"
     printf 'odin_map: "odin_map.bin"\n'
+    printf 'source_cloud: "source_cloud.pcd"\n'
+    printf 'source_cloud_frame: "odom"\n'
+    printf 'source_cloud_voxel_size_m: 0.05\n'
     printf 'odin_driver_revision: "%s"\n' "${driver_revision}"
     printf 'map_format: "manifold_odin1_bin"\n'
 } >"${target_dir}/metadata.yaml"
+rm -- "${recording_marker}"
 
 echo "Map transfer completed."
 echo "Odin map: ${target_map}"
+echo "Map cloud: ${target_cloud}"
 echo "Metadata: ${target_dir}/metadata.yaml"
+echo "View the cloud later with: ./scripts/run.sh view-map ${map_name}"
 echo "You can now stop the mapping session with Ctrl+C."
