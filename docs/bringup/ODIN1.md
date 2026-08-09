@@ -188,8 +188,16 @@ report a match or publish `map -> odom` after more than two minutes. This test
 does not distinguish between insufficient map coverage and a need for motion
 during matching. Record a path through a distinctive area for the next test.
 
-Press `Ctrl+C` to stop. This command starts Odin localization only. It does not
-start Nav2 or load an occupancy grid.
+Nav2 Map Server loads the paired `nav2_map.yaml` and publishes `/map`. RViz
+shows this occupancy map when visualization is enabled. The command does not
+run AMCL because Odin supplies `map -> odom`. It also does not start Nav2
+planning, control, or behavior servers.
+
+An integrated hardware test on 2026-08-09 loaded the `room_01` 64 by 60 grid,
+activated Map Server, published `/map`, and reported Odin relocalization
+success. All processes shut down cleanly.
+
+Press `Ctrl+C` to stop Odin localization, Map Server, and RViz.
 
 ## Verified ROS interface
 

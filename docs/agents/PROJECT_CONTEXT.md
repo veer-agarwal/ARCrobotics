@@ -67,7 +67,7 @@ future work.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
 - The container includes the released ROS 2 Humble Nav2 packages.
 - An initial Nav2 parameter file uses the observed Odin1 frames and topics.
-- A project Nav2 launch file does not exist yet.
+- No project launch starts Nav2 planning or control servers yet.
 - The Nav2 robot radius and velocity limits are provisional and untested.
 - Mapping uses the fixed container name `ultraviolet-odin1-mapping` so the host
   save command can reach the driver's container-local command file.
@@ -88,9 +88,17 @@ future work.
   cell map. Nav2 Map Server loaded it. Only 16 cells were occupied. The test
   verified the pipeline, not map quality or the height band.
 - Localization generates a runtime-only mode `2` driver configuration. It
-  loads `runtime/maps/<name>/odin_map.bin`.
+  loads `runtime/maps/<name>/odin_map.bin`. Nav2 Map Server loads the paired
+  `nav2_map.yaml` and publishes `/map`. AMCL is not used.
 - A hardware test on 2026-07-25 verified `relocalization success!` and a stable
   `map -> odom`. The test did not include a full Odin1 power cycle.
+- A 2026-08-09 room-map test verified relocalization and a stationary
+  `map -> odom` transform. Its translation and rotation remained stable during
+  a ten-second sample. The initial occupancy map verified the pipeline but was
+  not navigation quality because the handheld capture changed height.
+- A 2026-08-09 integrated localization test loaded the paired 64 by 60
+  occupancy grid, activated Nav2 Map Server, published `/map`, relocalized with
+  the paired Odin map, and shut down cleanly.
 - A stationary-only smoke test on 2026-08-09 generated and loaded a new map.
   Odometry and the SLAM cloud were live, but Odin did not report a match or
   publish `map -> odom` after more than two minutes. The test did not establish
