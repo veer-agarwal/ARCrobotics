@@ -97,8 +97,9 @@ stationary. Then run:
 ```
 
 The driver prints `relocalization success!` and publishes `map -> odom` after
-it matches the environment. This command does not load the saved Nav2 map yet.
-Read the [Odin1 guide](docs/bringup/ODIN1.md) for test limits.
+it matches the environment. Nav2 Map Server publishes the paired occupancy
+map on `/map`. This mode does not run AMCL or Nav2 motion servers. Read the
+[Odin1 guide](docs/bringup/ODIN1.md) for test limits.
 
 ### Odometry diagnostic
 
@@ -146,6 +147,7 @@ Odin1.
 The container, GPU runtime, USB access, driver, firmware, odometry, mapping,
 map saving, TF, local RViz, and Nav2 packages work on the target hardware. The
 project has hardware-verified saved-map localization and paired Nav2 map
-generation. The first occupancy map was a stationary smoke test, not an arena
-map-quality test. No project command starts Nav2. The next milestone is to load
-the static map during Odin relocalization, without AMCL.
+generation. Localization starts Nav2 Map Server without AMCL. The first
+occupancy map was an infrastructure test, not an arena-quality map. Nav2
+planning and motion servers are not started. The next milestone is a
+planner-only Nav2 test.

@@ -16,6 +16,7 @@ def generate_launch_description():
     rviz_config = os.path.join(package_share, "config", "odin1_mapping.rviz")
 
     config_file = LaunchConfiguration("config_file")
+    map_yaml = LaunchConfiguration("map_yaml")
     visualize = LaunchConfiguration("visualize")
 
     return LaunchDescription(
@@ -25,6 +26,10 @@ def generate_launch_description():
                 description="Absolute path to a generated Odin1 localization configuration.",
             ),
             DeclareLaunchArgument(
+                "map_yaml",
+                description="Absolute path to the paired Nav2 map YAML file.",
+            ),
+            DeclareLaunchArgument(
                 "visualize",
                 default_value="false",
                 description="Start RViz with map as the fixed frame.",
@@ -32,6 +37,26 @@ def generate_launch_description():
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(odin_launch),
                 launch_arguments={"config_file": config_file}.items(),
+            ),
+            Node(
+                package="nav2_map_server",
+                executable="map_server",
+                name="localization_map_server",
+                output="screen",
+                parameters=[{"yaml_filename": map_yaml}],
+            ),
+            Node(
+                package="nav2_lifecycle_manager",
+                executable="lifecycle_manager",
+                name="localization_map_lifecycle_manager",
+                output="screen",
+                parameters=[
+                    {
+                        "autostart": True,
+                        "node_names": ["localization_map_server"],
+                        "use_sim_time": False,
+                    }
+                ],
             ),
             Node(
                 package="rviz2",

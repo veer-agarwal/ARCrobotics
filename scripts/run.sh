@@ -12,7 +12,7 @@ Usage:
 
 Modes:
   mapping       Start Odin mapping and record the paired source cloud
-  localization Load a saved Odin map and publish map -> odom after a match
+  localization Load the paired Odin and Nav2 maps for saved-map localization
   view-map      Show a saved source_cloud.pcd in local RViz without the Odin1
   odometry      Run the minimal odometry-only hardware diagnostic
 
@@ -170,8 +170,14 @@ case "${mode}" in
         fi
 
         host_map="${repo_root}/runtime/maps/${map_name}/odin_map.bin"
+        host_nav_map="${repo_root}/runtime/maps/${map_name}/nav2_map.yaml"
         if [[ ! -s "${host_map}" ]]; then
             echo "Saved Odin map is missing or empty: ${host_map}"
+            exit 1
+        fi
+        if [[ ! -s "${host_nav_map}" ]]; then
+            echo "Paired Nav2 map is missing or empty: ${host_nav_map}"
+            echo "Old maps saved before paired map generation are not supported."
             exit 1
         fi
         template="${repo_root}/ros_ws/src/ultraviolet_odin1_nav/config/odin1_localization.yaml.in"
@@ -186,7 +192,7 @@ case "${mode}" in
             enable_local_display
         fi
         compose_arguments+=(--name "ultraviolet-odin1-localization")
-        launch_command="ros2 launch ultraviolet_odin1_nav odin1_localization.launch.py config_file:=/workspace/runtime/maps/${map_name}/.odin1_localization.yaml visualize:=${visualize}"
+        launch_command="ros2 launch ultraviolet_odin1_nav odin1_localization.launch.py config_file:=/workspace/runtime/maps/${map_name}/.odin1_localization.yaml map_yaml:=/workspace/runtime/maps/${map_name}/nav2_map.yaml visualize:=${visualize}"
         ;;
     view-map)
         if [[ $# -ne 1 ]]; then

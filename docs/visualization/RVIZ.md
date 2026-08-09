@@ -91,9 +91,11 @@ Place the Odin1 near its original path and orientation. Then run:
 ```
 
 RViz uses `map` as its fixed frame. Before the Odin1 matches the saved map,
-RViz can report that the `map` frame does not exist. This condition is normal.
-Wait for `relocalization success!`. Then check that the TF display contains
-`map -> odom -> odin1_base_link`.
+the occupancy map is visible, but live Odin data can report that the `map`
+frame does not exist. This condition is normal. Wait for
+`relocalization success!`. Then check that the TF display contains
+`map -> odom -> odin1_base_link`. Turn off **Odin SLAM Cloud** to inspect only
+the occupancy map.
 
 ## Fault isolation
 
