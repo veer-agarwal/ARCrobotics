@@ -26,6 +26,7 @@ RUN apt-get update \
         pkg-config \
         python3-numpy \
         python3-vcstool \
+        python3-yaml \
         ros-humble-cv-bridge \
         ros-humble-image-transport \
         ros-humble-message-filters \

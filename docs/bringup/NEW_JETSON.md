@@ -152,8 +152,9 @@ To save a map, keep mapping open. In a second host terminal, run:
 Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. Stopping
 mapping before this command completes does not save the map. The output
 directory contains the Odin `.bin`, a viewable PCD, and metadata.
+It also contains the Nav2 PGM and YAML map and a copy of its converter settings.
 
-View the PCD without the Odin1:
+Inspect the PCD and occupancy map without the Odin1:
 
 ```bash
 ./scripts/run.sh view-map test_room

@@ -11,7 +11,7 @@ Usage:
   ./scripts/run.sh odometry
 
 Modes:
-  mapping       Build an Odin map and record its viewable point cloud
+  mapping       Start Odin mapping and record the paired source cloud
   localization Load a saved Odin map and publish map -> odom after a match
   view-map      Show a saved source_cloud.pcd in local RViz without the Odin1
   odometry      Run the minimal odometry-only hardware diagnostic
@@ -196,13 +196,19 @@ case "${mode}" in
         map_name="$1"
         validate_map_name "${map_name}"
         host_cloud="${repo_root}/runtime/maps/${map_name}/source_cloud.pcd"
+        host_nav_map="${repo_root}/runtime/maps/${map_name}/nav2_map.yaml"
         if [[ ! -s "${host_cloud}" ]]; then
             echo "Recorded map cloud is missing or empty: ${host_cloud}"
             echo "Old maps saved before cloud recording do not have this file."
             exit 1
         fi
+        if [[ ! -s "${host_nav_map}" ]]; then
+            echo "Nav2 occupancy map is missing or empty: ${host_nav_map}"
+            echo "Old maps saved before occupancy conversion do not have this file."
+            exit 1
+        fi
         enable_local_display
-        launch_command="ros2 launch ultraviolet_odin1_nav map_cloud_view.launch.py pcd_path:=/workspace/runtime/maps/${map_name}/source_cloud.pcd"
+        launch_command="ros2 launch ultraviolet_odin1_nav map_cloud_view.launch.py pcd_path:=/workspace/runtime/maps/${map_name}/source_cloud.pcd map_yaml:=/workspace/runtime/maps/${map_name}/nav2_map.yaml"
         ;;
     odometry)
         if [[ $# -ne 0 ]]; then

@@ -69,11 +69,14 @@ command stores these ignored runtime files:
 
 - `runtime/maps/test_room/odin_map.bin`: proprietary Odin localization map
 - `runtime/maps/test_room/source_cloud.pcd`: viewable voxel-filtered XYZ cloud
+- `runtime/maps/test_room/nav2_map.pgm`: 2D occupancy image for Nav2
+- `runtime/maps/test_room/nav2_map.yaml`: Nav2 map metadata and origin
+- `runtime/maps/test_room/map_generation.yaml`: converter settings for this map
 - `runtime/maps/test_room/metadata.yaml`: map-pair metadata
 
 The commands do not overwrite an existing map name.
 
-### 4. View a recorded cloud
+### 4. Inspect a saved map
 
 Run this command from a Jetson desktop terminal. The Odin1 is not required.
 
@@ -81,7 +84,8 @@ Run this command from a Jetson desktop terminal. The Odin1 is not required.
 ./scripts/run.sh view-map test_room
 ```
 
-Old maps saved before PCD recording do not have a viewable cloud.
+RViz shows the 2D Nav2 occupancy map and its source PCD in the `map` frame.
+Old maps saved before paired map generation do not support this command.
 
 ### 5. Localize in the saved Odin map
 
@@ -93,8 +97,8 @@ stationary. Then run:
 ```
 
 The driver prints `relocalization success!` and publishes `map -> odom` after
-it matches the environment. The map file does not provide a Nav2 occupancy
-grid. Read the [Odin1 guide](docs/bringup/ODIN1.md) for test limits.
+it matches the environment. This command does not load the saved Nav2 map yet.
+Read the [Odin1 guide](docs/bringup/ODIN1.md) for test limits.
 
 ### Odometry diagnostic
 
@@ -122,7 +126,7 @@ scripts do not install packages or change the image.
 - `preflight.sh`: Check the environment and the Odin1.
 - `build.sh`: Build the ROS workspace.
 - `run.sh`: Start mapping, localization, offline map view, or odometry.
-- `save-map.sh`: Save the active named mapping session.
+- `save-map.sh`: Save the active Odin map and generate its Nav2 map.
 
 Run `./scripts/run.sh --help` to show its modes. This action does not start the
 Odin1.
@@ -141,7 +145,7 @@ Odin1.
 
 The container, GPU runtime, USB access, driver, firmware, odometry, mapping,
 map saving, TF, local RViz, and Nav2 packages work on the target hardware. The
-project has hardware-verified saved-map localization and PCD capture. The
-complete paired save needs a hardware test. No project command starts Nav2.
-The next milestone is to verify a paired map and convert its cloud to a Nav2
-occupancy map.
+project has hardware-verified saved-map localization and paired Nav2 map
+generation. The first occupancy map was a stationary smoke test, not an arena
+map-quality test. No project command starts Nav2. The next milestone is to load
+the static map during Odin relocalization, without AMCL.

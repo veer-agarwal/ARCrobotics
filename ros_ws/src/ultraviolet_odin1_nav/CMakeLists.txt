@@ -19,6 +19,7 @@ install(
   PROGRAMS
     scripts/map_cloud_recorder.py
     scripts/map_cloud_viewer.py
+    scripts/pcd_to_occupancy.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

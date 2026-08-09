@@ -107,11 +107,12 @@ Use the same name in both commands. The name must contain only lowercase
 letters, numbers, hyphens, and underscores. The commands refuse to overwrite
 an existing map directory.
 
-The save command first freezes and saves the voxel-filtered PCD. It then sends
-`save_map=1` to the Odin driver. The driver generates the localization map on
-the Odin1 and transfers it to the Jetson. Keep the mapping command and Odin1
-connected. The driver allows up to 120 seconds for generation. The project
-allows an additional 15 seconds for startup and file handling.
+The save command first freezes and saves the voxel-filtered PCD. It converts
+the PCD to the Nav2 PGM and YAML files. The command then sends `save_map=1` to
+the Odin driver. The driver generates the localization map on the Odin1 and
+transfers it to the Jetson. Keep the mapping command and Odin1 connected. The
+driver allows up to 120 seconds for generation. The project allows an
+additional 15 seconds for startup and file handling.
 
 Wait for this result:
 
@@ -119,21 +120,29 @@ Wait for this result:
 Map transfer completed.
 Odin map: .../runtime/maps/test_room/odin_map.bin
 Map cloud: .../runtime/maps/test_room/source_cloud.pcd
+Nav2 map: .../runtime/maps/test_room/nav2_map.yaml
 ```
 
 Then stop mapping with `Ctrl+C`. The output directory also contains
 `metadata.yaml`. These files are runtime data and stay outside Git.
 
-The `.bin` and `.pcd` files record the same mapping session, but they have
-different purposes. The Odin1 uses the proprietary `.bin` for localization.
-RViz can show the `.pcd`. A later conversion step will use the PCD to create
-the PGM and YAML occupancy map that Nav2 needs.
+The Odin1 uses the proprietary `.bin` for localization. RViz can show the
+`.pcd`. Nav2 uses `nav2_map.pgm` and `nav2_map.yaml` for global planning. All
+four files describe the same mapping session.
 
-The team completed an Odin `.bin` transfer on 2026-07-25. A hardware PCD smoke
-test saved 12,759 finite XYZ points. The complete paired save command still
-needs one hardware test.
+The converter starts with Manifold's values. It uses 0.1 m cells and 1.0 m of
+map padding. It marks points from -0.1 m to +0.1 m as occupied. The height is
+relative to the mapping origin. Inspect the first map from the final Odin1
+mount. Change `config/map_generation.yaml` if the map marks the floor or omits
+walls and obstacles. Each map directory contains the settings that generated
+that map.
 
-## View a recorded map cloud
+The team completed a full paired save on 2026-08-09. A stationary smoke test
+saved 3,853 finite XYZ points. It generated a 43 by 46 cell Nav2 map, and Nav2
+Map Server loaded it. Only 16 cells were occupied. This result verifies the
+pipeline, but it does not verify map quality or the default height band.
+
+## Inspect a saved map
 
 Run this command from a Jetson desktop terminal:
 
@@ -141,9 +150,9 @@ Run this command from a Jetson desktop terminal:
 ./scripts/run.sh view-map test_room
 ```
 
-The command starts RViz and publishes the saved PCD in the mapping session's
-`odom` frame. It does not start the Odin1. Old map directories do not have a
-PCD if they were saved before automatic recording was added.
+The command starts Nav2 Map Server and RViz. It shows the occupancy map and its
+source PCD in the `map` frame. It does not start the Odin1. Old map directories
+do not support this command if they do not contain both files.
 
 ## Localize in an Odin map
 
@@ -171,6 +180,13 @@ After the last message, check that RViz uses `map` as its fixed frame. The
 driver publishes `map -> odom` only after a successful match. If the first
 match fails, Manifold states that fallback SLAM continues and retries in the
 background. Move the device slowly through a familiar area.
+
+Do not use a stationary, single-view map as a relocalization acceptance test.
+On 2026-08-09, the project made and loaded such a map without moving the
+Odin1. Odometry and a 3,302-point SLAM cloud were live, but the device did not
+report a match or publish `map -> odom` after more than two minutes. This test
+does not distinguish between insufficient map coverage and a need for motion
+during matching. Record a path through a distinctive area for the next test.
 
 Press `Ctrl+C` to stop. This command starts Odin localization only. It does not
 start Nav2 or load an occupancy grid.
@@ -202,12 +218,17 @@ not include a full Odin1 power cycle.
 - `Ctrl+C` stops the streams and releases USB. During final shutdown, the
   vendor executable can report heap corruption. A clean exit can also occur.
   Confirm that USB is free before you restart the driver.
+- Manifold's public issue tracker has no report for this exact heap error.
+  Driver tag `v0.14.0` appeared on 2026-08-09 with an SDK USB memory-leak fix.
+  This project remains on `v0.13.0`. It has not tested whether `v0.14.0`
+  fixes the shutdown error.
 - A 2026-07-25 test ended with a host USB disconnect and no automatic
   re-enumeration. The kernel log did not give a cause. If preflight reports
   that `2207:0019` is absent after shutdown, power-cycle the Odin1, reconnect
   USB, and run preflight again.
 - Stopping mapping does not save a map. Run `save-map.sh` while mapping is
-  active and wait for the `.bin` and `.pcd` results.
+  active and wait for the Odin, PCD, PGM, and YAML results.
 
-The next hardware test must create a new paired map, power-cycle the Odin1, and
-verify the PCD and `map -> odom`.
+The next hardware test must record a useful room or arena map. Inspect the
+occupancy map and tune its height band. Then power-cycle the Odin1 and verify
+localization with the same map pair.

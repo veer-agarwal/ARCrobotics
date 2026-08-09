@@ -1,6 +1,6 @@
 # Project Context for Agents
 
-This file contains current project facts. Last review: 2026-07-25.
+This file contains current project facts. Last review: 2026-08-09.
 
 ## Project purpose
 
@@ -44,9 +44,9 @@ Use the Jetson and Odin1 as a handheld rig. Complete these tests:
 4. Start localization with the saved map.
 
 All four tests are complete for the Odin `.bin` map in one powered session.
-Live mapping streams and PCD capture also work. A full-power-cycle
-localization test and a complete paired save remain. Nav2 motion and robot
-control are future work.
+Live mapping streams, PCD capture, and paired Nav2 map generation work. A
+full-power-cycle localization test remains. Nav2 motion and robot control are
+future work.
 
 ## Current repository state
 
@@ -61,7 +61,8 @@ control are future work.
 - The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`, and
   `save-map.sh`.
 - The run modes are named mapping, saved-map localization, offline map view,
-  and odometry. Mapping and localization can start local RViz.
+  and odometry. Mapping and localization can start local RViz. Offline map
+  view shows the paired occupancy map and PCD.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
 - The container includes the released ROS 2 Humble Nav2 packages.
@@ -72,19 +73,33 @@ control are future work.
   save command can reach the driver's container-local command file.
 - Named mapping reserves `runtime/maps/<name>/` at startup. The save command
   accepts only the active session name.
-- A completed map directory contains `odin_map.bin`, `source_cloud.pcd`, and
-  `metadata.yaml`. Runtime map data stays outside Git.
+- A completed map directory contains `odin_map.bin`, `source_cloud.pcd`,
+  `nav2_map.pgm`, `nav2_map.yaml`, `map_generation.yaml`, and `metadata.yaml`.
+  Runtime map data stays outside Git.
 - The Odin `.bin` save completed a hardware test on 2026-07-25.
 - The PCD recorder subscribes to `/odin1/cloud_slam`, transforms points to
   `odom`, uses a 5 cm voxel filter, and stops at one million points.
 - The PCD writer and reader completed synthetic and hardware round-trip tests.
   The hardware smoke test saved 12,759 finite XYZ points.
+- The map-save command converts the PCD to a trinary Nav2 occupancy map. The
+  first values match Manifold's converter: 0.1 m resolution, a -0.1 m to
+  +0.1 m obstacle band, and 1.0 m padding.
+- A hardware test on 2026-08-09 saved 3,853 points and generated a 43 by 46
+  cell map. Nav2 Map Server loaded it. Only 16 cells were occupied. The test
+  verified the pipeline, not map quality or the height band.
 - Localization generates a runtime-only mode `2` driver configuration. It
   loads `runtime/maps/<name>/odin_map.bin`.
 - A hardware test on 2026-07-25 verified `relocalization success!` and a stable
   `map -> odom`. The test did not include a full Odin1 power cycle.
+- A stationary-only smoke test on 2026-08-09 generated and loaded a new map.
+  Odometry and the SLAM cloud were live, but Odin did not report a match or
+  publish `map -> odom` after more than two minutes. The test did not establish
+  whether map coverage or lack of motion prevented the match.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
+- Manifold driver tag `v0.14.0` appeared on 2026-08-09 with an SDK USB
+  memory-leak fix. The project remains pinned to `v0.13.0`. The new tag has
+  not been tested against the intermittent shutdown heap error.
 
 Do not assume that a feature branch is merged because it exists locally.
 
@@ -126,8 +141,8 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 
 ## Open questions
 
-- How will the project generate and store ROS occupancy maps with each Odin
-  map?
+- Which occupancy-map height band works with the final Odin1 mount?
+- Does Manifold driver `v0.14.0` fix the shutdown heap error on this Jetson?
 - Does localization produce a stable `map -> odom` after a full restart?
 - Which static transforms connect `imu_link`, `odin1_base_link`, and the turret?
 - How will the drive controller measure turret yaw?

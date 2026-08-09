@@ -3,7 +3,7 @@
 RViz shows the live Odin1 map on the Jetson. The Odin1 builds the map. RViz
 only displays ROS topics.
 
-Last hardware test: 2026-07-25.
+Last hardware test: 2026-08-09.
 
 ## First setup
 
@@ -47,6 +47,8 @@ RViz uses `odom` as its fixed frame.
 
 - **Ground Grid:** Shows scale and orientation.
 - **TF Tree:** Shows `odom` and `odin1_base_link`.
+- **Nav2 Occupancy Map:** Shows `/map` after a saved map is loaded. It has no
+  data during live mapping.
 - **Odin SLAM Cloud:** Shows `/odin1/cloud_slam`. It is on by default.
 - **Odin Raw Cloud:** Shows `/odin1/cloud_raw`. It is off by default.
 - **Odin Odometry:** Shows `/odin1/odometry` pose axes.
@@ -67,7 +69,7 @@ view. Use the wheel to zoom. Select an object and press `F` to focus on it.
 
 This procedure checks the live map only. It does not save the map.
 
-## View a recorded cloud
+## Inspect a saved map
 
 Save the map before you stop the mapping session. Then run:
 
@@ -75,10 +77,10 @@ Save the map before you stop the mapping session. Then run:
 ./scripts/run.sh view-map test_room
 ```
 
-The Odin1 is not required. The command publishes
-`runtime/maps/test_room/source_cloud.pcd` on `/odin1/cloud_slam`. RViz uses the
-mapping session's `odom` frame. This PCD is a 5 cm voxel-filtered source cloud.
-It is not a Nav2 occupancy grid.
+The Odin1 is not required. The command starts Nav2 Map Server. RViz uses `map`
+as its fixed frame. It shows `nav2_map.pgm` and the 5 cm voxel-filtered source
+PCD together. Use the **Nav2 Occupancy Map** display to inspect occupied, free,
+and unknown cells. Use **Odin SLAM Cloud** to compare the grid with its source.
 
 ## View saved-map localization
 
