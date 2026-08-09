@@ -97,18 +97,22 @@ future work.
   whether map coverage or lack of motion prevented the match.
 - Firmware archives stay in ignored `runtime/firmware/`.
 - Preflight checks the local firmware archive hashes.
-- Manifold driver tag `v0.14.0` appeared on 2026-08-09 with an SDK USB
-  memory-leak fix. The project remains pinned to `v0.13.0`. The new tag has
-  not been tested against the intermittent shutdown heap error.
+- The project pins Manifold driver tag `v0.14.0` at commit
+  `6f993ccc4ccad9395bfc68bc3235f993d83c4fe6`. Preflight also verifies the ARM
+  host SDK checksum. This release contains Manifold's SDK USB memory-leak fix.
+- Driver `v0.14.0` passed short odometry, mapping, and localization starts on
+  2026-08-09. The captured mapping shutdown had no heap-corruption message.
+  The vendor process needed `SIGTERM` after the five-second ROS launch grace
+  period. USB stayed connected, and the next mode started successfully.
 
 Do not assume that a feature branch is merged because it exists locally.
 
 ## Verified Odin1 state
 
-A hardware test reported these versions:
+A hardware test on 2026-08-09 reported these versions:
 
 ```text
-ROS driver: 0.13.0
+ROS driver: 0.14.0
 SoC:        0.13.1
 Daemon:     0.6.1
 SLAM:       0.12.1
@@ -142,7 +146,8 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 ## Open questions
 
 - Which occupancy-map height band works with the final Odin1 mount?
-- Does Manifold driver `v0.14.0` fix the shutdown heap error on this Jetson?
+- Does driver `v0.14.0` remain free of heap errors during long and repeated
+  runs?
 - Does localization produce a stable `map -> odom` after a full restart?
 - Which static transforms connect `imu_link`, `odin1_base_link`, and the turret?
 - How will the drive controller measure turret yaw?

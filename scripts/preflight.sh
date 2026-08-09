@@ -36,7 +36,8 @@ if [[ $# -gt 1 ]]; then
 fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-expected_driver_revision="13aa528b1da581e2168ac858f8b144f0b4438a7a"
+expected_driver_revision="6f993ccc4ccad9395bfc68bc3235f993d83c4fe6"
+expected_driver_sdk_sha256="4e31dcf09afcd0c0028e3f424182195dad4fb1f5d631e1f7e6d066eabb344724"
 firmware_dir="${repo_root}/runtime/firmware"
 failures=0
 warnings=0
@@ -191,6 +192,15 @@ if [[ -d "${driver_dir}/.git" ]]; then
         pass "Odin driver is pinned to ${expected_driver_revision:0:12}"
     else
         fail "Odin driver revision is ${driver_revision:-unknown}, not the project pin"
+    fi
+
+    driver_sdk="${driver_dir}/lib/liblydHostApi_arm.a"
+    if [[ -f "${driver_sdk}" ]] \
+        && [[ "$(sha256sum "${driver_sdk}" | awk '{print $1}')" \
+            == "${expected_driver_sdk_sha256}" ]]; then
+        pass "Odin ARM host SDK checksum matches the project pin"
+    else
+        fail "Odin ARM host SDK checksum does not match the project pin"
     fi
 
     if git -C "${driver_dir}" apply --unidiff-zero --reverse --check \

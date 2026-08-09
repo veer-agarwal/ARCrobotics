@@ -81,7 +81,7 @@ After the power cycle, run:
 This project expects this result:
 
 ```text
-ROS driver: 0.13.0
+ROS driver: 0.14.0
 SoC:        0.13.1
 Daemon:     0.6.1
 SLAM:       0.12.1

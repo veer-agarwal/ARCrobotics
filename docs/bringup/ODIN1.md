@@ -5,13 +5,13 @@ start Nav2 or move a robot.
 
 ## Verified versions
 
-The project pins `odin_ros_driver` `v0.13.0` at commit
-`13aa528b1da581e2168ac858f8b144f0b4438a7a`.
+The project pins `odin_ros_driver` `v0.14.0` at commit
+`6f993ccc4ccad9395bfc68bc3235f993d83c4fe6`.
 
-A hardware test on 2026-07-24 reported:
+A hardware test on 2026-08-09 reported:
 
 ```text
-ROS driver: 0.13.0
+ROS driver: 0.14.0
 SoC:        0.13.1
 Daemon:     0.6.1
 SLAM:       0.12.1
@@ -216,12 +216,12 @@ not include a full Odin1 power cycle.
 - The non-root container cannot use real-time scheduling. The driver uses the
   normal scheduler. The measured stream rates were stable.
 - `Ctrl+C` stops the streams and releases USB. During final shutdown, the
-  vendor executable can report heap corruption. A clean exit can also occur.
-  Confirm that USB is free before you restart the driver.
-- Manifold's public issue tracker has no report for this exact heap error.
-  Driver tag `v0.14.0` appeared on 2026-08-09 with an SDK USB memory-leak fix.
-  This project remains on `v0.13.0`. It has not tested whether `v0.14.0`
-  fixes the shutdown error.
+  older vendor executable could report heap corruption. Manifold driver
+  `v0.14.0` includes an SDK USB memory-leak fix. A short mapping test did not
+  show heap corruption, but the process did not exit during ROS launch's
+  five-second grace period. ROS launch sent `SIGTERM`. USB stayed connected
+  and the next localization start worked. This short test does not prove that
+  the intermittent defect is fixed.
 - A 2026-07-25 test ended with a host USB disconnect and no automatic
   re-enumeration. The kernel log did not give a cause. If preflight reports
   that `2207:0019` is absent after shutdown, power-cycle the Odin1, reconnect
