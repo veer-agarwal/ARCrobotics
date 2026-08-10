@@ -99,6 +99,11 @@ cached build.
 
 ## 5. Connect and check the Odin1
 
+Install the calibrated 0.3048 m square
+[test mount](ODIN1.md#test-mount-and-frames). Put the Odin at the front center.
+Point its optical face forward. Keep the first 0.20 m of its front field of
+view free of robot parts. Do not change its case roll or height.
+
 Use stable Odin1 power. Use a good USB 3 cable and port. If the Odin1 was
 connected during setup, disconnect it and connect it again.
 
@@ -151,14 +156,19 @@ To save a map, keep mapping open. In a second host terminal, run:
 
 Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. Stopping
 mapping before this command completes does not save the map. The output
-directory contains the Odin `.bin`, a viewable PCD, and metadata.
-It also contains the Nav2 PGM and YAML map and a copy of its converter settings.
+directory contains the Odin `.bin`, a viewable PCD, the Nav2 PGM and YAML map,
+metadata, mapping settings, and mount calibration.
 
 Inspect the PCD and occupancy map without the Odin1:
 
 ```bash
 ./scripts/run.sh view-map test_room
 ```
+
+Do not continue until observed floor is white and vertical barriers are black.
+A cell hidden by the robot can stay gray until another observation crosses it.
+Clear floor must not become black as the robot approaches it. See the
+[RViz mapping check](../visualization/RVIZ.md#first-mapping-check).
 
 Restart the Odin1 near its original path and orientation. Then test saved-map
 localization:
@@ -170,6 +180,32 @@ localization:
 Wait for `relocalization success!`. The driver then publishes `map -> odom`.
 See the official [mapping and localization flow][odin-map-flow] for Odin mode
 `2` behavior.
+
+To test path planning without motion, start planner-only mode:
+
+```bash
+./scripts/run.sh planning test_room --visualize
+```
+
+After relocalization, select **2D Goal Pose** in RViz and click a free costmap
+cell. You can also request a path from a second host terminal:
+
+```bash
+./scripts/plan-path.sh 1.5 -0.5 90
+```
+
+Read the [planning guide](../navigation/PLANNING.md) before you evaluate a
+path. This mode does not publish velocity commands.
+
+To run the standard Nav2 replanning and control loop:
+
+```bash
+./scripts/run.sh navigation test_room --visualize
+```
+
+After relocalization, select **Nav2 Goal** in RViz. Navigation mode can publish
+`/cmd_vel`. The repository does not forward that topic to a chassis. Read the
+[navigation guide](../navigation/NAVIGATION.md) before you add an adapter.
 
 ## Deploy a code change
 
