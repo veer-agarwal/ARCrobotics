@@ -9,7 +9,8 @@ This project provides ROS 2 mapping and localization for these devices:
 - NVIDIA Jetson Orin Nano
 - Manifold Tech Odin1 Spatial Memory Module
 
-The project will use Nav2 later. It is also a training project. Developers
+The project includes Nav2 planning and control scaffolding. It is also a
+training project. Developers
 must understand and control all important decisions.
 
 ## Read order
@@ -105,8 +106,18 @@ Robot movement is safety-critical. Before movement, confirm these conditions:
 - The design does not use wheel encoder odometry.
 - The yaw-only turret is the navigation body frame.
 - The chassis can rotate below the turret.
-- The current milestone uses a handheld Odin1 rig.
-- Nav2 motion and chassis control are future work.
+- The current test mount is a 0.3048 m square with the Odin at the front center.
+- The Odin optical face points forward. Its current case roll is intentional.
+- Manifold specifies a 0.20 m sensor minimum range. Keep the first 0.20 m of
+  its front field of view free of robot parts.
+- `turret_link` is the rigid robot frame. `base_footprint` is the level Nav2
+  frame. The Odin driver owns `odom -> imu -> lidar`.
+- Nav2 uses mount-relative obstacle and clearing clouds. Do not remove floor
+  endpoints from the clearing cloud.
+- Mapping classifies the floor in calibrated `turret_link`. Floor endpoints
+  can clear cells but must not mark them occupied. Do not use a fixed `odom`
+  height as the floor test.
+- Chassis integration and robot movement are future work.
 
 Do not change an accepted decision in place. Add a new decision record that
 supersedes the old record.
@@ -116,8 +127,10 @@ supersedes the old record.
 - Put container files in `docker/`.
 - Put ROS 2 packages in the workspace `src/` directory.
 - Do not commit `build/`, `install/`, or `log/` directories.
-- Do not commit maps, bags, point clouds, calibration, credentials, firmware,
-  serial numbers, or other private runtime data.
+- Do not commit maps, bags, point clouds, device factory calibration,
+  credentials, firmware, serial numbers, or other private runtime data.
+- Commit reviewed robot-mount extrinsics as project configuration. Do not put
+  device factory calibration in the mount configuration.
 - Keep host values configurable. Do not put them in the image.
 - Keep third-party source separate from project source.
 - Record each third-party version or commit.
