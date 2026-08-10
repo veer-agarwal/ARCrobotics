@@ -44,13 +44,15 @@ target_map="${target_dir}/odin_map.bin"
 target_cloud="${target_dir}/source_cloud.pcd"
 target_nav_image="${target_dir}/nav2_map.pgm"
 target_nav_yaml="${target_dir}/nav2_map.yaml"
-target_map_generation_config="${target_dir}/map_generation.yaml"
-source_map_generation_config="${project_package}/config/map_generation.yaml"
+target_occupancy_config="${target_dir}/octomap_mapping.yaml"
+source_occupancy_config="${project_package}/config/octomap_mapping.yaml"
+target_mount_config="${target_dir}/odin1_test_mount.yaml"
+source_mount_config="${project_package}/config/odin1_test_mount.yaml"
 recording_marker="${target_dir}/.recording"
 mapping_container_name="ultraviolet-odin1-mapping"
 save_timeout_seconds=135
 cloud_save_timeout_seconds=30
-conversion_timeout_seconds=60
+occupancy_save_timeout_seconds=60
 docker_command=(docker)
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -77,9 +79,15 @@ if ! command -v timeout >/dev/null 2>&1; then
     exit 1
 fi
 
-if [[ ! -f "${source_map_generation_config}" ]]; then
-    echo "The occupancy-map configuration is missing:"
-    echo "${source_map_generation_config}"
+if [[ ! -f "${source_occupancy_config}" ]]; then
+    echo "The OctoMap configuration is missing:"
+    echo "${source_occupancy_config}"
+    exit 1
+fi
+
+if [[ ! -f "${source_mount_config}" ]]; then
+    echo "The Odin1 mount configuration is missing:"
+    echo "${source_mount_config}"
     exit 1
 fi
 
@@ -173,30 +181,33 @@ if [[ ! -s "${target_cloud}" ]]; then
     exit 1
 fi
 
-cp -- "${source_map_generation_config}" "${target_map_generation_config}"
+cp -- "${source_occupancy_config}" "${target_occupancy_config}"
+cp -- "${source_mount_config}" "${target_mount_config}"
 
 echo "Creating the Nav2 occupancy map..."
-if ! conversion_response="$(
-    timeout "${conversion_timeout_seconds}" \
+if ! occupancy_save_response="$(
+    timeout "${occupancy_save_timeout_seconds}" \
         "${docker_command[@]}" exec "${mapping_container_name}" bash -lc \
         "source /opt/ros/humble/setup.bash \
         && source /workspace/ros_ws/install/setup.bash \
-        && ros2 run ultraviolet_odin1_nav pcd_to_occupancy.py \
-            --input /workspace/runtime/maps/${map_name}/source_cloud.pcd \
-            --output-image /workspace/runtime/maps/${map_name}/nav2_map.pgm \
-            --output-yaml /workspace/runtime/maps/${map_name}/nav2_map.yaml \
-            --config /workspace/runtime/maps/${map_name}/map_generation.yaml" \
+        && ros2 run nav2_map_server map_saver_cli \
+            -t /mapping/occupancy \
+            -f /workspace/runtime/maps/${map_name}/nav2_map \
+            --fmt pgm \
+            --mode trinary \
+            --free 0.25 \
+            --occ 0.65" \
         2>&1
 )"; then
-    echo "The occupancy-map conversion failed."
-    echo "${conversion_response}"
+    echo "The live occupancy-map save failed."
+    echo "${occupancy_save_response}"
     echo "The Odin map was not requested. Keep the mapping session open."
     exit 1
 fi
-echo "${conversion_response}"
+echo "${occupancy_save_response}"
 
 if [[ ! -s "${target_nav_image}" || ! -s "${target_nav_yaml}" ]]; then
-    echo "The converter reported success, but a Nav2 map file is missing or empty."
+    echo "Map Saver reported success, but a Nav2 map file is missing or empty."
     exit 1
 fi
 
@@ -303,7 +314,10 @@ saved_at_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'nav2_map_yaml: "nav2_map.yaml"\n'
     printf 'nav2_map_image: "nav2_map.pgm"\n'
     printf 'nav2_map_frame: "map"\n'
-    printf 'map_generation_config: "map_generation.yaml"\n'
+    printf 'occupancy_mapping_config: "octomap_mapping.yaml"\n'
+    printf 'occupancy_mapping_mount_config: "odin1_test_mount.yaml"\n'
+    printf 'occupancy_mapping_source: "/mapping/cloud_filtered"\n'
+    printf 'occupancy_mapping_backend: "octomap_server"\n'
     printf 'odin_driver_revision: "%s"\n' "${driver_revision}"
     printf 'map_format: "manifold_odin1_bin"\n'
 } >"${target_dir}/metadata.yaml"

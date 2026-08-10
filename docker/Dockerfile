@@ -32,6 +32,7 @@ RUN apt-get update \
         ros-humble-message-filters \
         ros-humble-navigation2 \
         ros-humble-nav2-bringup \
+        ros-humble-octomap-server \
         ros-humble-pcl-conversions \
         ros-humble-rosidl-default-generators \
         ros-humble-sensor-msgs-py \

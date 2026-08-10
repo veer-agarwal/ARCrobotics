@@ -1,0 +1,39 @@
+# Current front-center Odin1 mount on a 0.3048 m square test robot.
+# Recalibrate these values if the module position or case angle changes.
+planar_robot_frame:
+  ros__parameters:
+    input_topic: /odin1/odometry_highfreq
+    covariance_topic: /odin1/odometry
+    output_topic: /robot/odometry
+    odom_frame: odom
+    imu_frame: imu
+    rigid_body_frame: turret_link
+    planar_body_frame: base_footprint
+    # Measured inverse of turret_link -> imu. Quaternion order is X, Y, Z, W.
+    imu_to_body_translation: [-0.141174, -0.128623, 0.008805]
+    imu_to_body_quaternion_xyzw: [-0.730084, -0.031323, 0.033541, 0.681814]
+    publish_rate: 50.0
+
+obstacle_cloud_filter:
+  ros__parameters:
+    rigid_body_frame: turret_link
+    # Manifold requires an unobstructed front FOV within 0.2 m.
+    minimum_range: 0.20
+    # Floor residual p95 was 0.0173 m in this mount.
+    min_obstacle_height: 0.04
+    max_obstacle_height: 0.50
+    clearing_min_height: -0.10
+    clearing_max_height: 0.50
+    # Remove returns inside the square test robot plus 0.02 m padding.
+    body_exclusion_min: [-0.1724, -0.1724, -0.02]
+    body_exclusion_max: [0.1724, 0.1724, 0.50]
+
+mapping_cloud_filter:
+  ros__parameters:
+    expected_frame: lidar
+    rigid_body_frame: turret_link
+    # Preserve floor endpoints. OctoMap uses them only for clearing rays.
+    exclusion_min: [0.03, 0.12, -0.20]
+    exclusion_max: [0.11, 0.23, -0.05]
+    body_exclusion_min: [-0.1724, -0.1724, -0.02]
+    body_exclusion_max: [0.1724, 0.1724, 0.50]

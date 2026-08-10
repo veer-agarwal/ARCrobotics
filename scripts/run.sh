@@ -7,12 +7,16 @@ usage() {
 Usage:
   ./scripts/run.sh mapping MAP_NAME [--visualize]
   ./scripts/run.sh localization MAP_NAME [--visualize]
+  ./scripts/run.sh planning MAP_NAME [--visualize]
+  ./scripts/run.sh navigation MAP_NAME [--visualize]
   ./scripts/run.sh view-map MAP_NAME
   ./scripts/run.sh odometry
 
 Modes:
   mapping       Start Odin mapping and record the paired source cloud
   localization Load the paired Odin and Nav2 maps for saved-map localization
+  planning      Localize and start the path planner without motion control
+  navigation    Start the standard Nav2 replanning and control loop
   view-map      Show a saved source_cloud.pcd in local RViz without the Odin1
   odometry      Run the minimal odometry-only hardware diagnostic
 
@@ -155,7 +159,7 @@ case "${mode}" in
         )
         launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} cloud_output:=/workspace/runtime/maps/${map_name}/source_cloud.pcd"
         ;;
-    localization)
+    localization|planning|navigation)
         if [[ $# -lt 1 || $# -gt 2 ]]; then
             usage
             exit 2
@@ -164,7 +168,7 @@ case "${mode}" in
         option="${2:-}"
         validate_map_name "${map_name}"
         if [[ -n "${option}" && "${option}" != "--visualize" ]]; then
-            echo "Unknown localization option: ${option}"
+            echo "Unknown ${mode} option: ${option}"
             usage
             exit 2
         fi
@@ -191,8 +195,19 @@ case "${mode}" in
             visualize="true"
             enable_local_display
         fi
-        compose_arguments+=(--name "ultraviolet-odin1-localization")
-        launch_command="ros2 launch ultraviolet_odin1_nav odin1_localization.launch.py config_file:=/workspace/runtime/maps/${map_name}/.odin1_localization.yaml map_yaml:=/workspace/runtime/maps/${map_name}/nav2_map.yaml visualize:=${visualize}"
+        launch_file="odin1_localization.launch.py"
+        container_name="ultraviolet-odin1-localization"
+        if [[ "${mode}" == "planning" ]]; then
+            launch_file="odin1_planning.launch.py"
+            container_name="ultraviolet-odin1-planning"
+        elif [[ "${mode}" == "navigation" ]]; then
+            launch_file="odin1_navigation.launch.py"
+            container_name="ultraviolet-odin1-navigation"
+            echo "Navigation mode can publish /cmd_vel."
+            echo "No project component forwards it to a chassis."
+        fi
+        compose_arguments+=(--name "${container_name}")
+        launch_command="ros2 launch ultraviolet_odin1_nav ${launch_file} config_file:=/workspace/runtime/maps/${map_name}/.odin1_localization.yaml map_yaml:=/workspace/runtime/maps/${map_name}/nav2_map.yaml visualize:=${visualize}"
         ;;
     view-map)
         if [[ $# -ne 1 ]]; then
