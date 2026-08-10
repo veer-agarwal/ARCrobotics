@@ -1,131 +1,185 @@
-# Inspecting Odin1 Mapping Locally in RViz
+# View Odin1 Mapping in RViz
 
-RViz is the simplest supported way to inspect Odin mapping while working
-directly at the Jetson. The Odin still performs mapping onboard; RViz only
-subscribes to and renders its ROS topics.
+RViz shows the live Odin1 map on the Jetson. The Odin1 builds the map. RViz
+only displays ROS topics.
 
-The project launcher starts the Odin in mapping mode and opens RViz with a
-preconfigured mapping view. You do not need to start a container or configure
-RViz by hand.
+Last hardware test: 2026-08-09.
 
-## First-time initialization
+## First setup
 
-Run these commands in a terminal on the Jetson host, from the graphical
-desktop:
+Open a terminal on the Jetson desktop. Run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/install-odin-udev.sh
-./scripts/build-image.sh
-./scripts/import-dependencies.sh
-./scripts/build-workspace.sh
+./scripts/setup.sh
 ```
 
-The udev command is a one-time host setup. If it installs the rule while the
-Odin is already connected, unplug and reconnect the Odin before continuing.
-The other commands build the container, import the pinned vendor driver, apply
-the project compatibility patch, and build the ROS workspace.
+Reconnect the Odin1 if it was connected during setup.
 
-Repeat the image build only after `docker/Dockerfile` or image dependencies
-change. Repeat the dependency import after the pinned dependency or its patch
-changes. Repeat the workspace build after ROS package code, launch files, or
-configuration changes.
+## Start the view
 
-## Start a mapping session
-
-Power and connect the Odin over USB 3, keep it stationary during startup, and
-run on the Jetson host:
+Power the Odin1. Connect it with USB 3. Keep it stationary. Then run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/run-odin-rviz.sh
+./scripts/run.sh mapping test_room --visualize
 ```
 
-Do not first enter the development container. The wrapper starts the container,
-Odin mapping, and RViz together. It must be launched from a Jetson graphical
-desktop terminal because RViz needs the active X11 display.
+Do not enter the ROS container first. The script starts the container, driver,
+mapping mode, and RViz.
 
-Wait for the terminal to report:
+Wait for this message:
 
 ```text
 Device ready and streams activated
 ```
 
-RViz should already be open. Move the handheld rig slowly after that message.
-Press `Ctrl+C` in the launch terminal to stop the driver, close RViz, release
-the USB device, and remove the temporary container.
+Move the rig slowly after this message. Press `Ctrl+C` in the terminal to stop
+RViz and the driver.
 
-## What the saved view shows
+The driver releases USB before it exits. Read the
+[Odin1 guide](../bringup/ODIN1.md) for current shutdown test results.
 
-The RViz fixed frame is `odom`, matching the currently verified handheld TF
-tree.
+## RViz displays
 
-- **Ground Grid** is a stationary scale and orientation reference.
-- **TF Tree** shows the relationship between `odom` and
-  `odin1_base_link`.
-- **Odin SLAM Cloud** displays `/odin1/cloud_slam` and is enabled by default.
-  Use it to assess the mapping result.
-- **Odin Raw Cloud** displays the current `/odin1/cloud_raw` observation and
-  is disabled by default to reduce rendering load. Select its checkbox in the
-  Displays panel when you need to compare raw sensor data.
-- **Odin Odometry** shows the pose axes from `/odin1/odometry`.
+RViz uses `odom` as its fixed frame.
 
-Use the left mouse button to rotate the camera, the middle mouse button to pan,
-and the scroll wheel to zoom. Press `F` while the mouse is over a selected
-object to focus the camera on it.
+- **Ground Grid:** Shows scale and orientation.
+- **TF Tree:** Shows vendor `odom`, `imu`, and `lidar` frames plus project
+  `turret_link` and level `base_footprint`.
+- **Nav2 Occupancy Map:** Shows the ray-traced grid during mapping and `/map`
+  after a saved map is loaded.
+- **Odin SLAM Cloud:** Shows `/odin1/cloud_slam`. It is on by default.
+- **Odin Raw Cloud:** Shows `/odin1/cloud_raw`. It is off by default.
+- **Nav2 Obstacle Cloud:** Shows `/odin1/cloud_obstacles` after robot, self,
+  and floor removal. It is off by default.
+- **Robot Planar Odometry:** Shows `/robot/odometry` with small level axes.
+- **Live Global Costmap:** Shows the saved map with live obstacles and
+  inflation. It is available in planning and navigation modes.
+- **Live Local Costmap:** Shows the rolling obstacle map used by Controller
+  Server. It is available in navigation mode.
+- **Planned Path:** Shows the most recent Planner Server result on `/plan`.
+- **Local Controller Plan:** Shows the DWB result on `/local_plan`.
 
-## A useful first mapping test
+Use the left mouse button to rotate the view. Use the middle button to move the
+view. Use the wheel to zoom. Select an object and press `F` to focus on it.
 
-1. Leave the rig stationary until the device-ready message appears.
-2. Confirm that **Odin SLAM Cloud** has a green **OK** status in the Displays
-   panel.
-3. Walk slowly around a small room while keeping nearby walls and furniture in
-   view.
-4. Return to the starting area and inspect whether previously observed
-   surfaces align rather than appearing as duplicated walls.
-5. Briefly enable **Odin Raw Cloud** if you need to distinguish the current
-   observation from the mapping cloud.
-6. Stop the session with `Ctrl+C`.
+## First mapping check
 
-This checks the live mapping view only. Saving a map and relocalizing from a
-saved map are separate, not-yet-verified milestones.
+1. Keep the rig stationary until the ready message appears.
+2. Make sure **Odin SLAM Cloud** has a green **OK** status.
+3. Move the mounted test robot slowly around a small room.
+4. Keep clear floor and one vertical barrier in the sensor view.
+5. Move away from the start area so new rays can observe it.
+6. Turn off **Odin SLAM Cloud** to inspect the occupancy grid.
+7. Make sure observed floor is white and the barrier is black.
+8. Make sure floor does not become black as the robot approaches it.
+9. Look for duplicate or misaligned surfaces.
+10. Turn on **Odin Raw Cloud** only if you need a comparison.
+11. Press `Ctrl+C` to stop the session.
 
-## Troubleshooting
+This procedure checks the live map only. It does not save the map. The small
+red, green, and blue axes show the robot pose. Disable **Robot Planar
+Odometry** if they hide the grid.
 
-### The wrapper says no graphical display is available
+In mapping mode, the occupancy map colors mean:
 
-Run it in a terminal opened from the Jetson desktop. A plain SSH session does
-not normally have access to the Jetson's display.
+- White: free space found by ray tracing.
+- Black: occupied space.
+- Gray: space with no observation.
 
-### RViz opens but the cloud is blank
+The cell below the robot can stay gray while the padded body volume occludes
+it. It must not become black on clear floor. View it from another pose before
+you require it to become white. Ground endpoints clear their rays but do not
+mark occupied cells.
 
-In the Displays panel:
+The live costmap displays are not active in mapping mode. Ignore or disable
+their warning status.
 
-1. Confirm **Global Options > Fixed Frame** is `odom`.
-2. Expand **Odin SLAM Cloud** and read its status message.
-3. Confirm its topic is `/odin1/cloud_slam`.
-4. Confirm its reliability policy is **Best Effort**.
-5. Confirm the terminal reported that the Odin was ready.
+## Inspect a saved map
 
-Mapping mode is required for the SLAM cloud. The lower-overhead
-`run-odin.sh` odometry command does not produce this stream.
+Save the map before you stop the mapping session. Then run:
 
-### RViz becomes sluggish
+```bash
+./scripts/run.sh view-map test_room
+```
 
-Leave **Odin Raw Cloud** disabled, close other GPU-heavy desktop applications,
-and display only the SLAM cloud. RViz is a development diagnostic and is not
-intended to run during the final headless robot workload.
+The Odin1 is not required. The command starts Nav2 Map Server. RViz uses `map`
+as its fixed frame. It shows `nav2_map.pgm` and the 5 cm voxel-filtered source
+PCD together. Use the **Nav2 Occupancy Map** display to inspect occupied, free,
+and unknown cells. Use **Odin SLAM Cloud** to compare the grid with its source.
 
-### X11 access and cleanup
+## View saved-map localization
 
-The wrapper grants the current host user access to the active X11 display
-while the container is running. Its exit handler revokes that access when the
-session ends, including after `Ctrl+C`. It does not grant unrestricted X
-server access.
+Place the Odin1 near its original path and orientation. Then run:
 
-## Remote visualization
+```bash
+./scripts/run.sh localization test_room --visualize
+```
 
-RViz in this guide runs locally on the Jetson. For a separate computer on the
-same trusted network, use the supported
-[Foxglove mapping workflow](FOXGLOVE.md). Direct remote RViz over ROS DDS is
-not currently configured.
+RViz uses `map` as its fixed frame. Before the Odin1 matches the saved map,
+the occupancy map is visible, but live Odin data can report that the `map`
+frame does not exist. This condition is normal. Wait for
+`relocalization success!`. Then check that the TF display contains
+the vendor Odin chain and the `odom -> base_footprint` project frame. Turn off
+**Odin SLAM Cloud** to inspect only the occupancy map.
+
+## View a planned path
+
+Start planning mode with `--visualize`. Wait for Odin relocalization and
+Planner Server activation. Select **2D Goal Pose**. Click and drag on a free
+costmap cell. RViz shows a green path on `/plan`. You can also use
+`plan-path.sh` as described in the [planning guide](../navigation/PLANNING.md).
+
+For a floor-filter check, enable **Odin Raw Cloud** and **Nav2 Obstacle Cloud**.
+Floor points can be present in the raw cloud. They must not be present in the
+obstacle cloud, and the cell at `base_footprint` must not become lethal on
+clear floor.
+
+## View standard navigation
+
+Start navigation mode with `--visualize`. Wait for Odin relocalization and
+`Nav2 navigation is active.` Select **Nav2 Goal**, then click and drag on a
+free costmap cell. Do not use **2D Goal Pose** in this mode.
+
+The green global path updates at 1 Hz. The orange local plan and rolling local
+costmap update as Controller Server evaluates motion. Use the **Navigation 2**
+panel to cancel the goal. See the [navigation guide](../navigation/NAVIGATION.md).
+
+Navigation mode can publish `/cmd_vel`. The repository does not forward it to
+a chassis.
+
+The global and local costmap displays show warnings in mapping or localization
+mode because those modes do not start Nav2 costmap servers. This condition is
+normal. Disable these displays while you inspect a map.
+
+## Fault isolation
+
+### The script reports no display
+
+Run the command in a terminal on the Jetson desktop. A normal SSH session does
+not have access to the Jetson display.
+
+### RViz does not show the SLAM cloud
+
+Check these RViz values:
+
+1. Set **Global Options > Fixed Frame** to `odom`.
+2. Set the SLAM cloud topic to `/odin1/cloud_slam`.
+3. Set its reliability to **Best Effort**.
+4. Make sure the driver printed the ready message.
+
+Use mapping or localization mode. Odometry mode does not publish the SLAM
+cloud.
+
+### RViz is slow
+
+Turn off **Odin Raw Cloud**. Close other GPU applications. Use RViz only for
+development tests. Do not use it in the final headless robot process.
+
+### X11 access
+
+The script gives the current host user temporary access to X11. It removes the
+access when the command stops. It does not give unrestricted X11 access.
+
+The project does not configure remote RViz or remote ROS DDS.

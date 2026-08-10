@@ -1,4 +1,4 @@
-# Headless configuration for handheld Odin1 mapping.
+# Headless configuration for mounted Odin1 mapping.
 # Keep every key expected by the vendor parser, even when a feature is off.
 register_keys:
   strict_usb3.0_check: 1
