@@ -114,9 +114,10 @@ Robot movement is safety-critical. Before movement, confirm these conditions:
   frame. The Odin driver owns `odom -> imu -> lidar`.
 - Nav2 uses mount-relative obstacle and clearing clouds. Do not remove floor
   endpoints from the clearing cloud.
-- Mapping classifies the floor in calibrated `turret_link`. Floor endpoints
-  can clear cells but must not mark them occupied. Do not use a fixed `odom`
-  height as the floor test.
+- The project OctoMap extension classifies the floor by calibrated
+  `turret_link` height. It does not use a per-frame PCL plane fit. Floor rays
+  and endpoints become free. Do not use a fixed `odom` height as the floor
+  test.
 - Chassis integration and robot movement are future work.
 
 Do not change an accepted decision in place. Add a new decision record that

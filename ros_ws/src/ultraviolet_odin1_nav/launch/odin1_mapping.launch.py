@@ -76,8 +76,8 @@ def generate_launch_description():
                 parameters=[occupancy_config, mount_config],
             ),
             Node(
-                package="octomap_server",
-                executable="octomap_server_node",
+                package="ultraviolet_odin1_nav",
+                executable="calibrated_octomap_server",
                 name="octomap_server",
                 output="screen",
                 parameters=[occupancy_config],

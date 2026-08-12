@@ -7,12 +7,74 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(OCTOMAP REQUIRED)
+find_package(octomap_ros REQUIRED)
+find_package(octomap_server REQUIRED)
+find_package(pcl_conversions REQUIRED)
+find_package(pcl_ros REQUIRED)
+find_package(rcl_interfaces REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+
+add_library(calibrated_octomap_server_lib
+  src/calibrated_octomap_server.cpp
+)
+target_include_directories(calibrated_octomap_server_lib
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+ament_target_dependencies(calibrated_octomap_server_lib
+  geometry_msgs
+  octomap_ros
+  octomap_server
+  pcl_conversions
+  pcl_ros
+  rcl_interfaces
+  rclcpp
+  sensor_msgs
+  tf2
+  tf2_ros
+)
+target_link_libraries(calibrated_octomap_server_lib
+  ${OCTOMAP_LIBRARIES}
+)
+
+add_executable(calibrated_octomap_server
+  src/calibrated_octomap_server_main.cpp
+)
+target_link_libraries(calibrated_octomap_server
+  calibrated_octomap_server_lib
+)
+ament_target_dependencies(calibrated_octomap_server
+  rclcpp
+)
+
+install(
+  DIRECTORY include/
+  DESTINATION include
+)
+
+install(
+  TARGETS calibrated_octomap_server_lib calibrated_octomap_server
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+)
 
 install(
   DIRECTORY behavior_trees config launch
   DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE
   PATTERN "*.pyc" EXCLUDE
+)
+
+install(
+  FILES LICENSE THIRD_PARTY_NOTICES.md
+  DESTINATION share/${PROJECT_NAME}
 )
 
 install(
@@ -38,6 +100,7 @@ install(
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
@@ -61,6 +124,18 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_preview_behavior_tree
     test/test_preview_behavior_tree.py
+  )
+  ament_add_gtest(
+    test_calibrated_octomap_server
+    test/test_calibrated_octomap_server.cpp
+  )
+  target_link_libraries(
+    test_calibrated_octomap_server
+    calibrated_octomap_server_lib
+  )
+  ament_target_dependencies(
+    test_calibrated_octomap_server
+    rclcpp
   )
 endif()
 

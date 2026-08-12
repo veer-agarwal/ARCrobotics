@@ -317,7 +317,7 @@ saved_at_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'occupancy_mapping_config: "octomap_mapping.yaml"\n'
     printf 'occupancy_mapping_mount_config: "odin1_test_mount.yaml"\n'
     printf 'occupancy_mapping_source: "/mapping/cloud_filtered"\n'
-    printf 'occupancy_mapping_backend: "octomap_server"\n'
+    printf 'occupancy_mapping_backend: "calibrated_octomap_server"\n'
     printf 'odin_driver_revision: "%s"\n' "${driver_revision}"
     printf 'map_format: "manifold_odin1_bin"\n'
 } >"${target_dir}/metadata.yaml"
