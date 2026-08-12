@@ -20,6 +20,15 @@ to `turret_link`. Update
 [`odin1_test_mount.yaml`](ros_ws/src/ultraviolet_odin1_nav/config/odin1_test_mount.yaml),
 then make new maps. Do not reuse the test-mount values on another robot.
 
+## Floor mapping
+
+The problem was not sensor tilt. The Odin is elevated above the ground, and
+early mapping inserted its floor returns as occupied points. The floor then
+became black obstacle cells. The project now checks point height relative to
+the calibrated ground plane in `turret_link`. Floor rays clear visible space
+but do not mark the floor as occupied. The filters also remove returns from
+the robot body and the Odin's 0.20 m blind zone.
+
 ## Map
 
 ```bash
