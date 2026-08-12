@@ -74,9 +74,11 @@ view. Use the wheel to zoom. Select an object and press `F` to focus on it.
 6. Turn off **Odin SLAM Cloud** to inspect the occupancy grid.
 7. Make sure observed floor is white and the barrier is black.
 8. Make sure floor does not become black as the robot approaches it.
-9. Look for duplicate or misaligned surfaces.
-10. Turn on **Odin Raw Cloud** only if you need a comparison.
-11. Press `Ctrl+C` to stop the session.
+9. Make sure the 0.25 m to 0.75 m region directly ahead stays white.
+10. Make sure no black strip touches the small lidar axes in a clear scene.
+11. Look for duplicate or misaligned surfaces.
+12. Turn on **Odin Raw Cloud** only if you need a comparison.
+13. Press `Ctrl+C` to stop the session.
 
 This procedure checks the live map only. It does not save the map. The small
 red, green, and blue axes show the robot pose. Disable **Robot Planar
@@ -91,10 +93,15 @@ In mapping mode, the occupancy map colors mean:
 The cell below the robot can stay gray while the padded body volume occludes
 it. It must not become black on clear floor. View it from another pose before
 you require it to become white. Ground endpoints clear their rays but do not
-mark occupied cells.
+mark occupied cells. A black strip at the lidar axes indicates a fixed
+near-field self-return. The project removes the two measured lobes before map
+insertion.
 
 The live costmap displays are not active in mapping mode. Ignore or disable
 their warning status.
+
+For terminal checks and fault isolation, use the
+[OctoMap floor handoff](../agents/OCTOMAP_FLOOR_HANDOFF.md).
 
 ## Inspect a saved map
 

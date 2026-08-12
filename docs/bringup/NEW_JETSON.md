@@ -102,7 +102,10 @@ cached build.
 Install the calibrated 0.3048 m square
 [test mount](ODIN1.md#test-mount-and-frames). Put the Odin at the front center.
 Point its optical face forward. Keep the first 0.20 m of its front field of
-view free of robot parts. Do not change its case roll or height.
+view free of robot parts. Do not change its case roll or height. During the
+first mapping check, reject the map if a black strip touches the lidar axes in
+a clear scene. The measured self-return boxes can differ after an Odin module
+or mount change.
 
 Use stable Odin1 power. Use a good USB 3 cable and port. If the Odin1 was
 connected during setup, disconnect it and connect it again.
@@ -124,6 +127,10 @@ If no driver or updater is active, run the short hardware probe:
 
 The probe has a 25-second limit. It checks the driver connection and streams.
 It does not update firmware.
+
+Before you save the first map, complete the
+[OctoMap floor check](../agents/OCTOMAP_FLOOR_HANDOFF.md). Clear floor in front
+must be white, and a real barrier must stay black.
 
 ## 6. Start a mode
 
@@ -177,9 +184,9 @@ localization:
 ./scripts/run.sh localization test_room --visualize
 ```
 
-Wait for `relocalization success!`. The driver then publishes `map -> odom`.
-See the official [mapping and localization flow][odin-map-flow] for Odin mode
-`2` behavior.
+Wait for `relocalization success!`. The pinned driver then publishes the
+`odom -> map` TF edge. TF also provides the inverse lookup. See the official
+[mapping and localization flow][odin-map-flow] for Odin mode `2` behavior.
 
 To test dynamic path planning without motion, start planner-only mode:
 

@@ -37,7 +37,8 @@ register_keys:
   showpath: 0
   showcamerapose: 0
 
-  # Mode 2 loads an Odin map and publishes map -> odom after a match.
+  # Mode 2 loads an Odin map. The pinned driver publishes odom -> map after
+  # a match.
   custom_map_mode: 2
   custom_init_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
   custom_init_pose_search_radius: 4.0

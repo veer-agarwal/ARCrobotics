@@ -73,10 +73,12 @@ The obstacle filter classifies points in `turret_link`:
 - `/odin1/cloud_clearing` retains floor endpoints for free-space ray tracing.
 
 Mapping uses the same calibrated `turret_link` differently. Its prefilter
-keeps valid floor endpoints. OctoMap identifies those points as ground, uses
-their rays to clear free space, and does not mark their endpoints occupied.
+keeps valid floor endpoints. The project OctoMap extension classifies them by
+height. Their rays and endpoints become free. It does not fit a new plane in
+each frame.
+
 See [ADR 0015](../decisions/0015-use-a-calibrated-front-mount-and-planar-robot-frame.md)
-and [ADR 0016](../decisions/0016-use-calibrated-octomap-ground-filtering.md).
+and [ADR 0019](../decisions/0019-use-deterministic-octomap-ground-classification.md).
 
 ## Set up the Odin1
 
@@ -156,16 +158,16 @@ an existing map directory.
 
 During mapping, the Odin1 does SLAM and publishes its pose and raw depth cloud.
 The mapping prefilter removes non-finite returns, returns closer than 0.20 m,
-the measured Odin self-return, and the padded test-robot volume. It keeps one
+two measured Odin self-return lobes, and the padded test-robot volume. It keeps one
 point per 0.075 m voxel in each frame and publishes at no more than 2.0 Hz.
 This rate is for a slow mapping pass. The filter drops a frame if fewer than
 100 points remain.
 
-OctoMap transforms the filtered cloud into calibrated `turret_link` for ground
-extraction. Floor points clear their observation rays but do not become
-occupied endpoints. Other points can mark obstacles. OctoMap publishes a
-non-latched internal grid. A project relay retains only the latest 2D grid on
-`/mapping/occupancy` for RViz and Map Saver.
+The project OctoMap server transforms the filtered cloud into calibrated
+`turret_link`. It classifies floor by height without a PCL plane fit. Floor
+rays and endpoints become free. Other points can mark obstacles. The server
+publishes a non-latched internal grid. A project relay retains only the latest
+2D grid on `/mapping/occupancy` for RViz and Map Saver.
 
 The save command freezes the diagnostic PCD and saves the occupancy grid as
 PGM and YAML files. It then sends `save_map=1` to the Odin driver. The driver
@@ -208,12 +210,15 @@ White cells must fill visible floor space. Black cells must follow walls and
 obstacles. Gray cells must contain only unobserved space. The cell below the
 robot can stay gray while the body occludes it. Observe that cell from another
 pose before you require it to become white. Reject a map if the robot starts
-in a black cell.
+in a black cell. In a clear scene, reject the map if a black strip touches the
+lidar axes or if any occupied cell is within 0.30 m of the sensor. Such cells
+can be a fixed sensor self-return rather than the floor. See
+[ADR 0020](../decisions/0020-filter-both-odin-self-return-lobes.md).
 
 Older map builders either left visible floor unknown or marked it occupied.
-Ground extraction also failed before the calibrated frame and per-frame input
-filter were available. Repeated OctoMap bounding-box clearing then caused a
-server crash. The current pipeline does not use those methods.
+Stock PCL ground fitting also failed on some calibrated real frames. Repeated
+OctoMap bounding-box clearing caused a server crash. The current pipeline does
+not use those methods.
 
 A 2026-08-09 live hardware sample had no occupied cell within 0.20 m of
 `base_footprint`. The nearest occupied cell was approximately 0.201 m away at
@@ -221,10 +226,27 @@ the nearby barrier. The base cell was gray because the body occluded it. This
 test verified one stationary sample. The 0.20 m input cutoff means it did not
 independently verify ground rejection or a complete moving map.
 
-The final live tuning run continued for more than two minutes. It produced an
-effective 1.68 Hz and a median of approximately 3,794 points per frame. OctoMap
-had zero queue drops and no RANSAC failures, TF errors, or repeated error
-output. The retained occupancy grid reached Map Saver, and the save completed.
+The first 2026-08-12 deterministic-classifier run continued for more than four
+minutes. Ten consecutive grids kept all 20 cells from 0.25 m to 0.75 m ahead
+and 0.20 m to each side free. It kept 79 of 80 repeatedly observed wall or
+furniture cells occupied. The grid updated at approximately 1.73 Hz. The run
+had no RANSAC, ground-plane, recurring TF, queue, heap, or process errors. It
+stopped cleanly.
+
+A later stationary run saved the corrected map as
+`stationary_e2e_20260812`. It produced the Odin map, a 21 by 26 occupancy
+grid, and an 18,368-point source cloud. Without moving the rig, Odin matched
+the saved map in approximately four seconds. The `map -> odom` and
+`map -> base_footprint` transforms were stable. Planner Server then produced
+a 0.97 m path and changed it around a temporary software obstacle. This is an
+unchanged-pose integration smoke test. A slow moving map remains necessary
+for mapping-quality acceptance.
+
+A same-pose comparison then tested six earlier maps. Three Odin `.bin` files
+matched, but every paired old Nav2 grid put occupied cells under the current
+padded square footprint. Three other Odin maps did not match within two
+minutes. Do not use an Odin relocalization message alone to accept a map. Also
+verify that the complete robot footprint is in known free cells.
 
 ## Inspect a saved map
 
@@ -261,21 +283,22 @@ relocalization success!
 ```
 
 After the last message, check that RViz uses `map` as its fixed frame. The
-driver publishes `map -> odom` only after a successful match. If the first
-match fails, Manifold states that fallback SLAM continues and retries in the
+pinned driver publishes the `odom -> map` TF edge only after a successful
+match. TF also provides the inverse lookup that Nav2 needs. If the first match
+fails, Manifold states that fallback SLAM continues and retries in the
 background. Move the device slowly through a familiar area.
 
-Do not use a stationary, single-view map as a relocalization acceptance test.
-On 2026-08-09, the project made and loaded such a map without moving the
-Odin1. Odometry and a 3,302-point SLAM cloud were live, but the device did not
-report a match or publish `map -> odom` after more than two minutes. This test
-does not distinguish between insufficient map coverage and a need for motion
-during matching. Record a path through a distinctive area for the next test.
+Use a stationary, single-view map only as an integration smoke test. On
+2026-08-09, one such map did not match after more than two minutes. On
+2026-08-12, the corrected `stationary_e2e_20260812` map matched at the
+unchanged pose in approximately four seconds. Thus motion is not always
+required. If a match does not occur, move slowly through a familiar area.
+Use a moving map through a distinctive area for final acceptance.
 
 Nav2 Map Server loads the paired `nav2_map.yaml` and publishes `/map`. RViz
 shows this occupancy map when visualization is enabled. The command does not
-run AMCL because Odin supplies `map -> odom`. It also does not start Nav2
-planning, control, or behavior servers.
+run AMCL because Odin supplies the transform between `map` and `odom`. It also
+does not start Nav2 planning, control, or behavior servers.
 
 An integrated hardware test on 2026-08-09 loaded the `room_01` 64 by 60 grid,
 activated Map Server, published `/map`, and reported Odin relocalization
@@ -304,8 +327,8 @@ again with driver v0.14.0 on 2026-08-09. Rates are approximate.
 
 Mode `0` did not publish the SLAM cloud. Mode `1` published it. The project has
 verified Odin map saving. A mode `2` test on 2026-07-25 reported
-`relocalization success!` and published a stable `map -> odom`. This test did
-not include a full Odin1 power cycle.
+`relocalization success!` and published a stable localization transform
+between `map` and `odom`. This test did not include a full Odin1 power cycle.
 
 ## Known driver limits
 

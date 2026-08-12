@@ -66,6 +66,18 @@ Reject the test if floor under or in front of the Odin becomes red or purple
 when the robot approaches it. The mount-relative filter must keep that floor
 out of `/odin1/cloud_obstacles`.
 
+## Verified stationary smoke test
+
+On 2026-08-12, Odin relocalized against a new corrected stationary map in
+approximately four seconds. Planning mode produced a 17-pose, 0.97 m path.
+A temporary software obstacle across that route changed it to a 26-pose,
+approximately 1.5 m detour. After the obstacle publisher stopped and the
+costmap was cleared, the short path returned. All sampled path poses were free
+in both `/map` and `/global_costmap/costmap`. No `/cmd_vel` topic existed.
+
+This verifies localization, costmap input, replanning, and the no-motion
+boundary. It does not verify a moving robot or a competition-size map.
+
 ## Current planner limits
 
 - The planner is NavFn with the `GridBased` identifier.

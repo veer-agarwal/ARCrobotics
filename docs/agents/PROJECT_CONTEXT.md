@@ -56,11 +56,12 @@ tests:
 5. Plan with a level robot frame and live floor rejection.
 
 The Odin topic, TF, map-save, and saved-map localization flows have completed
-hardware tests. The calibrated mapping pipeline passed a stationary sample and
-a save smoke test. A complete moving map and a full-power-cycle localization
-test remain. The calibrated-frame planning test is in progress. The standard
-Nav2 navigation loop is scaffolded. Robot movement and the chassis adapter
-remain future work.
+hardware tests. The deterministic mapping pipeline passed a stationary floor
+and obstacle test. Stationary saved-map localization and calibrated-frame
+planning also passed. A complete moving map with this implementation, a
+full-power-cycle localization test, and moving navigation acceptance remain.
+The standard Nav2 navigation loop is scaffolded. Robot movement and the
+chassis adapter remain future work.
 
 ## Current repository state
 
@@ -71,6 +72,8 @@ remain future work.
 - `ultraviolet_odin1_nav` is the project ROS package.
 - `odin_ros_driver` is a pinned third-party package.
 - Both packages build.
+- GitLab CI builds and tests `ultraviolet_odin1_nav` in the official ROS 2
+  Humble base image. Hardware, NVIDIA, USB, and Odin checks stay on the Jetson.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
 - The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`,
   `save-map.sh`, and `plan-path.sh`.
@@ -104,11 +107,13 @@ remain future work.
 - Navigation commands pass through `/cmd_vel_nav`, `/cmd_vel_smoothed`, and
   Collision Monitor before `/cmd_vel`. No project component forwards
   `/cmd_vel` to a chassis.
-- A measured lidar-frame self-return is removed from `/odin1/cloud_raw` before
-  Nav2 receives the filtered clouds. Its median was approximately
-  `(0.072, 0.181, -0.127)` m and varied by less than 2 mm across ten stationary
-  frames. The filter also removes the padded test-robot volume. It classifies
-  points by height in `turret_link`. Marking starts 0.04 m above the ground.
+- Two measured lidar-frame self-return lobes are removed from
+  `/odin1/cloud_raw` before mapping or Nav2 receives filtered clouds. Their
+  medians were approximately `(0.072, 0.181, -0.127)` m and
+  `(0.076, 0.173, 0.083)` m. The filter uses two disjoint boxes so it keeps
+  nearby returns between and outside the measured lobes. It also removes the
+  padded test-robot volume. It classifies points by height in `turret_link`.
+  Marking starts 0.04 m above the ground.
 - Eight stationary frames measured the current front-center mount. The modeled
   IMU origin is `(0.1524, 0, 0.11544)` m in `turret_link`. The floor-fit residual
   p95 was 0.0173 m. The mount values are in `odin1_test_mount.yaml`.
@@ -135,19 +140,22 @@ remain future work.
   `odom`, uses a 5 cm voxel filter, and stops at one million points.
 - The PCD writer and reader completed synthetic and hardware round-trip tests.
   The hardware smoke test saved 12,759 finite XYZ points.
-- Mapping mode uses ROS 2 OctoMap Server. Odin retains SLAM, pose estimation,
-  map storage, and relocalization. OctoMap consumes
-  `/mapping/cloud_filtered`. The project publishes the paired Nav2 grid on
+- Mapping mode uses a project subclass of ROS 2 Humble OctoMap Server 2.3.1.
+  Odin retains SLAM, pose estimation, map storage, and relocalization. The
+  project changes only point classification and ground-endpoint insertion.
+  It consumes `/mapping/cloud_filtered` and publishes the paired Nav2 grid on
   `/mapping/occupancy`.
 - The mapping prefilter keeps the original `lidar` header for ray tracing. It
-  removes non-finite points, returns closer than 0.20 m, the measured self-return,
-  and the padded robot volume. It keeps one point per 0.075 m voxel, publishes
-  at no more than 2.0 Hz, and drops a frame if fewer than 100 points remain.
+  removes non-finite points, returns closer than 0.20 m, the two measured
+  self-return lobes, and the padded robot volume. It keeps one point per
+  0.075 m voxel, publishes at no more than 2.0 Hz, and drops a frame if fewer
+  than 100 points remain.
   The 2.0 Hz limit is for a slow mapping pass.
-- OctoMap extracts the ground in calibrated `turret_link`. Ground endpoints
-  clear rays but do not mark occupied cells. Input height is -0.04 m to
-  +0.50 m relative to the robot ground plane. The 2D world projection is
-  -0.30 m to +1.00 m in `odom`; it does not classify the floor.
+- The project server classifies input from -0.04 m through +0.04 m in
+  calibrated `turret_link` as ground. Ground rays and endpoints become free.
+  Points above +0.04 m through +0.50 m can mark occupied endpoints. The stock
+  PCL plane fit is disabled. The 2D world projection remains -0.30 m to
+  +1.00 m in `odom`; it does not classify the floor.
 - OctoMap uses 0.1 m resolution and a 5.0 m sensor range. It publishes a
   non-latched internal grid on `/mapping/occupancy_volatile`. A project relay
   retains only the latest 2D grid on `/mapping/occupancy` for RViz and Nav2 Map
@@ -159,17 +167,54 @@ remain future work.
   at a barrier. The base cell remained unknown because the robot body occluded
   it. The 0.20 m cutoff means this sample does not independently verify ground
   rejection. A complete moving map test remains.
-- A final live tuning run continued for more than two minutes. It produced an
-  effective 1.68 Hz and a median of approximately 3,794 points per frame.
-  OctoMap had zero queue drops and no RANSAC failures, TF errors, or repeated
-  error output. The retained occupancy grid reached Nav2 Map Saver, and the
-  save completed.
+- A 2026-08-12 run showed that stock PCL ground fitting could still fail with
+  the calibrated frame. It marked clear floor in front as occupied. The
+  project replaced that fit with deterministic height classification and
+  explicit free ground endpoints.
+- The corrected stationary hardware run continued for more than four minutes.
+  Ten consecutive grids kept all 20 cells in the 0.25 m to 0.75 m front test
+  region free. The run retained 79 of 80 repeatedly observed wall or furniture
+  cells as occupied. Its filtered grid rate was approximately 1.73 Hz. It had
+  no RANSAC, ground-plane, recurring TF, queue, heap, or process errors and
+  stopped cleanly. A later stationary session completed save, relocalization,
+  and planning checks. A moving map remains.
+- A later near-field audit found three black cells at the lidar axes outside
+  that front test region. They came from a second stable self-return lobe that
+  narrowly passed the 0.20 m three-dimensional range check. After the two-box
+  filter was enabled, 180 consecutive filtered scans had no near-body obstacle
+  endpoint. A fresh map had no occupied cell within 0.30 m of the sensor, all
+  20 front test cells were free, and 90 of 94 repeated real obstacle cells
+  stayed occupied. See
+  [ADR 0020](../decisions/0020-filter-both-odin-self-return-lobes.md).
+- A fresh stationary hardware session on 2026-08-12 saved
+  `stationary_e2e_20260812`. It produced a 1,170,326-byte Odin map, a 21 by 26
+  Nav2 grid, and an 18,368-point source cloud. The unchanged rig relocalized
+  in approximately four seconds. `map -> odom` and
+  `map -> base_footprint` were stable.
+- Planner-only mode used that natural Odin localization. It produced a
+  17-pose, 0.97 m path with no `/cmd_vel` topic. A temporary software obstacle
+  changed the active preview to a 26-pose, approximately 1.5 m detour. Every
+  sampled path pose was free in the saved map and live global costmap. The
+  costmap returned to the short route after the test obstacle stopped and the
+  layer was cleared.
+- A stationary 2026-08-12 comparison loaded six earlier maps with the current
+  driver and mount. `mapping_fix_01`, `dynamic_obstacle_test_01`, and
+  `raytrace_test` relocalized without movement. `room_01`,
+  `stationary_smoke_01`, and `manifold_mapping_smoke_01` did not match during
+  their two-minute test windows.
+- The three matching earlier maps are not valid planning maps for the current
+  0.3048 m square. Their old Nav2 grids put occupied cells under the current
+  padded footprint. `mapping_fix_01` could return a 14-pose, 0.81 m centerline
+  only by starting in an adjacent free cell; this does not make the footprint
+  collision-free. The Odin `.bin` match and the paired Nav2 grid are separate
+  acceptance checks.
 - Earlier fixed-height tests either left visible floor unknown or marked floor
   voxels occupied. Ground extraction also failed before the current prefilter
   and calibrated base frame were available. Repeated 2 Hz `clear_bbox` calls
   later made OctoMap Server terminate with `SIGSEGV`.
   [ADR 0016](../decisions/0016-use-calibrated-octomap-ground-filtering.md)
-  replaces these methods.
+  replaced these methods. [ADR 0019](../decisions/0019-use-deterministic-octomap-ground-classification.md)
+  replaces its stock PCL ground fit.
 - The old PCD point-projection pipeline loaded a map on 2026-08-09, but a room
   test showed that it did not mark enough visible space as free. It is not the
   current save workflow.
@@ -180,18 +225,21 @@ remain future work.
   loads `runtime/maps/<name>/odin_map.bin`. Nav2 Map Server loads the paired
   `nav2_map.yaml` and publishes `/map`. AMCL is not used.
 - A hardware test on 2026-07-25 verified `relocalization success!` and a stable
-  `map -> odom`. The test did not include a full Odin1 power cycle.
+  transform between `map` and `odom`. The test did not include a full Odin1
+  power cycle. The pinned driver publishes this TF edge as `odom -> map`.
 - A 2026-08-09 room-map test verified relocalization and a stationary
-  `map -> odom` transform. Its translation and rotation remained stable during
-  a ten-second sample. The initial occupancy map verified the pipeline but was
-  not navigation quality because the handheld capture changed height.
+  transform between `map` and `odom`. Its translation and rotation remained
+  stable during a ten-second sample. The initial occupancy map verified the
+  pipeline but was not navigation quality because the handheld capture
+  changed height.
 - A 2026-08-09 integrated localization test loaded the paired 64 by 60
   occupancy grid, activated Nav2 Map Server, published `/map`, relocalized with
   the paired Odin map, and shut down cleanly.
 - A stationary-only smoke test on 2026-08-09 generated and loaded a new map.
   Odometry and the SLAM cloud were live, but Odin did not report a match or
-  publish `map -> odom` after more than two minutes. The test did not establish
-  whether map coverage or lack of motion prevented the match.
+  publish its localization transform after more than two minutes. The test
+  did not establish whether map coverage or lack of motion prevented the
+  match.
 - A 2026-08-09 planner smoke test loaded the 64 by 60 occupancy map, activated
   Planner Server, and returned a 0.31 m path with four poses. The test used a
   temporary static pose and a test-only 0.10 m radius because the handheld map
@@ -202,17 +250,17 @@ remain future work.
   at the localized Odin pose. ADR 0013 temporarily used a handheld footprint.
   ADR 0015 supersedes that profile with the mounted square test robot.
 - A 2026-08-09 stationary integration smoke test used a temporary static
-  `map -> odom` transform because Odin did not relocalize without motion. The
-  live costmap subscribed to `/odin1/cloud_raw`. It contained 672 lethal cells
-  while the static map contained 658 occupied cells. An RViz-format
-  `/goal_pose` request returned a two-pose path. No `/cmd_vel` topic was
-  present. This test verified the data path. It did not verify physical
-  obstacle insertion, ray clearing, or natural relocalization.
+  transform between `map` and `odom` because Odin did not relocalize without
+  motion. The live costmap subscribed to `/odin1/cloud_raw`. It contained 672
+  lethal cells while the static map contained 658 occupied cells. An
+  RViz-format `/goal_pose` request returned a two-pose path. No `/cmd_vel`
+  topic was present. This test verified the data path. It did not verify
+  physical obstacle insertion, ray clearing, or natural relocalization.
 - A 2026-08-09 standard-navigation smoke test used a temporary static
-  `map -> odom` transform because the stationary Odin did not relocalize. All
-  eight managed Nav2 nodes activated. A `NavigateToPose` goal completed, and
-  `/cmd_vel` had zero subscribers. The original Odin cloud had three Nav2
-  consumers: the global costmap, local costmap, and host-time relay.
+  transform between `map` and `odom` because the stationary Odin did not
+  relocalize. All eight managed Nav2 nodes activated. A `NavigateToPose` goal
+  completed, and `/cmd_vel` had zero subscribers. The original Odin cloud had
+  three Nav2 consumers: the global costmap, local costmap, and host-time relay.
 - The same test found that Collision Monitor rejected Odin device-uptime
   stamps. The host-time cloud relay removed that warning. A synthetic point
   inside the stop zone and a 0.20 m/s test command produced 602 zero output
@@ -284,7 +332,8 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
   map, including sloped or uneven floor?
 - Does driver `v0.14.0` remain free of heap errors during long and repeated
   runs?
-- Does localization produce a stable `map -> odom` after a full restart?
+- Does localization produce a stable transform between `map` and `odom` after
+  a full restart?
 - How will the drive controller measure turret yaw?
 - Does the calibrated floor filter keep the live robot cell free during a
   moving planning test?

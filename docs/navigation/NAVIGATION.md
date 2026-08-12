@@ -35,8 +35,8 @@ The green global path updates while the goal is active. The orange local plan
 shows the controller's current path. The local and global costmaps show live
 Odin obstacles.
 
-The obstacle filter removes the test robot, the measured Odin self-return, and
-floor points from obstacle marking. A second cloud retains floor endpoints for
+The obstacle filter removes the test robot, two measured Odin self-return
+lobes, and floor points from obstacle marking. A second cloud retains floor endpoints for
 clearing. Stop the test if the robot cell becomes lethal on clear floor.
 
 Use the **Navigation 2** panel to cancel the goal. Press `Ctrl+C` in the host
