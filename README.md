@@ -61,21 +61,25 @@ Navigation mode publishes `/cmd_vel`. This repository does not connect that
 topic to a chassis. Read the [navigation guide](docs/navigation/NAVIGATION.md)
 before you add a chassis interface.
 
-For a path-only test that cannot publish velocity commands:
+For a dynamic path-only test that cannot publish velocity commands:
 
 ```bash
 ./scripts/run.sh planning test_room --visualize
 ```
 
-Wait for `relocalization success!` and `Planner Server is active.` In a second
-terminal, enter a map-frame goal in metres and optional yaw in degrees:
+Wait for `relocalization success!` and `Nav2 path preview is active.` Select
+**Nav2 Goal** in RViz. The goal stays active, and the path updates at 1 Hz as
+live obstacles change. Cancel the goal in the **Navigation 2** panel.
+
+For one path request from a second terminal, enter a map-frame goal in metres
+and optional yaw in degrees:
 
 ```bash
 ./scripts/plan-path.sh X Y [YAW_DEGREES]
 ```
 
-Or select **2D Goal Pose** in RViz, then click and drag on a free cell. RViz
-shows the live costmap and the path on `/plan`. Stop planning with `Ctrl+C`.
+RViz shows the live costmap and the latest path on `/plan`. Stop planning with
+`Ctrl+C`.
 
 To localize without planning:
 

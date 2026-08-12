@@ -181,14 +181,15 @@ Wait for `relocalization success!`. The driver then publishes `map -> odom`.
 See the official [mapping and localization flow][odin-map-flow] for Odin mode
 `2` behavior.
 
-To test path planning without motion, start planner-only mode:
+To test dynamic path planning without motion, start planner-only mode:
 
 ```bash
 ./scripts/run.sh planning test_room --visualize
 ```
 
-After relocalization, select **2D Goal Pose** in RViz and click a free costmap
-cell. You can also request a path from a second host terminal:
+After relocalization, wait for `Nav2 path preview is active.` Select **Nav2
+Goal** in RViz and click a free costmap cell. The path updates at 1 Hz until
+you cancel it. You can also request one path from a second host terminal:
 
 ```bash
 ./scripts/plan-path.sh 1.5 -0.5 90

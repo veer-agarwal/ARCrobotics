@@ -1,6 +1,6 @@
 # Project Context for Agents
 
-This file contains current project facts. Last review: 2026-08-09.
+This file contains current project facts. Last review: 2026-08-12.
 
 ## Project purpose
 
@@ -30,8 +30,8 @@ localization. The design does not use wheel encoder odometry.
 The Odin1 will attach to the yaw-only turret. The turret is the navigation
 body. The mecanum or X-drive chassis can rotate below it.
 
-The current test robot is a 0.3048 m square. The Odin is at its front center
-and points forward. Its current case roll and tilt are intentional. The project
+The current test robot is a 0.3048 m square. The Odin is elevated at its front
+center and points forward. Its current case roll is intentional. The project
 publishes level `base_footprint` pose and odometry for Nav2 while it keeps the
 vendor `odom -> imu -> lidar` frames.
 
@@ -65,7 +65,7 @@ remain future work.
 ## Current repository state
 
 - The GitLab integration branch is `main`.
-- Current workflow work is on `nav2-scaffolding`.
+- Current workflow work is on `main` after GitLab merged `nav2-scaffolding`.
 - The ROS 2 Humble image builds on ARM64.
 - Compose supplies NVIDIA devices and Odin1 USB access.
 - `ultraviolet_odin1_nav` is the project ROS package.
@@ -80,13 +80,20 @@ remain future work.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
 - The container includes the released ROS 2 Humble Nav2 packages.
-- Planner-only mode starts Nav2 Planner Server with NavFn. Its global costmap
+- Planner-only mode starts Nav2 Planner Server and BT Navigator with NavFn.
+  Its global costmap
   combines the static map, split Odin obstacle and clearing clouds, and
   inflation. An activation gate waits for `map -> base_footprint` before it
   starts the planner lifecycle.
-- The mode accepts `ComputePathToPose` goals from `plan-path.sh` or the RViz
-  **2D Goal Pose** tool. The RViz bridge subscribes to `/goal_pose`.
-- Planner-only mode does not start control, behavior, or velocity nodes.
+- The RViz **Nav2 Goal** tool starts a `NavigateToPose` action that uses the
+  project preview behavior tree. The tree requests `ComputePathToPose` at 1 Hz,
+  publishes valid results on `/plan`, and stays active until cancellation.
+- `plan-path.sh` remains a one-time `ComputePathToPose` diagnostic.
+- Planner-only mode does not start Controller Server, behavior servers,
+  Velocity Smoother, Collision Monitor, or any velocity publisher.
+- A controller-free integration smoke test kept the preview goal executing,
+  measured `/plan` at 0.97 Hz, accepted cancellation, and found no `cmd_vel`
+  topic. The test used a saved map and static test transforms, not the Odin.
 - Navigation mode uses Nav2's standard `NavigateToPose` behavior tree. It
   starts Planner Server, Controller Server, Smoother Server, Behavior Server,
   BT Navigator, Waypoint Follower, Velocity Smoother, and Collision Monitor

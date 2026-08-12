@@ -40,7 +40,7 @@ planning:
 - `turret_link` is at its center on the ground.
 - Positive X points forward. Positive Y points left. Positive Z points up.
 - The Odin optical face is at the front center and points forward.
-- The current case roll and tilt are intentional.
+- The Odin is elevated above the ground. Its current case roll is intentional.
 - The modeled IMU origin is at `(0.1524, 0, 0.11544)` m in `turret_link`.
 
 Manifold's [technical specifications][odin-specifications] give a 0.20 m

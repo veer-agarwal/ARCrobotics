@@ -1,7 +1,7 @@
 # Test Nav2 Path Planning
 
-Planning mode computes a global path. It does not start a controller, publish
-velocity commands, or move a robot.
+Planning mode keeps a Nav2 Goal active and updates its global path at 1 Hz. It
+does not start a controller, publish velocity commands, or move a robot.
 
 Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-frames).
 
@@ -18,17 +18,18 @@ This command starts these nodes:
 - Odin driver in saved-map localization mode
 - Nav2 Map Server and its lifecycle manager
 - Nav2 Planner Server and its lifecycle manager
-- A bridge from RViz `/goal_pose` clicks to Planner Server
+- Nav2 BT Navigator with the project path-preview behavior tree
 - RViz when `--visualize` is present
 
 Wait for `relocalization success!`. The activation gate then starts Planner
-Server. Wait for `Planner Server is active.`
+Server and BT Navigator. Wait for `Nav2 path preview is active.`
 
-## Request a path in RViz
+## Preview a path in RViz
 
-Select **2D Goal Pose**. Click a free cell and drag the arrow to set the final
-direction. Planner Server publishes the result on `/plan`. RViz shows it as a
-green line.
+Select **Nav2 Goal**. Click a free cell and drag the arrow to set the final
+direction. The goal stays active until you cancel it. The preview behavior
+tree requests a new path at 1 Hz. Planner Server publishes each valid result
+on `/plan`. RViz shows it as a green line.
 
 The **Live Global Costmap** display combines these inputs:
 
@@ -37,9 +38,14 @@ The **Live Global Costmap** display combines these inputs:
 - `/odin1/cloud_clearing` for floor-based free-space ray tracing
 - The square test footprint and inflation distance
 
-Put an obstacle in the Odin1 view. Wait for the costmap to update. Click the
-same goal again to request a new path. Remove the obstacle. A later clearing
-ray must pass through the old cell before it becomes free.
+Put an obstacle across the path. Wait for the costmap and path to update.
+Remove the obstacle. A later clearing ray must pass through the old cell
+before the path can use it again.
+
+Use the **Navigation 2** panel to cancel the preview. If no path is valid, the
+tree retries at 1 Hz. RViz can retain the previous green line until Planner
+Server publishes another valid path. Read the terminal before you treat that
+line as current.
 
 ## Request a path in a terminal
 
@@ -52,8 +58,9 @@ Open a second Jetson host terminal. Enter a goal in the map frame:
 The values are X metres, Y metres, and yaw degrees. Yaw is optional. A
 successful request reports the pose count, path length, and planning time.
 
-The goal and current Odin pose must be in free map cells. The planner rejects
-occupied and unknown cells.
+This terminal command makes one request. It does not replace or update the
+active RViz preview. The goal and current Odin pose must be in free map cells.
+The planner rejects occupied and unknown cells.
 
 Reject the test if floor under or in front of the Odin becomes red or purple
 when the robot approaches it. The mount-relative filter must keep that floor
@@ -68,11 +75,13 @@ out of `/odin1/cloud_obstacles`.
 - `base_footprint` is level. The Odin keeps its rolled `imu` frame.
 - Unknown map cells are not traversable.
 - Live obstacle marking uses 0.04 m to 0.50 m above `turret_link` ground.
-- Planner Server computes once for each click. It does not replan continuously.
+- The preview tree replans at 1 Hz while the Nav2 Goal is active.
+- The preview tree contains `ComputePathToPose`. It does not contain
+  `FollowPath` or recovery actions.
+- Multi-pose navigation is disabled in planning mode.
 - The standard obstacle layer clears by ray tracing. It does not track a robot
   or predict its motion.
-- No Nav2 Controller Server, BT Navigator, behavior server, or velocity node
-  starts.
+- No Nav2 Controller Server, behavior server, or velocity node starts.
 - No project node publishes `/cmd_vel`.
 
 Do not use the square test footprint for chassis motion. The rotating
@@ -81,5 +90,6 @@ review. Build a clean map before you evaluate route quality.
 
 ## Stop
 
-Press `Ctrl+C` in the planning terminal. This stops the Odin driver, Map
-Server, Planner Server, lifecycle managers, and RViz.
+Cancel the goal in RViz. Press `Ctrl+C` in the planning terminal. This stops
+the Odin driver, Map Server, Planner Server, BT Navigator, lifecycle managers,
+and RViz.

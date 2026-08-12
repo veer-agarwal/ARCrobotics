@@ -127,9 +127,11 @@ the vendor Odin chain and the `odom -> base_footprint` project frame. Turn off
 ## View a planned path
 
 Start planning mode with `--visualize`. Wait for Odin relocalization and
-Planner Server activation. Select **2D Goal Pose**. Click and drag on a free
-costmap cell. RViz shows a green path on `/plan`. You can also use
-`plan-path.sh` as described in the [planning guide](../navigation/PLANNING.md).
+`Nav2 path preview is active.` Select **Nav2 Goal**. Click and drag on a free
+costmap cell. RViz shows a green path on `/plan` and updates it at 1 Hz. Use
+the **Navigation 2** panel to cancel the preview. You can also make a one-time
+request with `plan-path.sh` as described in the
+[planning guide](../navigation/PLANNING.md).
 
 For a floor-filter check, enable **Odin Raw Cloud** and **Nav2 Obstacle Cloud**.
 Floor points can be present in the raw cloud. They must not be present in the
