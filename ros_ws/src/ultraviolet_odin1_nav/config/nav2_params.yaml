@@ -1,8 +1,8 @@
 # Initial Nav2 parameters for the Odin1 navigation architecture.
 #
 # The Odin1 supplies odometry and global localization. Do not add AMCL. During
-# saved-map localization, the Odin1 must publish map -> odom and Nav2 Map Server
-# must publish the matching occupancy grid on /map.
+# saved-map localization, the pinned driver publishes odom -> map. TF provides
+# the inverse lookup. Nav2 Map Server publishes the matching grid on /map.
 #
 # These motion limits and the square test footprint are provisional. This file
 # can publish /cmd_vel. Do not connect that topic to a chassis until the team
@@ -14,9 +14,7 @@ obstacle_cloud_filter:
     marking_topic: /odin1/cloud_obstacles
     clearing_topic: /odin1/cloud_clearing
     expected_frame: lidar
-    # Measured fixed return in the Odin1 lidar frame. See ADR 0014.
-    exclusion_min: [0.03, 0.12, -0.20]
-    exclusion_max: [0.11, 0.23, -0.05]
+    # Mount-specific exclusion boxes come from odin1_test_mount.yaml.
 
 bt_navigator:
   ros__parameters:

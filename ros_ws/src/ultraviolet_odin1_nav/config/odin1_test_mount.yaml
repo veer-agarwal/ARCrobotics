@@ -19,6 +19,10 @@ obstacle_cloud_filter:
     rigid_body_frame: turret_link
     # Manifold requires an unobstructed front FOV within 0.2 m.
     minimum_range: 0.20
+    # Two measured lidar-frame self-return lobes. Values are flattened XYZ
+    # boxes: [box_1_xyz, box_2_xyz]. Keep these with the mount calibration.
+    exclusion_min: [0.03, 0.12, -0.21, 0.05, 0.15, 0.04]
+    exclusion_max: [0.12, 0.25, -0.04, 0.11, 0.21, 0.12]
     # Floor residual p95 was 0.0173 m in this mount.
     min_obstacle_height: 0.04
     max_obstacle_height: 0.50
@@ -33,7 +37,9 @@ mapping_cloud_filter:
     expected_frame: lidar
     rigid_body_frame: turret_link
     # Preserve floor endpoints. OctoMap uses them only for clearing rays.
-    exclusion_min: [0.03, 0.12, -0.20]
-    exclusion_max: [0.11, 0.23, -0.05]
+    # Two measured lobes of one fixed lidar-frame self-return. Values are
+    # flattened XYZ boxes: [box_1_xyz, box_2_xyz].
+    exclusion_min: [0.03, 0.12, -0.21, 0.05, 0.15, 0.04]
+    exclusion_max: [0.12, 0.25, -0.04, 0.11, 0.21, 0.12]
     body_exclusion_min: [-0.1724, -0.1724, -0.02]
     body_exclusion_max: [0.1724, 0.1724, 0.50]

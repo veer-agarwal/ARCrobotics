@@ -39,8 +39,12 @@ class MappingCloudFilter(Node):
         self.declare_parameter("maximum_publish_rate", 2.0)
         self.declare_parameter("expected_frame", "lidar")
         self.declare_parameter("rigid_body_frame", "turret_link")
-        self.declare_parameter("exclusion_min", [0.03, 0.12, -0.20])
-        self.declare_parameter("exclusion_max", [0.11, 0.23, -0.05])
+        self.declare_parameter(
+            "exclusion_min", [0.03, 0.12, -0.21, 0.05, 0.15, 0.04]
+        )
+        self.declare_parameter(
+            "exclusion_max", [0.12, 0.25, -0.04, 0.11, 0.21, 0.12]
+        )
         self.declare_parameter("body_exclusion_min", [-0.1724, -0.1724, -0.02])
         self.declare_parameter("body_exclusion_max", [0.1724, 0.1724, 0.50])
 
@@ -53,13 +57,11 @@ class MappingCloudFilter(Node):
         self.expected_frame = self.get_parameter("expected_frame").value
         self.rigid_body_frame = self.get_parameter("rigid_body_frame").value
         self.artifact_lower = np.asarray(
-            self.get_parameter("exclusion_min").value,
-            dtype=np.float32,
-        )
+            self.get_parameter("exclusion_min").value, dtype=np.float32
+        ).reshape(-1, 3)
         self.artifact_upper = np.asarray(
-            self.get_parameter("exclusion_max").value,
-            dtype=np.float32,
-        )
+            self.get_parameter("exclusion_max").value, dtype=np.float32
+        ).reshape(-1, 3)
         self.body_lower = np.asarray(
             self.get_parameter("body_exclusion_min").value,
             dtype=np.float32,
@@ -79,12 +81,16 @@ class MappingCloudFilter(Node):
                 "maximum_publish_rate must be finite and greater than zero"
             )
         self.minimum_publish_period_ns = int(1.0e9 / maximum_publish_rate)
+        if self.artifact_lower.shape != self.artifact_upper.shape:
+            raise ValueError("exclusion minimum and maximum boxes must match")
+        if self.artifact_lower.ndim != 2 or self.artifact_lower.shape[1] != 3:
+            raise ValueError("exclusion bounds must contain X, Y, and Z boxes")
+        if self.body_lower.shape != (3,) or self.body_upper.shape != (3,):
+            raise ValueError("body exclusion bounds must contain X, Y, and Z")
         for name, lower, upper in (
             ("exclusion", self.artifact_lower, self.artifact_upper),
             ("body exclusion", self.body_lower, self.body_upper),
         ):
-            if lower.shape != (3,) or upper.shape != (3,):
-                raise ValueError(f"{name} bounds must contain X, Y, and Z")
             if np.any(lower >= upper):
                 raise ValueError(f"each {name} minimum must be less than its maximum")
 

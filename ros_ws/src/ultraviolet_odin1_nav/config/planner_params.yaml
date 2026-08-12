@@ -5,9 +5,7 @@ obstacle_cloud_filter:
     marking_topic: /odin1/cloud_obstacles
     clearing_topic: /odin1/cloud_clearing
     expected_frame: lidar
-    # Measured fixed return in the Odin1 lidar frame. See ADR 0014.
-    exclusion_min: [0.03, 0.12, -0.20]
-    exclusion_max: [0.11, 0.23, -0.05]
+    # Mount-specific exclusion boxes come from odin1_test_mount.yaml.
 
 bt_navigator:
   ros__parameters:

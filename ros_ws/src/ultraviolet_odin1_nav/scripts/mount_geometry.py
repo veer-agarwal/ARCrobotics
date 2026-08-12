@@ -81,6 +81,21 @@ def points_inside_box(points, lower, upper):
     return np.logical_and(points >= lower, points <= upper).all(axis=1)
 
 
+def points_inside_boxes(points, lowers, uppers):
+    """Select points inside any axis-aligned box."""
+    points = np.asarray(points)
+    lowers = np.asarray(lowers)
+    uppers = np.asarray(uppers)
+    if lowers.ndim == 1:
+        lowers = lowers.reshape(1, -1)
+    if uppers.ndim == 1:
+        uppers = uppers.reshape(1, -1)
+    return np.logical_and(
+        points[:, None, :] >= lowers[None, :, :],
+        points[:, None, :] <= uppers[None, :, :],
+    ).all(axis=2).any(axis=1)
+
+
 def valid_environment_points(
     points_lidar,
     points_body,
@@ -96,7 +111,7 @@ def valid_environment_points(
     finite = np.isfinite(points_lidar).all(axis=1)
     ranges_squared = np.einsum("ij,ij->i", points_lidar, points_lidar)
     far_enough = ranges_squared >= minimum_range_squared
-    artifact = points_inside_box(points_lidar, artifact_lower, artifact_upper)
+    artifact = points_inside_boxes(points_lidar, artifact_lower, artifact_upper)
     body_return = points_inside_box(points_body, body_lower, body_upper)
     return finite & far_enough & ~artifact & ~body_return
 
