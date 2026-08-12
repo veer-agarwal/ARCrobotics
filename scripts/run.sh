@@ -15,7 +15,7 @@ Usage:
 Modes:
   mapping       Start Odin mapping and record the paired source cloud
   localization Load the paired Odin and Nav2 maps for saved-map localization
-  planning      Localize and start the path planner without motion control
+  planning      Preview a persistent Nav2 Goal without motion control
   navigation    Start the standard Nav2 replanning and control loop
   view-map      Show a saved source_cloud.pcd in local RViz without the Odin1
   odometry      Run the minimal odometry-only hardware diagnostic

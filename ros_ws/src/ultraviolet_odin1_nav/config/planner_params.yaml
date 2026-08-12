@@ -1,4 +1,4 @@
-# Planner-only Nav2 configuration. This file cannot produce velocity commands.
+# Persistent path-preview configuration. This file cannot produce velocity commands.
 obstacle_cloud_filter:
   ros__parameters:
     input_topic: /odin1/cloud_raw
@@ -9,10 +9,33 @@ obstacle_cloud_filter:
     exclusion_min: [0.03, 0.12, -0.20]
     exclusion_max: [0.11, 0.23, -0.05]
 
+bt_navigator:
+  ros__parameters:
+    use_sim_time: false
+    global_frame: map
+    robot_base_frame: base_footprint
+    odom_topic: /robot/odometry
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    # Launch supplies absolute paths for both default behavior trees.
+    plugin_lib_names:
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_pipeline_sequence_bt_node
+
+bt_navigator_navigate_through_poses_rclcpp_node:
+  ros__parameters:
+    use_sim_time: false
+
+bt_navigator_navigate_to_pose_rclcpp_node:
+  ros__parameters:
+    use_sim_time: false
+
 planner_server:
   ros__parameters:
     use_sim_time: false
-    expected_planner_frequency: 5.0
+    expected_planner_frequency: 1.0
     planner_plugins: [GridBased]
     GridBased:
       plugin: nav2_navfn_planner/NavfnPlanner

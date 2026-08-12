@@ -9,7 +9,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 
 install(
-  DIRECTORY config launch
+  DIRECTORY behavior_trees config launch
   DESTINATION share/${PROJECT_NAME}
   PATTERN "__pycache__" EXCLUDE
   PATTERN "*.pyc" EXCLUDE
@@ -57,6 +57,10 @@ if(BUILD_TESTING)
     test_mapping_cloud_filter
     test/test_mapping_cloud_filter.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
+    test_preview_behavior_tree
+    test/test_preview_behavior_tree.py
   )
 endif()
 

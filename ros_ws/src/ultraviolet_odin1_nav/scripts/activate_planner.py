@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activate Planner Server after Odin1 supplies a map-frame pose."""
+"""Activate the path-preview servers after Odin1 supplies a map-frame pose."""
 
 from nav2_msgs.srv import ManageLifecycleNodes
 import rclpy
@@ -10,7 +10,7 @@ from tf2_ros import Buffer, TransformListener
 
 
 class PlannerActivationGate(Node):
-    """Wait for localization before starting the planner lifecycle."""
+    """Wait for localization before starting the preview lifecycle."""
 
     def __init__(self):
         super().__init__("planner_activation_gate")
@@ -24,7 +24,7 @@ class PlannerActivationGate(Node):
         )
         self.timer = self.create_timer(0.5, self.check_localization)
         self.get_logger().info(
-            "Waiting for Odin1 localization before activating Planner Server."
+            "Waiting for Odin1 localization before activating path preview."
         )
 
     def check_localization(self):
@@ -41,7 +41,7 @@ class PlannerActivationGate(Node):
             return
 
         self.request_pending = True
-        self.get_logger().info("Odin1 localization is ready. Activating Planner Server.")
+        self.get_logger().info("Odin1 localization is ready. Activating path preview.")
         request = ManageLifecycleNodes.Request()
         request.command = ManageLifecycleNodes.Request.STARTUP
         future = self.lifecycle_client.call_async(request)
@@ -55,9 +55,9 @@ class PlannerActivationGate(Node):
             self.exit_code = 1
         else:
             if response.success:
-                self.get_logger().info("Planner Server is active.")
+                self.get_logger().info("Nav2 path preview is active.")
             else:
-                self.get_logger().error("Planner Server activation failed.")
+                self.get_logger().error("Nav2 path preview activation failed.")
                 self.exit_code = 1
         rclpy.shutdown()
 

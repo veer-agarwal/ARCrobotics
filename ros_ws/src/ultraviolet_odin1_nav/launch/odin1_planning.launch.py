@@ -1,4 +1,4 @@
-"""Localize with Odin1 and start the Nav2 global planner only."""
+"""Localize with Odin1 and preview a persistent Nav2 Goal without motion."""
 
 import os
 
@@ -18,6 +18,14 @@ def generate_launch_description():
     default_params = os.path.join(package_share, "config", "planner_params.yaml")
     default_mount_config = os.path.join(
         package_share, "config", "odin1_test_mount.yaml"
+    )
+    preview_tree = os.path.join(
+        package_share, "behavior_trees", "preview_path.xml"
+    )
+    reject_through_poses_tree = os.path.join(
+        package_share,
+        "behavior_trees",
+        "reject_navigate_through_poses.xml",
     )
 
     config_file = LaunchConfiguration("config_file")
@@ -75,6 +83,19 @@ def generate_launch_description():
                 parameters=[params_file],
             ),
             Node(
+                package="nav2_bt_navigator",
+                executable="bt_navigator",
+                name="bt_navigator",
+                output="screen",
+                parameters=[
+                    params_file,
+                    {
+                        "default_nav_to_pose_bt_xml": preview_tree,
+                        "default_nav_through_poses_bt_xml": reject_through_poses_tree,
+                    },
+                ],
+            ),
+            Node(
                 package="nav2_lifecycle_manager",
                 executable="lifecycle_manager",
                 name="planner_lifecycle_manager",
@@ -82,7 +103,7 @@ def generate_launch_description():
                 parameters=[
                     {
                         "autostart": False,
-                        "node_names": ["planner_server"],
+                        "node_names": ["planner_server", "bt_navigator"],
                         "use_sim_time": False,
                     }
                 ],
@@ -91,12 +112,6 @@ def generate_launch_description():
                 package="ultraviolet_odin1_nav",
                 executable="activate_planner.py",
                 name="planner_activation_gate",
-                output="screen",
-            ),
-            Node(
-                package="ultraviolet_odin1_nav",
-                executable="goal_pose_planner.py",
-                name="goal_pose_planner",
                 output="screen",
             ),
         ]

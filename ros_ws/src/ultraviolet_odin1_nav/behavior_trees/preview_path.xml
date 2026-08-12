@@ -1,0 +1,20 @@
+<!-- Replan for an active Nav2 Goal without starting motion control. -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <PipelineSequence name="PreviewWithReplanning">
+      <RateController hz="1.0">
+        <!-- Keep the goal active and retry when no path is currently valid. -->
+        <ForceSuccess>
+          <ComputePathToPose
+            goal="{goal}"
+            path="{path}"
+            planner_id="GridBased"/>
+        </ForceSuccess>
+      </RateController>
+      <!-- The action remains active until the developer cancels it. -->
+      <KeepRunningUntilFailure>
+        <AlwaysSuccess/>
+      </KeepRunningUntilFailure>
+    </PipelineSequence>
+  </BehaviorTree>
+</root>
