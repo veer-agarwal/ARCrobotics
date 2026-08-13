@@ -72,7 +72,7 @@ nav2:
   collision_stop_margin_m: 0.10
 
 map:
-  name: current_test_map
+  name: room_nav_test_02
   binding: null
 
 mission:

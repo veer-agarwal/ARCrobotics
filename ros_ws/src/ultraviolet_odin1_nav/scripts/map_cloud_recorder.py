@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import rclpy
 from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -218,8 +219,12 @@ def main(args=None):
     node = MapCloudRecorder()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except RuntimeError:
+        # Humble can surface a pybind error after SIGINT invalidates the context.
+        if rclpy.ok(context=node.context):
+            raise
     finally:
         node.destroy_node()
         if rclpy.ok():

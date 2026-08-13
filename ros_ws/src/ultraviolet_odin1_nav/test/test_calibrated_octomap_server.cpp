@@ -57,6 +57,7 @@ rclcpp::NodeOptions testOptions()
       rclcpp::Parameter("sensor_model.max_range", 5.0),
       rclcpp::Parameter("filter_ground_plane", false),
       rclcpp::Parameter("calibrated_ground_max_height", 0.04),
+      rclcpp::Parameter("obstacle_confirmation_scans", 2),
       rclcpp::Parameter("point_cloud_min_z", -0.04),
       rclcpp::Parameter("point_cloud_max_z", 0.50),
       rclcpp::Parameter("latch", false),
@@ -93,14 +94,112 @@ TEST(CalibratedOctomapServer, GroundEndpointBecomesFree)
   EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
 }
 
-TEST(CalibratedOctomapServer, ObstacleWinsOverGroundInOneScan)
+TEST(CalibratedOctomapServer, IsolatedObstacleRequiresTwoScans)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud obstacles;
+  obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+
+  EXPECT_TRUE(server->isOccupied(1.0, 0.0, 0.0));
+}
+
+TEST(CalibratedOctomapServer, AdjacentObstacleEndpointsAlsoRequireTwoScans)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud obstacles;
+  obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+  obstacles.push_back(point(1.0F, 0.1F, 0.0F));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+
+  EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+  EXPECT_FALSE(server->isOccupied(1.0, 0.1, 0.0));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+
+  EXPECT_TRUE(server->isOccupied(1.0, 0.0, 0.0));
+  EXPECT_TRUE(server->isOccupied(1.0, 0.1, 0.0));
+}
+
+TEST(CalibratedOctomapServer, AdjacentKeyJitterConfirmsNextScan)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud first;
+  CalibratedOctomapServer::PCLPointCloud second;
+  first.push_back(point(1.0F, 0.0F, 0.0F));
+  second.push_back(point(1.1F, 0.0F, 0.0F));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, first);
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, second);
+
+  EXPECT_TRUE(server->isOccupied(1.1, 0.0, 0.0));
+}
+
+TEST(CalibratedOctomapServer, EmptyScanExpiresIsolatedCandidate)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud obstacles;
+  CalibratedOctomapServer::PCLPointCloud empty;
+  obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, empty);
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+
+  EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+}
+
+TEST(CalibratedOctomapServer, GroundDoesNotConfirmObstacle)
 {
   auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
   CalibratedOctomapServer::PCLPointCloud ground;
   CalibratedOctomapServer::PCLPointCloud obstacles;
   ground.push_back(point(1.0F, 0.0F, 0.0F));
+
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+
+  EXPECT_TRUE(server->isKnown(1.0, 0.0, 0.0));
+  EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+}
+
+TEST(CalibratedOctomapServer, ConfirmedObstacleClearsAfterGroundMisses)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud obstacles;
+  obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  ASSERT_TRUE(server->isOccupied(1.0, 0.0, 0.0));
+
+  obstacles.clear();
+  ground.push_back(point(1.0F, 0.0F, 0.0F));
+  for (int scan = 0; scan < 20; ++scan) {
+    server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  }
+
+  EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+}
+
+TEST(CalibratedOctomapServer, ConfirmedObstacleWinsOverGround)
+{
+  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
+  CalibratedOctomapServer::PCLPointCloud ground;
+  CalibratedOctomapServer::PCLPointCloud obstacles;
   obstacles.push_back(point(1.0F, 0.0F, 0.0F));
 
+  server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
+  ground.push_back(point(1.0F, 0.0F, 0.0F));
   server->insertTestScan(tf2::Vector3(0.0, 0.0, 0.15), ground, obstacles);
 
   EXPECT_TRUE(server->isOccupied(1.0, 0.0, 0.0));

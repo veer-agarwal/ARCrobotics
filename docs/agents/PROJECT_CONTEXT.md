@@ -56,12 +56,12 @@ tests:
 5. Plan with a level robot frame and live floor rejection.
 
 The Odin topic, TF, map-save, and saved-map localization flows have completed
-hardware tests. The deterministic mapping pipeline passed a stationary floor
-and obstacle test. Stationary saved-map localization and calibrated-frame
-planning also passed. A complete moving map with this implementation, a
-full-power-cycle localization test, and moving navigation acceptance remain.
-The standard Nav2 navigation loop is scaffolded. Robot movement and the
-chassis adapter remain future work.
+hardware tests. The deterministic mapping pipeline passed stationary and slow
+moving room tests. The moving map was saved, the moved Odin relocalized, and
+planner-only Nav2 changed its route around a physical obstacle. A full-power-
+cycle localization test and moving navigation acceptance remain. The standard
+Nav2 navigation loop is scaffolded. Robot movement and the chassis adapter
+remain future work.
 
 ## Current repository state
 
@@ -98,7 +98,7 @@ chassis adapter remain future work.
   interface.
 - `odin_ros_driver` is a pinned third-party package.
 - The Odin driver, navigation package, referee interfaces, referee simulator,
-  and mission manager build. The complete project ROS test run passed 186
+  and mission manager build. The complete project ROS test run passed 197
   tests with no errors or failures; four tests were skipped.
 - GitLab CI builds and tests the four project packages in the official ROS 2
   Humble base image. Hardware, NVIDIA, USB, and Odin checks stay on the Jetson.
@@ -202,6 +202,11 @@ chassis adapter remain future work.
   Points above +0.04 m through +0.50 m can mark occupied endpoints. The stock
   PCL plane fit is disabled. The 2D world projection remains -0.30 m to
   +1.00 m in `odom`; it does not classify the floor.
+- Obstacle endpoints must appear in two consecutive mapping scans before they
+  become occupied. Same-key or adjacent-key matches allow point jitter. Ground
+  and clear rays update immediately. This replaces the ineffective upstream
+  OctoMap 2.3.1 speck filter. See
+  [ADR 0024](../decisions/0024-confirm-obstacle-endpoints-across-mapping-scans.md).
 - OctoMap uses 0.1 m resolution and a 5.0 m sensor range. It publishes a
   non-latched internal grid on `/mapping/occupancy_volatile`. A project relay
   retains only the latest 2D grid on `/mapping/occupancy` for RViz and Nav2 Map
@@ -212,7 +217,8 @@ chassis adapter remain future work.
   `base_footprint`. The nearest occupied cell was approximately 0.201 m away
   at a barrier. The base cell remained unknown because the robot body occluded
   it. The 0.20 m cutoff means this sample does not independently verify ground
-  rejection. A complete moving map test remains.
+  rejection. This was a stationary sample; the later `room_nav_test_02` run
+  provides the moving-map test.
 - A 2026-08-12 run showed that stock PCL ground fitting could still fail with
   the calibrated frame. It marked clear floor in front as occupied. The
   project replaced that fit with deterministic height classification and
@@ -223,7 +229,7 @@ chassis adapter remain future work.
   cells as occupied. Its filtered grid rate was approximately 1.73 Hz. It had
   no RANSAC, ground-plane, recurring TF, queue, heap, or process errors and
   stopped cleanly. A later stationary session completed save, relocalization,
-  and planning checks. A moving map remains.
+  and planning checks.
 - A later near-field audit found three black cells at the lidar axes outside
   that front test region. They came from a second stable self-return lobe that
   narrowly passed the 0.20 m three-dimensional range check. After the two-box
@@ -252,6 +258,15 @@ chassis adapter remain future work.
   sampled path pose was free in the saved map and live global costmap. The
   costmap returned to the short route after the test obstacle stopped and the
   layer was cleared.
+- A slow moving room session then saved and sealed `room_nav_test_02`. Odin
+  relocalized after the sensor was moved from its saved pose. A persistent
+  planner-only goal produced a 25-pose, 1.381 m baseline. A physical obstacle
+  changed five consecutive 1 Hz replans to the same 17-pose, 1.345 m route.
+  The maximum route displacement was 0.208 m and the mean displacement was
+  0.132 m. No `/cmd_vel` topic existed.
+- The Odin device cloud can lead the standard odometry transform by about
+  0.10 seconds. All driver modes enable the pinned driver's 100 Hz extra TF
+  publisher. Keep the original device stamps on mapping and costmap clouds.
 - A stationary 2026-08-12 comparison loaded six earlier maps with the current
   driver and mount. `mapping_fix_01`, `dynamic_obstacle_test_01`, and
   `raytrace_test` relocalized without movement. `room_01`,
@@ -383,8 +398,7 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 
 ## Open questions
 
-- Does calibrated ground filtering remain stable through a complete moving
-  map, including sloped or uneven floor?
+- Does calibrated ground filtering remain stable on sloped or uneven floor?
 - Does driver `v0.14.0` remain free of heap errors during long and repeated
   runs?
 - Does localization produce a stable transform between `map` and `odom` after

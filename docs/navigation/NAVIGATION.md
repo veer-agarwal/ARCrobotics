@@ -13,7 +13,7 @@ Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-fr
 Run on the Jetson host:
 
 ```bash
-./scripts/run.sh navigation runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh navigation runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 

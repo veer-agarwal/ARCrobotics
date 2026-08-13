@@ -146,6 +146,10 @@ To include RViz, use:
 ./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
+For one short camera diagnostic, add `--camera`. This publishes the raw Odin
+RGB image and adds significant host load. Stop that run after the image check.
+Start the mapping-quality run again without `--camera`.
+
 Read the [RViz guide](../visualization/RVIZ.md) for display checks.
 
 Keep the mapping command open. From a second Jetson host terminal, run:
@@ -184,10 +188,10 @@ Wait for this result:
 
 ```text
 Map transfer completed and deployment profile sealed.
-Odin map: .../runtime/maps/current_test_map/odin_map.bin
-Map cloud: .../runtime/maps/current_test_map/source_cloud.pcd
-Nav2 map: .../runtime/maps/current_test_map/nav2_map.yaml
-Deployment: .../runtime/maps/current_test_map/deployment.yaml
+Odin map: .../runtime/maps/room_nav_test_02/odin_map.bin
+Map cloud: .../runtime/maps/room_nav_test_02/source_cloud.pcd
+Nav2 map: .../runtime/maps/room_nav_test_02/nav2_map.yaml
+Deployment: .../runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
 Then stop mapping with `Ctrl+C`. The output directory also contains
@@ -224,6 +228,11 @@ Stock PCL ground fitting also failed on some calibrated real frames. Repeated
 OctoMap bounding-box clearing caused a server crash. The current pipeline does
 not use those methods.
 
+The current server also requires an obstacle endpoint in two consecutive scans
+before it marks a voxel. Move slowly. Pause for at least one second at each
+viewpoint. Do not delete small occupied components from the saved 2D map; they
+can be real thin obstacles.
+
 A 2026-08-09 live hardware sample had no occupied cell within 0.20 m of
 `base_footprint`. The nearest occupied cell was approximately 0.201 m away at
 the nearby barrier. The base cell was gray because the body occluded it. This
@@ -242,9 +251,14 @@ A later stationary run saved the corrected map as
 grid, and an 18,368-point source cloud. Without moving the rig, Odin matched
 the saved map in approximately four seconds. The `map -> odom` and
 `map -> base_footprint` transforms were stable. Planner Server then produced
-a 0.97 m path and changed it around a temporary software obstacle. This is an
-unchanged-pose integration smoke test. A slow moving map remains necessary
-for mapping-quality acceptance.
+a 0.97 m path and changed it around a temporary software obstacle. This was
+an unchanged-pose integration smoke test.
+
+A subsequent slow moving room session saved `room_nav_test_02`. Odin
+relocalized after the sensor was moved from its saved pose. Planner-only Nav2
+then changed a persistent route around a physical obstacle for five
+consecutive 1 Hz updates. This completes the flat-floor moving-map and dynamic
+planning acceptance test. Sloped-floor and chassis-motion tests remain.
 
 A same-pose comparison then tested six earlier maps. Three Odin `.bin` files
 matched, but every paired old Nav2 grid put occupied cells under the current
@@ -257,7 +271,7 @@ verify that the complete robot footprint is in known free cells.
 Run this command from a Jetson desktop terminal:
 
 ```bash
-./scripts/run.sh view-map runtime/maps/current_test_map/deployment.yaml
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
 The command starts Nav2 Map Server and RViz. It shows the occupancy map and its
@@ -271,7 +285,7 @@ Stop mapping before localization. Put the Odin1 within approximately 1 m and
 of the room. Start the device stationary. Then run:
 
 ```bash
-./scripts/run.sh localization runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh localization runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 
@@ -355,9 +369,8 @@ between `map` and `odom`. This test did not include a full Odin1 power cycle.
 - Stopping mapping does not save a map. Run `save-map.sh` while mapping is
   active and wait for the Odin, PCD, PGM, and YAML results.
 
-The next hardware test must record a complete moving room or arena map. Verify
-that floor stays free, vertical barriers stay occupied, and removed barriers
-clear after new observations. Then power-cycle the Odin1 and verify
-localization with the same map pair.
+The next hardware test must power-cycle the Odin1 and verify localization with
+the same map pair. Later tests must cover sloped or uneven floor and the final
+competition chassis footprint.
 
 [odin-specifications]: https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html

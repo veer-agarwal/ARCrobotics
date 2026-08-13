@@ -42,10 +42,11 @@ ARTIFACT_NAMES = (
     "source_cloud.pcd",
 )
 REQUIRED_MISSION_GOALS = ("red_home", "blue_home", "objective")
-OCTOMAP_POLICY_VERSION = 1
+OCTOMAP_POLICY_VERSION = 2
 OCTOMAP_POLICY = {
     "filter_ground_plane": False,
-    "filter_speckles": True,
+    "filter_speckles": False,
+    "obstacle_confirmation_scans": 2,
     "compress_map": True,
     "incremental_2D_projection": False,
     "publish_free_space": False,

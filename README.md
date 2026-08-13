@@ -6,7 +6,7 @@ NVIDIA Jetson Orin Nano and a Manifold Tech Odin1.
 Run all commands on the Jetson host from the repository root. The scripts
 start the required Docker containers. Do not enter a container first.
 
-## Quick start
+## Mapping, localization, and dynamic planning test
 
 For a new Jetson, use the [new Jetson procedure](docs/bringup/NEW_JETSON.md).
 Then run:
@@ -16,11 +16,22 @@ Then run:
 ./scripts/preflight.sh --probe-odin
 ```
 
-Make a map with the unbound current test profile:
+Before a new mapping session, set `map.name` in
+`config/deployments/current_test_setup.yaml` to a new directory name. Mapping
+does not overwrite an existing map.
+
+The saved-mode examples below use the verified `room_nav_test_02` map. If you
+choose another `map.name`, use that name in each sealed-profile path.
+
+Start mapping with the unbound profile:
 
 ```bash
 ./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
+
+Move the rig slowly. Pause for at least one second at each useful viewpoint.
+In RViz, verify that visible floor becomes white and walls or furniture become
+black.
 
 Keep mapping active. In a second terminal, save and seal the map:
 
@@ -31,15 +42,42 @@ Keep mapping active. In a second terminal, save and seal the map:
 Wait for `Map transfer completed and deployment profile sealed.` Then stop
 mapping with `Ctrl+C`.
 
-Preview a path without motion commands:
+Test the sealed map by itself:
 
 ```bash
-./scripts/run.sh planning runtime/maps/current_test_map/deployment.yaml --visualize
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
+```
+
+Stop the viewer with `Ctrl+C`. Then test Odin saved-map localization:
+
+```bash
+./scripts/run.sh localization \
+  runtime/maps/room_nav_test_02/deployment.yaml --visualize
+```
+
+Wait for `relocalization success!`. Verify that the live Odin cloud and robot
+pose align with the saved occupancy map. Stop localization with `Ctrl+C`.
+
+Start dynamic path preview without motion commands:
+
+```bash
+./scripts/run.sh planning runtime/maps/room_nav_test_02/deployment.yaml --visualize
 ```
 
 Wait for `relocalization success!` and `Nav2 path preview is active.` In RViz,
-select **Nav2 Goal**. Click and drag on a free cell. Cancel the preview in the
-**Navigation 2** panel.
+select **Nav2 Goal**. Click and drag on a known-free cell. The thick green
+`/plan` line updates at 1 Hz.
+
+Place an obstacle across the route. Verify that **Live Global Costmap** marks
+it and that the green path moves around it. Remove the obstacle and verify
+that clearing rays restore the route. Cancel the preview in the
+**Navigation 2** panel. Then stop planning with `Ctrl+C`.
+
+Standalone localization is an explicit acceptance step. Planning also starts
+saved-map localization. Stop each hardware mode before the next one because
+they share the Odin host lock. Planning mode does not start a controller or
+publish a velocity command. It does not publish a local costmap; the dynamic
+preview uses the live global costmap.
 
 ## Deployment profile
 
@@ -66,7 +104,7 @@ make another profile, change the robot or mount, or define mission goals.
 | `./scripts/preflight.sh [--probe-odin]` | Check the host and optional Odin connection. |
 | `./scripts/build.sh` | Rebuild the ROS workspace after a source change. |
 | `./scripts/run.sh odometry` | Run a profile-independent Odin diagnostic. |
-| `./scripts/run.sh mapping PROFILE [--visualize]` | Start Odin mapping and paired map recording. `PROFILE` must be unbound. |
+| `./scripts/run.sh mapping PROFILE [--visualize] [--camera]` | Start Odin mapping and paired map recording. `--camera` is for a short RGB diagnostic only. |
 | `./scripts/save-map.sh PROFILE` | Save the active mapping session and seal its profile. |
 | `./scripts/run.sh view-map SEALED_PROFILE` | View a saved map without the Odin. |
 | `./scripts/run.sh localization SEALED_PROFILE [--visualize]` | Start saved-map localization without Nav2 planning. |

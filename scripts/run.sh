@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  ./scripts/run.sh mapping DEPLOYMENT_PROFILE [--visualize]
+  ./scripts/run.sh mapping DEPLOYMENT_PROFILE [--visualize] [--camera]
   ./scripts/run.sh localization DEPLOYMENT_PROFILE [--visualize]
   ./scripts/run.sh planning DEPLOYMENT_PROFILE [--visualize]
   ./scripts/run.sh navigation DEPLOYMENT_PROFILE [--visualize]
@@ -24,6 +24,9 @@ DEPLOYMENT_PROFILE must be a YAML file inside this repository. The profile
 selects one robot geometry, Odin1 mount, map, Nav2 settings, and mission goals.
 Mapping uses an unbound profile under config/deployments/. Saved modes use
 runtime/maps/MAP_NAME/deployment.yaml after save-map seals it.
+
+--camera enables RGB only for a short mapping diagnostic. It adds significant
+host load. Keep it off for the mapping-quality run.
 EOF
 }
 
@@ -381,17 +384,25 @@ esac
 
 case "${mode}" in
     mapping)
-        if [[ $# -lt 1 || $# -gt 2 ]]; then
+        if [[ $# -lt 1 || $# -gt 3 ]]; then
             usage
             exit 2
         fi
         profile_argument="$1"
-        option="${2:-}"
-        if [[ -n "${option}" && "${option}" != "--visualize" ]]; then
-            echo "Unknown mapping option: ${option}"
-            usage
-            exit 2
-        fi
+        shift
+        visualize="false"
+        camera="false"
+        for option in "$@"; do
+            case "${option}" in
+                --visualize) visualize="true" ;;
+                --camera) camera="true" ;;
+                *)
+                    echo "Unknown mapping option: ${option}"
+                    usage
+                    exit 2
+                    ;;
+            esac
+        done
         materialize_profile "${profile_argument}"
         if [[ "${map_bound}" != "false" ]]; then
             echo "Mapping requires an unbound deployment profile."
@@ -409,20 +420,45 @@ case "${mode}" in
         fi
         mkdir -p "${maps_root}"
         mkdir "${mapping_dir}"
-        printf 'map_name: %s\nprofile_id: %s\nprofile_path: "%s"\nstarted_at_utc: %s\n' \
+        printf 'map_name: %s\nprofile_id: %s\nprofile_path: "%s"\nstarted_at_utc: "%s"\n' \
             "${map_name}" "${profile_id}" "${profile_relative}" \
             "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             >"${mapping_marker}"
 
-        visualize="false"
-        if [[ "${option}" == "--visualize" ]]; then
-            visualize="true"
+        if [[ "${visualize}" == "true" ]]; then
             enable_local_display
+        fi
+        mapping_config_argument=""
+        if [[ "${camera}" == "true" ]]; then
+            mapping_template="${repo_root}/ros_ws/src/ultraviolet_odin1_nav/config/odin1_mapping.yaml"
+            mapping_config_host="${resolved_dir}/odin1_mapping_camera.yaml"
+            mapping_config_container="/workspace/${mapping_config_host#"${repo_root}/"}"
+            python3 - "${mapping_template}" "${mapping_config_host}" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+target = Path(sys.argv[2])
+text = source.read_text(encoding="utf-8")
+for key in ("sendrgbcompressed", "sendrgb"):
+    old = f"  {key}: 0"
+    new = f"  {key}: 1"
+    if text.count(old) != 1:
+        raise SystemExit(f"Expected one disabled {key} setting in {source}")
+    text = text.replace(old, new)
+target.write_text(text, encoding="utf-8")
+PY
+            if [[ ! -s "${mapping_config_host}" || -L "${mapping_config_host}" ]]; then
+                echo "Could not create the temporary camera mapping configuration."
+                exit 1
+            fi
+            mapping_config_argument=" config_file:=${mapping_config_container}"
+            echo "Odin RGB is enabled for this diagnostic run."
         fi
         compose_arguments+=(
             --name "ultraviolet-odin1-mapping"
         )
-        launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} cloud_output:=${source_cloud_container} mount_config:=${mount_overlay_container} occupancy_config:=${octomap_overlay_container}"
+        launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} cloud_output:=${source_cloud_container} mount_config:=${mount_overlay_container} occupancy_config:=${octomap_overlay_container}${mapping_config_argument}"
         ;;
     localization|planning|navigation)
         if [[ $# -lt 1 || $# -gt 2 ]]; then

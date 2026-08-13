@@ -25,6 +25,10 @@ cd ~/Documents/Controls_Odin1_Nav
 ./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
+The default view keeps the dense cloud queue at one frame. This prevents old
+clouds from filling RViz memory. Enable the TF tree or costmaps only when you
+need them. Planning mode does not publish a local costmap.
+
 Do not enter the ROS container first. The script starts the container, driver,
 mapping mode, and RViz.
 
@@ -108,7 +112,7 @@ For terminal checks and fault isolation, use the
 Save the map before you stop the mapping session. Then run:
 
 ```bash
-./scripts/run.sh view-map runtime/maps/current_test_map/deployment.yaml
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
 The Odin1 is not required. The command starts Nav2 Map Server. RViz uses `map`
@@ -121,7 +125,7 @@ and unknown cells. Use **Odin SLAM Cloud** to compare the grid with its source.
 Place the Odin1 near its original path and orientation. Then run:
 
 ```bash
-./scripts/run.sh localization runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh localization runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 
@@ -146,7 +150,7 @@ planning mode. In another host terminal, run:
 
 ```bash
 ./scripts/set-mission-goal.sh \
-  runtime/maps/current_test_map/deployment.yaml objective
+  runtime/maps/room_nav_test_02/deployment.yaml objective
 ```
 
 Select **2D Goal Pose**. Click and drag on a known-free cell. This tool stores

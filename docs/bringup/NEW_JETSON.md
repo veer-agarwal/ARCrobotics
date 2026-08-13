@@ -169,12 +169,12 @@ To save a map, keep mapping open. In a second host terminal, run:
 Wait for `Map transfer completed and deployment profile sealed.` Then stop
 mapping with `Ctrl+C`. Stopping mapping before this command completes does not
 save the map. The command writes the sealed profile to
-`runtime/maps/current_test_map/deployment.yaml`.
+`runtime/maps/room_nav_test_02/deployment.yaml`.
 
 Inspect the PCD and occupancy map without the Odin1:
 
 ```bash
-./scripts/run.sh view-map runtime/maps/current_test_map/deployment.yaml
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
 Do not continue until observed floor is white and vertical barriers are black.
@@ -186,7 +186,7 @@ Restart the Odin1 near its original path and orientation. Then test saved-map
 localization:
 
 ```bash
-./scripts/run.sh localization runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh localization runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 
@@ -197,7 +197,7 @@ Wait for `relocalization success!`. The pinned driver then publishes the
 To test dynamic path planning without motion, start planner-only mode:
 
 ```bash
-./scripts/run.sh planning runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh planning runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 
@@ -235,7 +235,7 @@ motion command. See the
 To run the standard Nav2 replanning and control loop:
 
 ```bash
-./scripts/run.sh navigation runtime/maps/current_test_map/deployment.yaml \
+./scripts/run.sh navigation runtime/maps/room_nav_test_02/deployment.yaml \
   --visualize
 ```
 

@@ -382,6 +382,7 @@ if ! marker_output="$(python3 - \
     "${map_name}" \
     "${active_profile_id}" \
     "${profile_relative}" <<'PY'
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
@@ -405,6 +406,13 @@ for key, value in expected.items():
     if marker.get(key) != value:
         raise SystemExit(f"Invalid mapping reservation: {key} mismatch")
 started = marker.get("started_at_utc")
+# PyYAML resolves an unquoted ISO-8601 scalar to datetime. Accept that legacy
+# reservation form so an active mapping session can still be saved. New
+# reservations quote the scalar and arrive here as strings.
+if isinstance(started, datetime):
+    if started.tzinfo is None or started.utcoffset() is None:
+        raise SystemExit("Invalid mapping reservation: started_at_utc")
+    started = started.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 if not isinstance(started, str) or not re.fullmatch(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", started
 ):

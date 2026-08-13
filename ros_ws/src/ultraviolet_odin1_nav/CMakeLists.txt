@@ -128,6 +128,11 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
   )
   ament_add_pytest_test(
+    test_map_cloud_recorder_shutdown
+    test/test_map_cloud_recorder_shutdown.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
     test_planar_robot_frame_shutdown
     test/test_planar_robot_frame_shutdown.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts

@@ -16,6 +16,9 @@ register_keys:
 
   sendodom: 1
   send_odom_baselink_tf: 1
+  # Odin clouds lead the standard odometry stamp by about 0.1 s. The pinned
+  # driver uses this timer to keep odom -> imu -> lidar valid at cloud stamps.
+  tf_extra_publish_rate: 100
 
   senddtof: 1
   cloud_raw_confidence_threshold: 35
