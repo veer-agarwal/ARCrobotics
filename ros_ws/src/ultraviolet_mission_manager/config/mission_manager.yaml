@@ -1,0 +1,16 @@
+mission_manager:
+  ros__parameters:
+    # Enabling this node only enables state decisions. It cannot command motion.
+    enabled: false
+    evaluation_rate_hz: 10.0
+    state_timeout_sec: 1.5
+
+    # These values reproduce center_attack_simple.xml at the pinned reference.
+    game_progress_running: 4
+    minimum_stage_remain_time: 0
+    maximum_stage_remain_time: 300
+    minimum_hp: 250
+    maximum_shooter_heat: 350
+
+    # Map coordinates belong only in a sealed deployment profile. The policy
+    # selects red_home, blue_home, or objective by name.
