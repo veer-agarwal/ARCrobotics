@@ -1,0 +1,13 @@
+fake_referee:
+  ros__parameters:
+    publish_rate_hz: 2.0
+    startup_delay_sec: 1.0
+    game_progress: 4
+    stage_remain_time: 120
+    robot_id: 7
+    current_hp: 100
+    shooter_heat: 0
+    team_color: false
+    is_attacked: true
+    red_7_robot_hp: 100
+    blue_7_robot_hp: 600
