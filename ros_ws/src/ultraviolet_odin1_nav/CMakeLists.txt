@@ -81,6 +81,8 @@ install(
   PROGRAMS
     scripts/activate_navigation.py
     scripts/activate_planner.py
+    scripts/capture_deployment_goal.py
+    scripts/deployment_profile.py
     scripts/filter_mapping_cloud.py
     scripts/filter_obstacle_cloud.py
     scripts/goal_pose_planner.py
@@ -112,8 +114,22 @@ if(BUILD_TESTING)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
   ament_add_pytest_test(
+    test_capture_deployment_goal
+    test/test_capture_deployment_goal.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
+    test_deployment_profile
+    test/test_deployment_profile.py
+  )
+  ament_add_pytest_test(
     test_mount_geometry
     test/test_mount_geometry.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
+    test_planar_robot_frame_shutdown
+    test/test_planar_robot_frame_shutdown.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
   )
   ament_add_pytest_test(

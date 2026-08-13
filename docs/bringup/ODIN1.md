@@ -49,8 +49,9 @@ robot parts. The software also discards returns closer than 0.20 m. The
 physical clearance rule and the measurement filter are separate requirements.
 
 The measured mount is in
-`config/odin1_test_mount.yaml`. Do not move or rotate the Odin inside the mount.
-Recalibrate the file and make new maps after a mount change.
+`config/deployments/current_test_setup.yaml` under `odin1.body_to_imu`. Do not
+move or rotate the Odin inside the mount. Recalibrate the deployment profile
+and make a new map after a mount change.
 
 The driver keeps its `odom -> imu -> lidar` frames. The project adds the rigid
 `turret_link` and the level `base_footprint` used by Nav2:
@@ -123,11 +124,12 @@ data, RViz, and vendor demo processors.
 
 ## Make and save a map
 
-Choose the map name before you start. Keep the Odin1 stationary. Then run on
+Select an unbound deployment profile before you start. Its `map.name` must not
+have an existing runtime map directory. Keep the Odin1 stationary. Then run on
 the host:
 
 ```bash
-./scripts/run.sh mapping test_room
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml
 ```
 
 This command sets Odin1 map mode `1`. It starts an automatic recorder for
@@ -141,7 +143,7 @@ slow height test was stable. The test did not prove the cause.
 To include RViz, use:
 
 ```bash
-./scripts/run.sh mapping test_room --visualize
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
 Read the [RViz guide](../visualization/RVIZ.md) for display checks.
@@ -149,12 +151,13 @@ Read the [RViz guide](../visualization/RVIZ.md) for display checks.
 Keep the mapping command open. From a second Jetson host terminal, run:
 
 ```bash
-./scripts/save-map.sh test_room
+./scripts/save-map.sh config/deployments/current_test_setup.yaml
 ```
 
-Use the same name in both commands. The name must contain only lowercase
-letters, numbers, hyphens, and underscores. The commands refuse to overwrite
-an existing map directory.
+Use the same profile in both commands. The commands refuse a bound mapping
+profile, a changed profile, or an existing map directory. See the
+[deployment profile guide](../integration/DEPLOYMENT_PROFILE.md) for a new
+robot, mount, or map.
 
 During mapping, the Odin1 does SLAM and publishes its pose and raw depth cloud.
 The mapping prefilter removes non-finite returns, returns closer than 0.20 m,
@@ -180,14 +183,15 @@ startup and file handling.
 Wait for this result:
 
 ```text
-Map transfer completed.
-Odin map: .../runtime/maps/test_room/odin_map.bin
-Map cloud: .../runtime/maps/test_room/source_cloud.pcd
-Nav2 map: .../runtime/maps/test_room/nav2_map.yaml
+Map transfer completed and deployment profile sealed.
+Odin map: .../runtime/maps/current_test_map/odin_map.bin
+Map cloud: .../runtime/maps/current_test_map/source_cloud.pcd
+Nav2 map: .../runtime/maps/current_test_map/nav2_map.yaml
+Deployment: .../runtime/maps/current_test_map/deployment.yaml
 ```
 
 Then stop mapping with `Ctrl+C`. The output directory also contains
-`octomap_mapping.yaml`, `odin1_test_mount.yaml`, and `metadata.yaml`. These
+`resolved_mapping.yaml`, `resolved_mount.yaml`, and `metadata.yaml`. These
 files are runtime data and stay outside Git.
 
 The Odin1 uses the proprietary `.bin` for localization. RViz can show the
@@ -201,10 +205,10 @@ it does not identify the floor. The dedicated 2D relay provides the
 transient-local output required by Map Saver and the RViz map display without
 latching all OctoMap outputs.
 
-The values remain provisional. Change `config/octomap_mapping.yaml` only after
-a controlled map test. Each new map directory contains the mapping settings
-and mount calibration that generated it. Recalibrate
-`config/odin1_test_mount.yaml` and make new maps if the mount changes.
+The values remain provisional. Change the source deployment profile only after
+a controlled map test. Each new map directory contains a sealed profile and
+the resolved settings that generated it. Recalibrate the profile and make a
+new map if the mount changes.
 
 White cells must fill visible floor space. Black cells must follow walls and
 obstacles. Gray cells must contain only unobserved space. The cell below the
@@ -253,7 +257,7 @@ verify that the complete robot footprint is in known free cells.
 Run this command from a Jetson desktop terminal:
 
 ```bash
-./scripts/run.sh view-map test_room
+./scripts/run.sh view-map runtime/maps/current_test_map/deployment.yaml
 ```
 
 The command starts Nav2 Map Server and RViz. It shows the occupancy map and its
@@ -267,7 +271,8 @@ Stop mapping before localization. Put the Odin1 within approximately 1 m and
 of the room. Start the device stationary. Then run:
 
 ```bash
-./scripts/run.sh localization test_room --visualize
+./scripts/run.sh localization runtime/maps/current_test_map/deployment.yaml \
+  --visualize
 ```
 
 Remove `--visualize` for headless operation. The run script validates the map

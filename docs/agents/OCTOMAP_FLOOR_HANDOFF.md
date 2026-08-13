@@ -19,16 +19,25 @@ after a mapping change.
 
 ## Start a clean test
 
-Run these commands on the Jetson host from the repository root:
+First, copy the current unbound profile:
+
+```bash
+cp config/deployments/current_test_setup.yaml \
+  config/deployments/floor_check_01.yaml
+```
+
+Set a new `profile.name` and `map.name` in the copy. Keep
+`map.binding: null`. Keep the current mount unchanged.
+
+Then run these commands on the Jetson host from the repository root:
 
 ```bash
 ./scripts/build.sh
-./scripts/run.sh mapping floor_check_01 --visualize
+./scripts/run.sh mapping config/deployments/floor_check_01.yaml --visualize
 ```
 
-Use a new map name. Keep the current mount unchanged. Keep clear floor from
-0.25 m to 0.75 m directly in front of the robot. Keep one real wall or item of
-furniture in view.
+Keep clear floor from 0.25 m to 0.75 m directly in front of the robot. Keep one
+real wall or item of furniture in view.
 
 Wait for these messages:
 
@@ -81,14 +90,15 @@ reservation.
 Do not increase the 0.04 m threshold first. Do these checks:
 
 1. Confirm that the running process is `calibrated_octomap_server`.
-2. Confirm that `filter_ground_plane` is `false` in
-   `config/octomap_mapping.yaml`.
-3. Confirm that the physical mount matches `config/odin1_test_mount.yaml`.
-4. Start a new map name to remove old occupied evidence.
+2. Confirm that the resolved mapping output has `filter_ground_plane: false`.
+3. Confirm that the physical mount matches the selected deployment profile.
+   The square test rig uses `config/deployments/current_test_setup.yaml`.
+4. Start with an unbound profile that has a new `map.name` to remove old
+   occupied evidence.
 5. Compare `/mapping/cloud_filtered` in `turret_link` with the occupancy map.
 6. Record the position of false points before you change a self-filter box.
-7. Confirm both lidar-frame boxes in `odin1_test_mount.yaml` match the measured
-   self-return lobes.
+7. Confirm both `odin1.self_return_exclusions_m` boxes in the deployment
+   profile match the measured self-return lobes.
 
 Do not copy the ground settings from `nyu_rm_sentry`. That stack uses a level
 Livox LiDAR, line-fit segmentation, LaserScan, and SLAM Toolbox. The Odin uses
@@ -97,4 +107,6 @@ its calibrated rolled frame, onboard SLAM, and OctoMap.
 Read [ADR 0019](../decisions/0019-use-deterministic-octomap-ground-classification.md)
 before you change the classifier. Read
 [ADR 0020](../decisions/0020-filter-both-odin-self-return-lobes.md) before you
-change the near-field boxes.
+change the near-field boxes. Use the
+[deployment profile guide](../integration/DEPLOYMENT_PROFILE.md) for profile
+changes.

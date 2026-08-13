@@ -66,17 +66,47 @@ chassis adapter remain future work.
 ## Current repository state
 
 - The GitLab integration branch is `main`.
-- Current workflow work is on `main` after GitLab merged `nav2-scaffolding`.
+- The MCU and referee scaffold is on `codex/mcu-jetson-bridge`.
+- ADR 0023 accepts one operator-selected deployment profile for robot
+  geometry, Odin mount calibration, saved-map identity, and named mission
+  points. All map modes now take a deployment-profile path. There is no
+  map-name-only compatibility interface.
+- `run.sh` holds one shared host lock for mapping, localization, planning,
+  navigation, and odometry. This prevents two project Odin drivers from
+  opening the USB device at the same time.
+- Mapping accepts only an unbound deployment profile. A successful save seals
+  a map-local copy in `runtime/maps/<name>/deployment.yaml`. It hashes the Odin
+  BIN, Nav2 YAML, referenced PGM, and source PCD. It also hashes the map-making
+  configuration. It does not change the unbound source profile. Localization,
+  planning, navigation, and offline view reject a missing or changed artifact.
+  Their ROS parameter YAML is generated runtime output, not a second
+  human-edited configuration source.
+- The current deployment profile declares `red_home`, `blue_home`, and
+  `objective` as required sentry mission roles. The reference MCU code defines
+  `team_color=false` as red and `team_color=true` as blue. Goal definition is
+  collision checked against the padded footprint and paired Nav2 map. Mission
+  validation fails until all declared roles exist. No current component uses
+  these points to send a Nav2 goal or movement command.
 - The ROS 2 Humble image builds on ARM64.
 - Compose supplies NVIDIA devices and Odin1 USB access.
 - `ultraviolet_odin1_nav` is the project ROS package.
+- `rm_decision_interfaces` preserves the reference sentry referee and control
+  message contract. `ultraviolet_referee_sim` publishes explicit robotless
+  referee scenarios. `ultraviolet_mission_manager` implements the reference
+  center-attack decision gates with freshness and duplicate-source faults. It
+  publishes only `/mission/state`. These packages have no serial or motion
+  interface.
 - `odin_ros_driver` is a pinned third-party package.
-- Both packages build.
-- GitLab CI builds and tests `ultraviolet_odin1_nav` in the official ROS 2
+- The Odin driver, navigation package, referee interfaces, referee simulator,
+  and mission manager build. The complete project ROS test run passed 186
+  tests with no errors or failures; four tests were skipped.
+- GitLab CI builds and tests the four project packages in the official ROS 2
   Humble base image. Hardware, NVIDIA, USB, and Odin checks stay on the Jetson.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
 - The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`,
-  `save-map.sh`, and `plan-path.sh`.
+  `save-map.sh`, `plan-path.sh`, `run-referee-sim.sh`,
+  `set-mission-goal.sh`, `check-referee-sim.sh`, `set-game-state.sh`,
+  `set-robot-state.sh`, `run-mission-sim.sh`, and `check-mission-sim.sh`.
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can
   start local RViz.
@@ -107,6 +137,21 @@ chassis adapter remain future work.
 - Navigation commands pass through `/cmd_vel_nav`, `/cmd_vel_smoothed`, and
   Collision Monitor before `/cmd_vel`. No project component forwards
   `/cmd_vel` to a chassis.
+- The reference sentry hardware bridge remains external to this project. It
+  must be the sole owner of the MCU serial device. The pinned producer, parser,
+  and self-test make the code's 39-byte `ST` frame authoritative. The stale
+  27-byte prose omitted measured velocities. See ADR 0022.
+- The mission manager follows `center_attack_simple.xml`: game progress 4 and
+  time 0 through 300 permit the match branch; HP 250 or greater and heat 350 or
+  less select `objective`. An unhealthy red robot selects `red_home`; an
+  unhealthy blue robot selects `blue_home`. Outside the match branch it
+  selects standby. Unlike the reference, it faults on stale or duplicate
+  sources and has no Nav2 action, pose, TF, `RobotControl`, or velocity
+  interface. The reference coordinates remain disabled, non-production
+  examples.
+- A robotless mission smoke test verified that a healthy running robot selects
+  `objective`, an unhealthy red robot selects `red_home`, and an unhealthy
+  blue robot selects `blue_home`. The test found no motion interface.
 - Two measured lidar-frame self-return lobes are removed from
   `/odin1/cloud_raw` before mapping or Nav2 receives filtered clouds. Their
   medians were approximately `(0.072, 0.181, -0.127)` m and
@@ -116,7 +161,8 @@ chassis adapter remain future work.
   Marking starts 0.04 m above the ground.
 - Eight stationary frames measured the current front-center mount. The modeled
   IMU origin is `(0.1524, 0, 0.11544)` m in `turret_link`. The floor-fit residual
-  p95 was 0.0173 m. The mount values are in `odin1_test_mount.yaml`.
+  p95 was 0.0173 m. The source values are in
+  `config/deployments/current_test_setup.yaml`.
 - A project node publishes yaw-only `odom -> base_footprint` and corrected
   `/robot/odometry` from `/odin1/odometry_highfreq`. It also publishes the
   inverse rigid `imu -> turret_link` mount. It does not reparent vendor frames.
@@ -129,11 +175,11 @@ chassis adapter remain future work.
   rotating chassis footprint.
 - Mapping uses the fixed container name `ultraviolet-odin1-mapping` so the host
   save command can reach the driver's container-local command file.
-- Named mapping reserves `runtime/maps/<name>/` at startup. The save command
-  accepts only the active session name.
+- Mapping reserves the profile's `runtime/maps/<name>/` directory at startup.
+  The save command accepts only the same unbound profile used by that session.
 - A completed map directory contains `odin_map.bin`, `source_cloud.pcd`,
-  `nav2_map.pgm`, `nav2_map.yaml`, `octomap_mapping.yaml`,
-  `odin1_test_mount.yaml`, and `metadata.yaml`. Runtime map data stays outside
+  `nav2_map.pgm`, `nav2_map.yaml`, `deployment.yaml`, `resolved_mapping.yaml`,
+  `resolved_mount.yaml`, and `metadata.yaml`. Runtime map data stays outside
   Git.
 - The Odin `.bin` save completed a hardware test on 2026-07-25.
 - The PCD recorder subscribes to `/odin1/cloud_slam`, transforms points to
@@ -160,8 +206,8 @@ chassis adapter remain future work.
   non-latched internal grid on `/mapping/occupancy_volatile`. A project relay
   retains only the latest 2D grid on `/mapping/occupancy` for RViz and Nav2 Map
   Saver. The 0.075 m per-frame voxel reduction and 2.0 Hz filter limit control
-  processing load. Each saved map contains `octomap_mapping.yaml` and the
-  applicable `odin1_test_mount.yaml` calibration.
+  processing load. Each saved map contains resolved mapping and mount outputs
+  plus a sealed deployment profile.
 - A 2026-08-09 live hardware sample had no occupied cell within 0.20 m of
   `base_footprint`. The nearest occupied cell was approximately 0.201 m away
   at a barrier. The base cell remained unknown because the robot body occluded
@@ -191,6 +237,15 @@ chassis adapter remain future work.
   Nav2 grid, and an 18,368-point source cloud. The unchanged rig relocalized
   in approximately four seconds. `map -> odom` and
   `map -> base_footprint` were stable.
+- The sealed profile for that map passed a final stationary planning smoke
+  test. Odin relocalized, and `plan-path.sh` returned a 9-pose, 0.53 m path.
+  Planning mode exposed no `/cmd_vel` topic. While it held the shared hardware
+  lock, a second odometry-mode start was rejected.
+- The unbound current-test profile passed a stationary mapping smoke test after
+  the final rebuild. The occupancy grid updated at approximately 1.7 Hz. The
+  calibrated server used the 0.04 m ground limit, and the input filter used the
+  0.20 m Odin minimum range. All processes stopped cleanly without saving a
+  map, and the temporary map reservation was removed.
 - Planner-only mode used that natural Odin localization. It produced a
   17-pose, 0.97 m path with no `/cmd_vel` topic. A temporary software obstacle
   changed the active preview to a 26-pose, approximately 1.5 m detour. Every
@@ -344,6 +399,10 @@ the target Jetson. See [ADR 0002](../decisions/0002-ros-container-baseline.md).
 - What measured stop zone and stopping distance does Collision Monitor need?
 - Why did Nav2 Map Server report one ImageMagick `SIGSEGV` during an integrated
   planning shutdown? The Odin driver and the other nodes stopped cleanly.
+- Does the robot firmware implement the pinned 39-byte `ST` frame, axes, and
+  watchdog timing?
+- Which referee and bridge-health conditions will authorize a future mission
+  manager to send a previewed goal to normal navigation?
 
 Answer these questions with small tests. Add a decision record when the answer
 changes the long-term design.

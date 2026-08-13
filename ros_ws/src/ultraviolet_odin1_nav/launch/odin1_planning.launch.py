@@ -32,6 +32,7 @@ def generate_launch_description():
     map_yaml = LaunchConfiguration("map_yaml")
     mount_config = LaunchConfiguration("mount_config")
     params_file = LaunchConfiguration("params_file")
+    profile_params = LaunchConfiguration("profile_params")
     visualize = LaunchConfiguration("visualize")
 
     return LaunchDescription(
@@ -55,6 +56,10 @@ def generate_launch_description():
                 description="Absolute path to the measured Odin1 mount configuration.",
             ),
             DeclareLaunchArgument(
+                "profile_params",
+                description="Absolute path to validated deployment parameter overrides.",
+            ),
+            DeclareLaunchArgument(
                 "visualize",
                 default_value="false",
                 description="Start RViz with map as the fixed frame.",
@@ -73,14 +78,14 @@ def generate_launch_description():
                 executable="filter_obstacle_cloud.py",
                 name="obstacle_cloud_filter",
                 output="screen",
-                parameters=[mount_config, params_file],
+                parameters=[mount_config, params_file, profile_params],
             ),
             Node(
                 package="nav2_planner",
                 executable="planner_server",
                 name="planner_server",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_bt_navigator",
@@ -93,6 +98,7 @@ def generate_launch_description():
                         "default_nav_to_pose_bt_xml": preview_tree,
                         "default_nav_through_poses_bt_xml": reject_through_poses_tree,
                     },
+                    profile_params,
                 ],
             ),
             Node(

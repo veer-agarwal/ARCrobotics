@@ -211,6 +211,10 @@ def main():
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except RuntimeError:
+        # Humble can surface a pybind error after SIGINT invalidates the context.
+        if rclpy.ok(context=node.context):
+            raise
     finally:
         node.destroy_node()
         if rclpy.ok():

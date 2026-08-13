@@ -10,8 +10,12 @@ Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-fr
 Use a complete paired map. Run on the Jetson host:
 
 ```bash
-./scripts/run.sh planning test_room --visualize
+./scripts/run.sh planning runtime/maps/current_test_map/deployment.yaml \
+  --visualize
 ```
+
+Use the sealed `deployment.yaml` written by `save-map.sh`. Startup stops if a
+paired map artifact is missing or its hash differs.
 
 This command starts these nodes:
 
@@ -65,6 +69,10 @@ The planner rejects occupied and unknown cells.
 Reject the test if floor under or in front of the Odin becomes red or purple
 when the robot approaches it. The mount-relative filter must keep that floor
 out of `/odin1/cloud_obstacles`.
+
+To store a reviewed mission pose, use `set-mission-goal.sh`. Numeric and RViz
+capture procedures are in the
+[deployment profile guide](../integration/DEPLOYMENT_PROFILE.md#4-define-mission-points).
 
 ## Verified stationary smoke test
 

@@ -118,6 +118,19 @@ Robot movement is safety-critical. Before movement, confirm these conditions:
   `turret_link` height. It does not use a per-frame PCL plane fit. Floor rays
   and endpoints become free. Do not use a fixed `odom` height as the floor
   test.
+- One operator-selected deployment profile is the source for robot geometry,
+  Odin mount calibration, map identity, Nav2 settings, and mission goals.
+- Mapping accepts only an unbound profile. A successful save writes a sealed
+  map-local copy with exact artifact and mapping-configuration hashes.
+- Localization, planning, navigation, and offline view accept only a sealed
+  profile. Stop before launch if an artifact is missing or its hash differs.
+- Treat generated ROS parameter files as runtime output. Change the deployment
+  profile or its generator instead of editing a generated file.
+- The current sentry profile requires `red_home`, `blue_home`, and `objective`.
+  The mission manager is decision-only. It cannot send a Nav2 goal or command
+  movement.
+- Supported hardware modes hold one shared host lock. Do not start an Odin
+  driver outside `scripts/run.sh` while another hardware mode is active.
 - Chassis integration and robot movement are future work.
 
 Do not change an accepted decision in place. Add a new decision record that
@@ -130,8 +143,10 @@ supersedes the old record.
 - Do not commit `build/`, `install/`, or `log/` directories.
 - Do not commit maps, bags, point clouds, device factory calibration,
   credentials, firmware, serial numbers, or other private runtime data.
-- Commit reviewed robot-mount extrinsics as project configuration. Do not put
-  device factory calibration in the mount configuration.
+- Commit reviewed robot-mount extrinsics in an unbound deployment profile. Do
+  not put device factory calibration in the profile.
+- Do not commit sealed profiles or their map artifacts. Keep them together in
+  ignored `runtime/maps/<map-name>/` storage.
 - Keep host values configurable. Do not put them in the image.
 - Keep third-party source separate from project source.
 - Record each third-party version or commit.

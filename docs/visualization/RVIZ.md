@@ -3,7 +3,7 @@
 RViz shows the live Odin1 map on the Jetson. The Odin1 builds the map. RViz
 only displays ROS topics.
 
-Last hardware test: 2026-08-09.
+Last hardware test: 2026-08-12.
 
 ## First setup
 
@@ -22,7 +22,7 @@ Power the Odin1. Connect it with USB 3. Keep it stationary. Then run:
 
 ```bash
 cd ~/Documents/Controls_Odin1_Nav
-./scripts/run.sh mapping test_room --visualize
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
 Do not enter the ROS container first. The script starts the container, driver,
@@ -108,7 +108,7 @@ For terminal checks and fault isolation, use the
 Save the map before you stop the mapping session. Then run:
 
 ```bash
-./scripts/run.sh view-map test_room
+./scripts/run.sh view-map runtime/maps/current_test_map/deployment.yaml
 ```
 
 The Odin1 is not required. The command starts Nav2 Map Server. RViz uses `map`
@@ -121,7 +121,8 @@ and unknown cells. Use **Odin SLAM Cloud** to compare the grid with its source.
 Place the Odin1 near its original path and orientation. Then run:
 
 ```bash
-./scripts/run.sh localization test_room --visualize
+./scripts/run.sh localization runtime/maps/current_test_map/deployment.yaml \
+  --visualize
 ```
 
 RViz uses `map` as its fixed frame. Before the Odin1 matches the saved map,
@@ -139,6 +140,18 @@ costmap cell. RViz shows a green path on `/plan` and updates it at 1 Hz. Use
 the **Navigation 2** panel to cancel the preview. You can also make a one-time
 request with `plan-path.sh` as described in the
 [planning guide](../navigation/PLANNING.md).
+
+To capture a named mission point, keep the same sealed profile active in
+planning mode. In another host terminal, run:
+
+```bash
+./scripts/set-mission-goal.sh \
+  runtime/maps/current_test_map/deployment.yaml objective
+```
+
+Select **2D Goal Pose**. Click and drag on a known-free cell. This tool stores
+the checked pose in the sealed profile. It does not start a Nav2 action. Use
+**Nav2 Goal** only for a path preview or navigation goal.
 
 For a floor-filter check, enable **Odin Raw Cloud** and **Nav2 Obstacle Cloud**.
 Floor points can be present in the raw cloud. They must not be present in the

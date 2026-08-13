@@ -14,7 +14,7 @@ def generate_launch_description():
     package_share = get_package_share_directory("ultraviolet_odin1_nav")
     odin_launch = os.path.join(package_share, "launch", "odin1_bringup.launch.py")
     default_config = os.path.join(package_share, "config", "odin1_mapping.yaml")
-    default_occupancy_config = os.path.join(
+    base_occupancy_config = os.path.join(
         package_share, "config", "octomap_mapping.yaml"
     )
     default_mount_config = os.path.join(
@@ -41,8 +41,10 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "occupancy_config",
-                default_value=default_occupancy_config,
-                description="Absolute path to the OctoMap projection parameters.",
+                description=(
+                    "Absolute path to generated deployment overrides. "
+                    "The package OctoMap policy loads first."
+                ),
             ),
             DeclareLaunchArgument(
                 "mount_config",
@@ -66,21 +68,25 @@ def generate_launch_description():
                 executable="map_cloud_recorder.py",
                 name="map_cloud_recorder",
                 output="screen",
-                parameters=[{"output_path": cloud_output}],
+                parameters=[
+                    base_occupancy_config,
+                    occupancy_config,
+                    {"output_path": cloud_output},
+                ],
             ),
             Node(
                 package="ultraviolet_odin1_nav",
                 executable="filter_mapping_cloud.py",
                 name="mapping_cloud_filter",
                 output="screen",
-                parameters=[occupancy_config, mount_config],
+                parameters=[base_occupancy_config, occupancy_config, mount_config],
             ),
             Node(
                 package="ultraviolet_odin1_nav",
                 executable="calibrated_octomap_server",
                 name="octomap_server",
                 output="screen",
-                parameters=[occupancy_config],
+                parameters=[base_occupancy_config, occupancy_config],
                 remappings=[
                     ("cloud_in", "/mapping/cloud_filtered"),
                     ("projected_map", "/mapping/occupancy_volatile"),
