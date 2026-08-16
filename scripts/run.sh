@@ -5,10 +5,10 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
-  ./scripts/run.sh mapping DEPLOYMENT_PROFILE [--visualize] [--camera]
-  ./scripts/run.sh localization DEPLOYMENT_PROFILE [--visualize]
-  ./scripts/run.sh planning DEPLOYMENT_PROFILE [--visualize]
-  ./scripts/run.sh navigation DEPLOYMENT_PROFILE [--visualize]
+  ./scripts/run.sh mapping DEPLOYMENT_PROFILE [--visualize] [--camera] [--foxglove]
+  ./scripts/run.sh localization DEPLOYMENT_PROFILE [--visualize] [--foxglove]
+  ./scripts/run.sh planning DEPLOYMENT_PROFILE [--visualize] [--foxglove]
+  ./scripts/run.sh navigation DEPLOYMENT_PROFILE [--visualize] [--foxglove]
   ./scripts/run.sh view-map DEPLOYMENT_PROFILE
   ./scripts/run.sh odometry
 
@@ -27,6 +27,9 @@ runtime/maps/MAP_NAME/deployment.yaml after save-map seals it.
 
 --camera enables RGB only for a short mapping diagnostic. It adds significant
 host load. Keep it off for the mapping-quality run.
+
+--foxglove publishes the restricted bridge on Jetson 127.0.0.1:8765. Use an
+SSH tunnel to connect. Only planning and navigation accept Foxglove goals.
 EOF
 }
 
@@ -332,6 +335,10 @@ enable_local_display() {
     )
 }
 
+enable_foxglove() {
+    compose_arguments+=(--publish "127.0.0.1:8765:8765")
+}
+
 if [[ $# -lt 1 ]]; then
     usage
     exit 2
@@ -384,7 +391,7 @@ esac
 
 case "${mode}" in
     mapping)
-        if [[ $# -lt 1 || $# -gt 3 ]]; then
+        if [[ $# -lt 1 || $# -gt 4 ]]; then
             usage
             exit 2
         fi
@@ -392,10 +399,12 @@ case "${mode}" in
         shift
         visualize="false"
         camera="false"
+        foxglove="false"
         for option in "$@"; do
             case "${option}" in
                 --visualize) visualize="true" ;;
                 --camera) camera="true" ;;
+                --foxglove) foxglove="true" ;;
                 *)
                     echo "Unknown mapping option: ${option}"
                     usage
@@ -428,6 +437,9 @@ case "${mode}" in
         if [[ "${visualize}" == "true" ]]; then
             enable_local_display
         fi
+        if [[ "${foxglove}" == "true" ]]; then
+            enable_foxglove
+        fi
         mapping_config_argument=""
         if [[ "${camera}" == "true" ]]; then
             mapping_template="${repo_root}/ros_ws/src/ultraviolet_odin1_nav/config/odin1_mapping.yaml"
@@ -458,20 +470,28 @@ PY
         compose_arguments+=(
             --name "ultraviolet-odin1-mapping"
         )
-        launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} cloud_output:=${source_cloud_container} mount_config:=${mount_overlay_container} occupancy_config:=${octomap_overlay_container}${mapping_config_argument}"
+        launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} foxglove:=${foxglove} cloud_output:=${source_cloud_container} mount_config:=${mount_overlay_container} occupancy_config:=${octomap_overlay_container}${mapping_config_argument}"
         ;;
     localization|planning|navigation)
-        if [[ $# -lt 1 || $# -gt 2 ]]; then
+        if [[ $# -lt 1 || $# -gt 3 ]]; then
             usage
             exit 2
         fi
         profile_argument="$1"
-        option="${2:-}"
-        if [[ -n "${option}" && "${option}" != "--visualize" ]]; then
-            echo "Unknown ${mode} option: ${option}"
-            usage
-            exit 2
-        fi
+        shift
+        visualize="false"
+        foxglove="false"
+        for option in "$@"; do
+            case "${option}" in
+                --visualize) visualize="true" ;;
+                --foxglove) foxglove="true" ;;
+                *)
+                    echo "Unknown ${mode} option: ${option}"
+                    usage
+                    exit 2
+                    ;;
+            esac
+        done
         materialize_profile "${profile_argument}"
         if [[ "${map_bound}" != "true" ]]; then
             echo "${mode} requires a profile sealed to a saved map."
@@ -505,10 +525,11 @@ PY
             exit 1
         fi
 
-        visualize="false"
-        if [[ "${option}" == "--visualize" ]]; then
-            visualize="true"
+        if [[ "${visualize}" == "true" ]]; then
             enable_local_display
+        fi
+        if [[ "${foxglove}" == "true" ]]; then
+            enable_foxglove
         fi
         launch_file="odin1_localization.launch.py"
         container_name="ultraviolet-odin1-localization"
@@ -525,7 +546,7 @@ PY
             echo "No project component forwards it to a chassis."
         fi
         compose_arguments+=(--name "${container_name}")
-        launch_command="ros2 launch ultraviolet_odin1_nav ${launch_file} config_file:=${generated_config_container} map_yaml:=${nav2_map_container} mount_config:=${mount_overlay_container} visualize:=${visualize}${profile_params_argument}"
+        launch_command="ros2 launch ultraviolet_odin1_nav ${launch_file} config_file:=${generated_config_container} map_yaml:=${nav2_map_container} mount_config:=${mount_overlay_container} visualize:=${visualize} foxglove:=${foxglove}${profile_params_argument}"
         ;;
     view-map)
         if [[ $# -ne 1 ]]; then

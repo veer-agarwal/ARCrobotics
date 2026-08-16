@@ -13,6 +13,9 @@ import os
 def generate_launch_description():
     package_share = get_package_share_directory("ultraviolet_odin1_nav")
     odin_launch = os.path.join(package_share, "launch", "odin1_bringup.launch.py")
+    foxglove_launch = os.path.join(
+        package_share, "launch", "foxglove_bridge.launch.py"
+    )
     default_config = os.path.join(package_share, "config", "odin1_mapping.yaml")
     base_occupancy_config = os.path.join(
         package_share, "config", "octomap_mapping.yaml"
@@ -27,6 +30,7 @@ def generate_launch_description():
     occupancy_config = LaunchConfiguration("occupancy_config")
     mount_config = LaunchConfiguration("mount_config")
     visualize = LaunchConfiguration("visualize")
+    foxglove = LaunchConfiguration("foxglove")
 
     return LaunchDescription(
         [
@@ -55,6 +59,18 @@ def generate_launch_description():
                 "visualize",
                 default_value="false",
                 description="Start the project RViz mapping view.",
+            ),
+            DeclareLaunchArgument(
+                "foxglove",
+                default_value="false",
+                description="Start the restricted Foxglove bridge.",
+            ),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(foxglove_launch),
+                launch_arguments={
+                    "enabled": foxglove,
+                    "allow_goal": "false",
+                }.items(),
             ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(odin_launch),

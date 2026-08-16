@@ -1,6 +1,6 @@
 # Project Context for Agents
 
-This file contains current project facts. Last review: 2026-08-12.
+This file contains current project facts. Last review: 2026-08-16.
 
 ## Project purpose
 
@@ -113,6 +113,11 @@ remain future work.
   start local RViz.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
+- Optional Foxglove visualization runs in the ROS container and publishes
+  host port 8765 only on Jetson localhost. It exports a small topic allowlist.
+  Planning and navigation accept only `/foxglove/goal_pose`; services,
+  parameters, assets, arbitrary publication, and velocity topics are disabled.
+  The image pins Foxglove Bridge `3.4.3-2jammy.20260725.213251`. See ADR 0026.
 - The optional remote desktop uses XRDP through an SSH tunnel and a separate
   XFCE session. It does not change the physical NVIDIA GNOME desktop or a
   user's `.xsessionrc`. See ADR 0025.

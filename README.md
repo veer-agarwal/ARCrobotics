@@ -105,13 +105,13 @@ make another profile, change the robot or mount, or define mission goals.
 | `./scripts/preflight.sh [--probe-odin]` | Check the host and optional Odin connection. |
 | `./scripts/build.sh` | Rebuild the ROS workspace after a source change. |
 | `./scripts/run.sh odometry` | Run a profile-independent Odin diagnostic. |
-| `./scripts/run.sh mapping PROFILE [--visualize] [--camera]` | Start Odin mapping and paired map recording. `--camera` is for a short RGB diagnostic only. |
+| `./scripts/run.sh mapping PROFILE [--visualize] [--camera] [--foxglove]` | Start Odin mapping and paired map recording. `--camera` is for a short RGB diagnostic only. |
 | `./scripts/save-map.sh PROFILE` | Save the active mapping session and seal its profile. |
 | `./scripts/run.sh view-map SEALED_PROFILE` | View a saved map without the Odin. |
-| `./scripts/run.sh localization SEALED_PROFILE [--visualize]` | Start saved-map localization without Nav2 planning. |
-| `./scripts/run.sh planning SEALED_PROFILE [--visualize]` | Start persistent, no-motion Nav2 path preview. |
+| `./scripts/run.sh localization SEALED_PROFILE [--visualize] [--foxglove]` | Start saved-map localization without Nav2 planning. |
+| `./scripts/run.sh planning SEALED_PROFILE [--visualize] [--foxglove]` | Start persistent, no-motion Nav2 path preview. |
 | `./scripts/plan-path.sh X Y [YAW_DEGREES]` | Request one path while planning mode runs. |
-| `./scripts/run.sh navigation SEALED_PROFILE [--visualize]` | Start standard Nav2 planning and control. |
+| `./scripts/run.sh navigation SEALED_PROFILE [--visualize] [--foxglove]` | Start standard Nav2 planning and control. |
 | `./scripts/set-mission-goal.sh SEALED_PROFILE GOAL [X_M Y_M YAW_DEG]` | Set `red_home`, `blue_home`, or `objective`. Omit the pose to capture it in RViz. |
 | `./scripts/set-mission-goal.sh SEALED_PROFILE --list\|--validate` | List goals or require all declared goals. |
 | `./scripts/run-referee-sim.sh idle\|running\|low_hp` | Publish fake referee state without motion interfaces. |
@@ -121,8 +121,9 @@ make another profile, change the robot or mount, or define mission goals.
 | `./scripts/check-referee-sim.sh` | Check fake referee topics and the no-motion boundary. |
 | `./scripts/check-mission-sim.sh` | Check mission state and the no-motion boundary. |
 
-Use `--visualize` only from a Jetson desktop terminal. Omit it for SSH or
-headless operation.
+Use `--visualize` only from a Jetson desktop terminal. Use `--foxglove` for a
+restricted SSH-tunneled remote view. Planning and navigation then accept
+map-frame poses on `/foxglove/goal_pose`; velocity publication stays blocked.
 
 ## Responsibilities
 
@@ -211,6 +212,7 @@ component sends a Nav2 goal or motion command.
 | `/global_costmap/costmap` | Saved map with live obstacles and inflation. |
 | `/plan` | Latest valid global path. |
 | `/navigate_to_pose` | RViz **Nav2 Goal** action. |
+| `/foxglove/goal_pose` | Restricted Foxglove pose input for planning and navigation. |
 | `/game_status` | Referee match phase and remaining time. |
 | `/robot_status` | Referee robot HP, heat, and alliance. |
 | `/mission/state` | Decision-only mission state. |

@@ -28,6 +28,7 @@ RUN apt-get update \
         python3-vcstool \
         python3-yaml \
         ros-humble-cv-bridge \
+        ros-humble-foxglove-bridge=3.4.3-2jammy.20260725.213251 \
         ros-humble-image-transport \
         ros-humble-message-filters \
         ros-humble-navigation2 \

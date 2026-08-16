@@ -15,6 +15,9 @@ def generate_launch_description():
     localization_launch = os.path.join(
         package_share, "launch", "odin1_localization.launch.py"
     )
+    foxglove_launch = os.path.join(
+        package_share, "launch", "foxglove_bridge.launch.py"
+    )
     default_params = os.path.join(package_share, "config", "nav2_params.yaml")
     default_mount_config = os.path.join(
         package_share, "config", "odin1_test_mount.yaml"
@@ -26,6 +29,7 @@ def generate_launch_description():
     params_file = LaunchConfiguration("params_file")
     profile_params = LaunchConfiguration("profile_params")
     visualize = LaunchConfiguration("visualize")
+    foxglove = LaunchConfiguration("foxglove")
 
     lifecycle_nodes = [
         "controller_server",
@@ -67,6 +71,11 @@ def generate_launch_description():
                 default_value="false",
                 description="Start RViz with the Nav2 controls.",
             ),
+            DeclareLaunchArgument(
+                "foxglove",
+                default_value="false",
+                description="Start Foxglove with restricted Nav2 goal input.",
+            ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(localization_launch),
                 launch_arguments={
@@ -74,6 +83,13 @@ def generate_launch_description():
                     "map_yaml": map_yaml,
                     "mount_config": mount_config,
                     "visualize": visualize,
+                }.items(),
+            ),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(foxglove_launch),
+                launch_arguments={
+                    "enabled": foxglove,
+                    "allow_goal": foxglove,
                 }.items(),
             ),
             Node(
