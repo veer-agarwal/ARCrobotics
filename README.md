@@ -101,6 +101,7 @@ make another profile, change the robot or mount, or define mission goals.
 | Command | Purpose |
 |---|---|
 | `./scripts/setup.sh` | Build the image, import the pinned Odin driver, and build the workspace. |
+| `./scripts/setup-remote-desktop.sh` | Install the SSH-tunneled XRDP desktop on a Jetson host. |
 | `./scripts/preflight.sh [--probe-odin]` | Check the host and optional Odin connection. |
 | `./scripts/build.sh` | Rebuild the ROS workspace after a source change. |
 | `./scripts/run.sh odometry` | Run a profile-independent Odin diagnostic. |
@@ -234,6 +235,8 @@ sessions.
 - [Deployment profiles](docs/integration/DEPLOYMENT_PROFILE.md)
 - [Odin1 bring-up](docs/bringup/ODIN1.md)
 - [RViz](docs/visualization/RVIZ.md)
+- [Remote desktop with Windows App](docs/visualization/WINDOWS_APP.md)
+- [Foxglove remote visualization status](docs/visualization/FOXGLOVE.md)
 - [Planner-only mode](docs/navigation/PLANNING.md)
 - [Navigation mode](docs/navigation/NAVIGATION.md)
 - [MCU and Jetson bridge](docs/integration/MCU_JETSON_BRIDGE.md)

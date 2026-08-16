@@ -103,7 +103,8 @@ remain future work.
 - GitLab CI builds and tests the four project packages in the official ROS 2
   Humble base image. Hardware, NVIDIA, USB, and Odin checks stay on the Jetson.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
-- The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`,
+- The public scripts are `setup.sh`, `setup-remote-desktop.sh`,
+  `preflight.sh`, `build.sh`, `run.sh`,
   `save-map.sh`, `plan-path.sh`, `run-referee-sim.sh`,
   `set-mission-goal.sh`, `check-referee-sim.sh`, `set-game-state.sh`,
   `set-robot-state.sh`, `run-mission-sim.sh`, and `check-mission-sim.sh`.
@@ -112,6 +113,14 @@ remain future work.
   start local RViz.
 - Passive preflight and the active Odin1 probe work on the target Jetson.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
+- The optional remote desktop uses XRDP through an SSH tunnel and a separate
+  XFCE session. It does not change the physical NVIDIA GNOME desktop or a
+  user's `.xsessionrc`. See ADR 0025.
+- The 2026-08-16 XRDP reference test opened the saved
+  `room_nav_test_02` map and 60,115-point source cloud in RViz without an Odin.
+  XRDP used Mesa `llvmpipe`. RViz consumed approximately three CPU cores and
+  exited with `SIGSEGV` during shutdown after the other ROS processes stopped
+  cleanly. Use XRDP RViz only for short inspections.
 - The container includes the released ROS 2 Humble Nav2 packages.
 - Planner-only mode starts Nav2 Planner Server and BT Navigator with NavFn.
   Its global costmap
