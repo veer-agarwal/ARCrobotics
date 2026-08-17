@@ -6,9 +6,10 @@ usage() {
     cat <<'EOF'
 Usage: ./scripts/preflight.sh [--probe-odin]
 
-Checks the Jetson, Docker/NVIDIA runtime, ROS workspace, driver pin and patch,
-GPU devices, Odin USB connection, USB speed, permissions, local RViz display,
-and staged firmware archives.
+Checks an ARM64 NVIDIA Jetson, Docker/NVIDIA runtime, ROS workspace, driver
+pin and patch, GPU devices, Odin USB connection, USB speed, permissions, local
+RViz display, and staged firmware archives. Models without completed project
+hardware tests continue with a compatibility warning.
 
 Options:
   --probe-odin  Briefly open the Odin in odometry mode and verify its handshake.
@@ -88,13 +89,25 @@ jetson_model=""
 if [[ -r /proc/device-tree/model ]]; then
     jetson_model="$(tr -d '\0' </proc/device-tree/model)"
 fi
-if [[ "${jetson_model}" == *"Jetson Orin Nano"* ]]; then
-    pass "Detected ${jetson_model}"
-elif [[ -n "${jetson_model}" ]]; then
-    fail "Detected unsupported model: ${jetson_model}"
-else
-    fail "Could not read the Jetson model"
-fi
+case "${jetson_model}" in
+    *"Jetson Orin Nano"*)
+        pass "Detected reference Jetson model: ${jetson_model}"
+        ;;
+    *"Jetson AGX Xavier"*|*"Jetson Xavier NX"*|*"Jetson AGX Orin"*|*"Jetson Orin NX"*)
+        pass "Detected recognized NVIDIA Jetson platform: ${jetson_model}"
+        warn "This Jetson model has not completed the project hardware test sequence"
+        ;;
+    *"Jetson"*)
+        pass "Detected NVIDIA Jetson platform: ${jetson_model}"
+        warn "This Jetson model is not in the project's known compatibility list"
+        ;;
+    "")
+        fail "Could not read the Jetson model"
+        ;;
+    *)
+        fail "Detected a non-Jetson model: ${jetson_model}"
+        ;;
+esac
 
 if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091

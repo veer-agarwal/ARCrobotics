@@ -1,0 +1,29 @@
+[Unit]
+Description=Odin1 navigation mode launcher
+Documentation=file:__ODIN_NAV_REPO__/docs/bringup/SYSTEMD_LAUNCHER.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionFileIsExecutable=__ODIN_NAV_REPO__/scripts/run-managed.sh
+
+[Service]
+Type=simple
+User=__ODIN_NAV_USER__
+Group=__ODIN_NAV_GROUP__
+SupplementaryGroups=docker
+WorkingDirectory=__ODIN_NAV_REPO__
+Environment=HOME=__ODIN_NAV_HOME__
+EnvironmentFile=/etc/odin1-nav/launcher.env
+ExecStart=__ODIN_NAV_REPO__/scripts/run-managed.sh
+ExecStop=__ODIN_NAV_REPO__/scripts/stop-managed.sh
+KillMode=control-group
+KillSignal=SIGINT
+SuccessExitStatus=130
+TimeoutStopSec=60
+Restart=no
+UMask=0027
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

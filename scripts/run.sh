@@ -578,6 +578,7 @@ PY
             usage
             exit 2
         fi
+        compose_arguments+=(--name "ultraviolet-odin1-odometry")
         launch_command="ros2 launch ultraviolet_odin1_nav odin1_bringup.launch.py"
         ;;
     *)

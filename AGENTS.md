@@ -27,6 +27,14 @@ Before you change a file, do these steps:
 Tell the developer if the documents and the code disagree. Do not select one
 source without an explanation.
 
+## Remote robot operations
+
+Before you connect to a Jetson or operate robot configuration, mapping,
+relocalization, planning, navigation, or Foxglove, read
+[JETSON_OPERATIONS.md](docs/agents/JETSON_OPERATIONS.md). It defines the
+credential questions, SSH procedure, deployment-profile rules, and the
+connection-independent systemd workflow.
+
 ## Operating modes
 
 Select the mode from the developer's request.
@@ -101,7 +109,9 @@ Robot movement is safety-critical. Before movement, confirm these conditions:
 
 ## Accepted architecture
 
-- The target computer is an ARM64 Jetson Orin Nano Developer Kit.
+- The verified reference computer is an ARM64 Jetson Orin Nano Developer Kit.
+  Preflight can inspect other ARM64 NVIDIA Jetsons, but they remain unverified
+  until their complete hardware test sequence passes.
 - The Odin1 is the only planned mapping and localization sensor.
 - The design does not use wheel encoder odometry.
 - The yaw-only turret is the navigation body frame.
