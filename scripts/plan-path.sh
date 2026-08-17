@@ -31,7 +31,7 @@ fi
 if [[ "$("${docker_command[@]}" inspect --format '{{.State.Running}}' \
     "${container_name}" 2>/dev/null || true)" != "true" ]]; then
     echo "Planning mode is not running."
-    echo "Start it with: ./scripts/run.sh planning MAP_NAME"
+    echo "Start it with: ./scripts/run.sh planning runtime/maps/MAP_NAME/deployment.yaml --visualize"
     exit 1
 fi
 

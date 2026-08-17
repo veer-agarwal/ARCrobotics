@@ -24,6 +24,7 @@ def generate_launch_description():
     map_yaml = LaunchConfiguration("map_yaml")
     mount_config = LaunchConfiguration("mount_config")
     params_file = LaunchConfiguration("params_file")
+    profile_params = LaunchConfiguration("profile_params")
     visualize = LaunchConfiguration("visualize")
 
     lifecycle_nodes = [
@@ -58,6 +59,10 @@ def generate_launch_description():
                 description="Absolute path to the measured Odin1 mount configuration.",
             ),
             DeclareLaunchArgument(
+                "profile_params",
+                description="Absolute path to validated deployment parameter overrides.",
+            ),
+            DeclareLaunchArgument(
                 "visualize",
                 default_value="false",
                 description="Start RViz with the Nav2 controls.",
@@ -76,14 +81,14 @@ def generate_launch_description():
                 executable="filter_obstacle_cloud.py",
                 name="obstacle_cloud_filter",
                 output="screen",
-                parameters=[mount_config, params_file],
+                parameters=[mount_config, params_file, profile_params],
             ),
             Node(
                 package="nav2_controller",
                 executable="controller_server",
                 name="controller_server",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
                 remappings=[("cmd_vel", "cmd_vel_nav")],
             ),
             Node(
@@ -91,42 +96,42 @@ def generate_launch_description():
                 executable="smoother_server",
                 name="smoother_server",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_planner",
                 executable="planner_server",
                 name="planner_server",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_behaviors",
                 executable="behavior_server",
                 name="behavior_server",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_bt_navigator",
                 executable="bt_navigator",
                 name="bt_navigator",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_waypoint_follower",
                 executable="waypoint_follower",
                 name="waypoint_follower",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="nav2_velocity_smoother",
                 executable="velocity_smoother",
                 name="velocity_smoother",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
                 remappings=[
                     ("cmd_vel", "cmd_vel_nav"),
                     ("cmd_vel_smoothed", "cmd_vel_smoothed"),
@@ -137,7 +142,7 @@ def generate_launch_description():
                 executable="collision_monitor",
                 name="collision_monitor",
                 output="screen",
-                parameters=[params_file],
+                parameters=[params_file, profile_params],
             ),
             Node(
                 package="ultraviolet_odin1_nav",

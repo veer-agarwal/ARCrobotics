@@ -22,7 +22,9 @@ octomap_server:
     occupancy_max_z: 1.00
     filter_ground_plane: false
     calibrated_ground_max_height: 0.04
-    filter_speckles: true
+    # The upstream 2.3.1 speck filter does not inspect valid leaf depths.
+    filter_speckles: false
+    obstacle_confirmation_scans: 2
     compress_map: true
     incremental_2D_projection: false
     publish_free_space: false

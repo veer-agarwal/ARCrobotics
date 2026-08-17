@@ -221,9 +221,12 @@ if (( docker_ready )) \
         source /workspace/ros_ws/install/setup.bash &&
         test "${ROS_DISTRO}" = humble &&
         ros2 pkg prefix ultraviolet_odin1_nav >/dev/null &&
+        ros2 pkg prefix rm_decision_interfaces >/dev/null &&
+        ros2 pkg prefix ultraviolet_referee_sim >/dev/null &&
+        ros2 pkg prefix ultraviolet_mission_manager >/dev/null &&
         test -c /dev/nvhost-ctrl-gpu &&
         test -c /dev/nvmap' >/dev/null 2>&1; then
-    pass "ROS 2 Humble, project package, and GPU injection work in Compose"
+    pass "ROS 2 Humble, project packages, and GPU injection work in Compose"
 elif (( docker_ready )); then
     fail "The Compose ROS environment did not pass its smoke test"
 fi

@@ -4,330 +4,236 @@ ROS 2 Humble mapping, localization, path planning, and navigation for an
 NVIDIA Jetson Orin Nano and a Manifold Tech Odin1.
 
 Run all commands on the Jetson host from the repository root. The scripts
-start the required Docker containers.
+start the required Docker containers. Do not enter a container first.
 
-## Quick start
+## Mapping, localization, and dynamic planning test
 
-For a new Jetson, first follow [New Jetson setup](docs/bringup/NEW_JETSON.md).
-Then connect the Odin and run:
+For a new Jetson, use the [new Jetson procedure](docs/bringup/NEW_JETSON.md).
+Then run:
 
 ```bash
 ./scripts/setup.sh
 ./scripts/preflight.sh --probe-odin
 ```
 
-Make and save a map:
+Before a new mapping session, set `map.name` in
+`config/deployments/current_test_setup.yaml` to a new directory name. Mapping
+does not overwrite an existing map.
+
+The saved-mode examples below use the verified `room_nav_test_02` map. If you
+choose another `map.name`, use that name in each sealed-profile path.
+
+Start mapping with the unbound profile:
 
 ```bash
-./scripts/run.sh mapping test_room --visualize
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
-Keep mapping open. In a second terminal, run:
+Move the rig slowly. Pause for at least one second at each useful viewpoint.
+In RViz, verify that visible floor becomes white and walls or furniture become
+black.
+
+Keep mapping active. In a second terminal, save and seal the map:
 
 ```bash
-./scripts/save-map.sh test_room
+./scripts/save-map.sh config/deployments/current_test_setup.yaml
 ```
 
-Wait for `Map transfer completed.` Then stop mapping with `Ctrl+C`.
+Wait for `Map transfer completed and deployment profile sealed.` Then stop
+mapping with `Ctrl+C`.
 
-Preview a path without motion commands:
+Test the sealed map by itself:
 
 ```bash
-./scripts/run.sh planning test_room --visualize
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
-Wait for `relocalization success!` and `Nav2 path preview is active.` If the
-Odin does not match while stationary, move it a short distance through a
-familiar area. In RViz, select **Nav2 Goal**. Click and drag on a free cell.
-Cancel the goal in the **Navigation 2** panel.
+Stop the viewer with `Ctrl+C`. Then test Odin saved-map localization:
 
-## System responsibilities
-
-The system uses two ROS packages with different jobs.
-
-### Manifold package: `odin_ros_driver`
-
-The pinned Manifold driver communicates with the Odin. The Odin does the
-sensor processing and SLAM. The driver publishes:
-
-- raw and registered point clouds;
-- IMU and odometry data;
-- the Odin TF frames;
-- the saved-map localization transform; and
-- the command interface that saves and loads the Odin map.
-
-The Odin saves `odin_map.bin`. It uses this file for relocalization.
-
-### Project package: `ultraviolet_odin1_nav`
-
-The project package adapts the Odin data for a robot and for Nav2. It:
-
-- launches each supported operating mode;
-- applies the measured Odin-to-robot mount transform;
-- creates level, yaw-only robot odometry on `/robot/odometry`;
-- removes invalid, blind-zone, self, body, and floor obstacle returns;
-- sends a filtered cloud to the calibrated project OctoMap Server;
-- splits live depth into obstacle-marking and free-space-clearing clouds;
-- restamps the obstacle cloud for Nav2 Collision Monitor;
-- records the registered SLAM cloud as a PCD file;
-- retains the live 2D occupancy grid for RViz and Map Saver;
-- starts Nav2 localization, planning, or navigation components; and
-- supplies the RViz configuration, behavior trees, and helper scripts.
-
-The project does not replace the Odin SLAM algorithm or Nav2. It extends the
-standard OctoMap Server only to classify the calibrated floor without a
-per-frame plane fit. It does not publish a `LaserScan`.
-
-## Data flow
-
-Mapping uses the raw cloud to make the 2D map that Nav2 requires:
-
-```text
-/odin1/cloud_raw                         Manifold driver
-  -> /mapping/cloud_filtered             project filter
-  -> calibrated OctoMap Server           project extension of ROS OctoMap
-  -> /mapping/occupancy_volatile         live 2D projection
-  -> /mapping/occupancy                  project durability relay
-  -> nav2_map.pgm + nav2_map.yaml        Nav2 Map Saver
+```bash
+./scripts/run.sh localization \
+  runtime/maps/room_nav_test_02/deployment.yaml --visualize
 ```
 
-The mapping session also saves two other products:
+Wait for `relocalization success!`. Verify that the live Odin cloud and robot
+pose align with the saved occupancy map. Stop localization with `Ctrl+C`.
 
-```text
-Odin internal map       -> odin_map.bin       Odin relocalization
-/odin1/cloud_slam       -> source_cloud.pcd   3D inspection
+Start dynamic path preview without motion commands:
+
+```bash
+./scripts/run.sh planning runtime/maps/room_nav_test_02/deployment.yaml --visualize
 ```
 
-Planning and navigation use the live raw cloud independently of the saved
-map:
+Wait for `relocalization success!` and `Nav2 path preview is active.` In RViz,
+select **Nav2 Goal**. Click and drag on a known-free cell. The thick green
+`/plan` line updates at 1 Hz.
 
-```text
-/odin1/cloud_raw
-  -> /odin1/cloud_obstacles   marks live obstacles in Nav2 costmaps
-  -> /odin1/cloud_clearing    clears visible free space in Nav2 costmaps
-```
+Place an obstacle across the route. Verify that **Live Global Costmap** marks
+it and that the green path moves around it. Remove the obstacle and verify
+that clearing rays restore the route. Cancel the preview in the
+**Navigation 2** panel. Then stop planning with `Ctrl+C`.
 
-## Mount, frames, and floor filtering
+Standalone localization is an explicit acceptance step. Planning also starts
+saved-map localization. Stop each hardware mode before the next one because
+they share the Odin host lock. Planning mode does not start a controller or
+publish a velocity command. It does not publish a local costmap; the dynamic
+preview uses the live global costmap.
 
-Keep the Odin in the calibrated
-[front test mount](docs/bringup/ODIN1.md#test-mount-and-frames). The current
-test robot is a 0.3048 m square. The Odin is at its front center and is
-elevated above the floor.
+## Deployment profile
 
-For a new robot or mount, measure the Odin position and orientation relative
-to `turret_link`. Update
-[`odin1_test_mount.yaml`](ros_ws/src/ultraviolet_odin1_nav/config/odin1_test_mount.yaml),
-update the robot footprint, and make new maps. Do not reuse this test mount's
-values on another robot. Keep robot parts out of the Odin's first 0.20 m of
-front field of view.
+One YAML profile selects the robot geometry, Odin mount, map, Nav2 settings,
+and mission goals. Mapping requires an unbound profile. A successful save
+writes a sealed copy to `runtime/maps/<map-name>/deployment.yaml`.
 
-The stock OctoMap plane fit did not find the floor in some real Odin frames.
-It then marked floor samples as obstacles, so clear floor became black. The
-project now transforms each point into calibrated `turret_link` and classifies
-it directly by height. Points from -0.04 m through +0.04 m clear their rays and
-endpoints. Points above +0.04 m through +0.50 m can mark obstacles. Live Nav2
-costmaps use the same 0.04 m boundary with separate marking and clearing
-clouds. Two stable lidar-frame self-return lobes are also removed before
-mapping and Nav2. Revalidate these boxes after an Odin module or mount change.
+Localization, planning, navigation, and offline view require the sealed copy.
+They stop before launch if a paired map file is missing or changed. Generated
+ROS parameter files under `runtime/` are implementation details. Do not edit
+them as source configuration.
 
-The pinned driver and project publish this TF tree:
+Hardware modes share one host lock. Stop the active Odin mode before you
+start another one.
 
-```text
-odom                                  Manifold
-├── map                               Manifold, after relocalization
-├── imu                               Manifold
-│   ├── lidar                         Manifold
-│   └── turret_link                   project, static mount calibration
-└── base_footprint                    project, level yaw-only robot pose
-```
-
-The driver's localization edge is `odom -> map`. TF consumers can request its
-inverse, so Nav2 can transform between `map` and `base_footprint`. The project
-does not publish a second `map`/`odom` transform.
+Use the [deployment profile guide](docs/integration/DEPLOYMENT_PROFILE.md) to
+make another profile, change the robot or mount, or define mission goals.
 
 ## Command reference
 
-`MAP_NAME` must contain 1 to 64 lowercase letters, numbers, hyphens, or
-underscores. Its first character must be a letter or number. Mapping never
-overwrites an existing map directory.
-
 | Command | Purpose |
 |---|---|
-| `./scripts/setup.sh` | Install the Odin USB rule, build the image for the host UID/GID, import and patch the pinned driver, and build the ROS workspace. |
-| `./scripts/preflight.sh` | Check the Jetson, Docker, NVIDIA runtime, ROS workspace, driver, USB connection, permissions, RViz display, and staged firmware files. |
-| `./scripts/preflight.sh --probe-odin` | Run preflight and briefly open the Odin in odometry mode. This does not change firmware. |
-| `./scripts/build.sh` | Rebuild the driver and project ROS packages. This does not rebuild the Docker image. |
-| `./scripts/run.sh odometry` | Start the Odin driver and robot frames without mapping or Nav2. |
-| `./scripts/run.sh mapping MAP_NAME [--visualize]` | Start Odin mapping, PCD recording, live occupancy mapping, and optional RViz. |
-| `./scripts/save-map.sh MAP_NAME` | Save the active named mapping session. Run it in a second terminal. |
-| `./scripts/run.sh view-map MAP_NAME` | View a saved PCD and occupancy map without the Odin. |
-| `./scripts/run.sh localization MAP_NAME [--visualize]` | Load the paired Odin and Nav2 maps without starting Nav2 planning. |
-| `./scripts/run.sh planning MAP_NAME [--visualize]` | Start persistent Nav2 Goal path preview without controllers or velocity output. |
-| `./scripts/plan-path.sh X Y [YAW_DEGREES]` | Request one path to a map-frame pose while planning mode runs. |
-| `./scripts/run.sh navigation MAP_NAME [--visualize]` | Start standard Nav2 planning, control, recovery, smoothing, and collision monitoring. |
+| `./scripts/setup.sh` | Build the image, import the pinned Odin driver, and build the workspace. |
+| `./scripts/preflight.sh [--probe-odin]` | Check the host and optional Odin connection. |
+| `./scripts/build.sh` | Rebuild the ROS workspace after a source change. |
+| `./scripts/run.sh odometry` | Run a profile-independent Odin diagnostic. |
+| `./scripts/run.sh mapping PROFILE [--visualize] [--camera]` | Start Odin mapping and paired map recording. `--camera` is for a short RGB diagnostic only. |
+| `./scripts/save-map.sh PROFILE` | Save the active mapping session and seal its profile. |
+| `./scripts/run.sh view-map SEALED_PROFILE` | View a saved map without the Odin. |
+| `./scripts/run.sh localization SEALED_PROFILE [--visualize]` | Start saved-map localization without Nav2 planning. |
+| `./scripts/run.sh planning SEALED_PROFILE [--visualize]` | Start persistent, no-motion Nav2 path preview. |
+| `./scripts/plan-path.sh X Y [YAW_DEGREES]` | Request one path while planning mode runs. |
+| `./scripts/run.sh navigation SEALED_PROFILE [--visualize]` | Start standard Nav2 planning and control. |
+| `./scripts/set-mission-goal.sh SEALED_PROFILE GOAL [X_M Y_M YAW_DEG]` | Set `red_home`, `blue_home`, or `objective`. Omit the pose to capture it in RViz. |
+| `./scripts/set-mission-goal.sh SEALED_PROFILE --list\|--validate` | List goals or require all declared goals. |
+| `./scripts/run-referee-sim.sh idle\|running\|low_hp` | Publish fake referee state without motion interfaces. |
+| `./scripts/set-game-state.sh GAME_PROGRESS STAGE_REMAIN_TIME` | Change the fake match phase and remaining time. |
+| `./scripts/set-robot-state.sh red\|blue CURRENT_HP SHOOTER_HEAT [ROBOT_ID]` | Change fake alliance, health, and heat. |
+| `./scripts/run-mission-sim.sh idle\|running\|low_hp` | Run fake referee state and the decision-only mission manager. |
+| `./scripts/check-referee-sim.sh` | Check fake referee topics and the no-motion boundary. |
+| `./scripts/check-mission-sim.sh` | Check mission state and the no-motion boundary. |
 
-Use `--visualize` only from the Jetson desktop. Omit it for a headless or SSH
-session.
+Use `--visualize` only from a Jetson desktop terminal. Omit it for SSH or
+headless operation.
 
-## Operating workflows
+## Responsibilities
 
-### Mapping
+The Odin does sensor processing, odometry, SLAM, internal map storage, and
+saved-map relocalization. The pinned `odin_ros_driver` publishes Odin clouds,
+IMU data, odometry, TF, and the map command interface.
 
-Terminal 1:
+The `ultraviolet_odin1_nav` package:
 
-```bash
-./scripts/run.sh mapping arena_01 --visualize
+- applies the profile's robot-to-Odin mount transform;
+- publishes level robot odometry on `/robot/odometry`;
+- removes blind-zone, self, robot-body, and floor obstacle returns;
+- makes the 2D occupancy map that Nav2 requires;
+- records the registered Odin SLAM cloud for inspection;
+- supplies live obstacle and clearing clouds to Nav2; and
+- starts mapping, localization, planning, navigation, and RViz modes.
+
+The package does not replace Odin SLAM or Nav2. It does not publish a
+`LaserScan`.
+
+Mapping data flow:
+
+```text
+/odin1/cloud_raw
+  -> /mapping/cloud_filtered
+  -> calibrated project OctoMap Server
+  -> /mapping/occupancy
+  -> nav2_map.pgm + nav2_map.yaml
 ```
 
-Wait for `Device ready and streams activated` and `Custom map mode: 1`. Move
-the mounted robot slowly. Keep it level. Observe the full desired start area
-and enough free space around the complete robot footprint.
+The same save also writes `odin_map.bin` for Odin relocalization and
+`source_cloud.pcd` for 3D inspection.
 
-Terminal 2:
+Planning and navigation use these live clouds:
 
-```bash
-./scripts/save-map.sh arena_01
+```text
+/odin1/cloud_obstacles   marks obstacles
+/odin1/cloud_clearing    clears visible free space
 ```
 
-Do not stop Terminal 1 until the save reports `Map transfer completed.`
+The profile stores the measured transform from `turret_link` to the Odin IMU.
+The driver and project publish this TF tree:
 
-### Offline map view
-
-```bash
-./scripts/run.sh view-map arena_01
+```text
+odom
+├── map                  Odin, after relocalization
+├── imu
+│   ├── lidar
+│   └── turret_link      project mount transform
+└── base_footprint       project level robot pose
 ```
 
-This mode needs the saved `source_cloud.pcd` and `nav2_map.yaml`. It does not
-need the Odin.
+## Planning and movement boundary
 
-### Localization only
+Planning mode uses a project `NavigateToPose` behavior tree. It computes a
+new `/plan` at 1 Hz but has no `FollowPath` action, controller, recovery node,
+or velocity publisher. It stays active until the operator cancels the goal.
 
-```bash
-./scripts/run.sh localization arena_01 --visualize
-```
-
-Wait for `relocalization success!`. If the Odin does not match while
-stationary, move it a short distance through a familiar area.
-
-### Dynamic path preview without movement
-
-```bash
-./scripts/run.sh planning arena_01 --visualize
-```
-
-After relocalization and activation, use **Nav2 Goal** in RViz. Planning mode
-updates `/plan` at 1 Hz as the live obstacle costmap changes. It starts no
-controller, recovery behavior, velocity smoother, collision monitor, or
-velocity publisher. It cannot command the robot.
-
-For one path request, keep planning mode open and run this in a second
-terminal:
-
-```bash
-./scripts/plan-path.sh 0.50 0.00 0
-```
-
-`X` and `Y` are map-frame metres. Yaw is optional and is in degrees.
-
-### Standard Nav2 navigation
-
-```bash
-./scripts/run.sh navigation arena_01 --visualize
-```
-
-After relocalization and activation, use **Nav2 Goal** in RViz. This mode
-starts the Nav2 controller and can publish this command chain:
+Navigation mode uses standard Nav2 control and can publish:
 
 ```text
 /cmd_vel_nav -> /cmd_vel_smoothed -> /cmd_vel
 ```
 
-This repository does not forward `/cmd_vel` to a chassis. Do not add that
-connection until the team measures the final robot, verifies its kinematics,
-and completes a movement safety review. Read the
-[navigation guide](docs/navigation/NAVIGATION.md) first.
+This repository does not forward `/cmd_vel` to a chassis. Chassis integration
+and robot movement are future work.
 
-## Path-preview behavior tree
-
-Planning mode accepts a normal Nav2 `NavigateToPose` goal but replaces the
-motion behavior tree with this no-motion tree:
-
-```text
-PipelineSequence
-├── RateController (1 Hz)
-│   └── ForceSuccess
-│       └── ComputePathToPose (GridBased)
-└── KeepRunningUntilFailure
-    └── AlwaysSuccess
-```
-
-`ComputePathToPose` publishes each valid path on `/plan`. `ForceSuccess` keeps
-the tree alive when no path is available, so it tries again on the next cycle.
-The last branch keeps the action active until you cancel it. There is no
-`FollowPath`, so this tree cannot produce velocity commands.
-
-RViz can keep the last valid `/plan` visible after a later replan fails. Check
-the planner terminal before you treat a displayed path as current.
-`NavigateThroughPoses` is not supported in planning mode.
-
-Navigation mode uses Nav2's standard `NavigateToPose` tree. It computes and
-updates a global path, follows the path with DWB, and can run recovery actions.
+The mission manager consumes `/game_status` and `/robot_status`. It publishes
+only `/mission/state`. It selects the symbolic role `objective` when healthy
+and `red_home` or `blue_home` for recovery. The reference MCU meaning is
+`team_color=false` for red and `team_color=true` for blue. No current mission
+component sends a Nav2 goal or motion command.
 
 ## Important ROS interfaces
 
-| Interface | Type | Owner and purpose |
-|---|---|---|
-| `/odin1/cloud_raw` | `sensor_msgs/msg/PointCloud2` | Manifold live depth cloud in `lidar`. |
-| `/odin1/cloud_slam` | `sensor_msgs/msg/PointCloud2` | Manifold registered SLAM cloud. The project records it for 3D inspection. |
-| `/odin1/imu` | `sensor_msgs/msg/Imu` | Manifold IMU data. |
-| `/odin1/odometry_highfreq` | `nav_msgs/msg/Odometry` | Manifold high-rate `odom` to `imu` pose. |
-| `/odin1/odometry` | `nav_msgs/msg/Odometry` | Manifold lower-rate pose and covariance. |
-| `/robot/odometry` | `nav_msgs/msg/Odometry` | Project robot-center, level odometry for Nav2. |
-| `/mapping/cloud_filtered` | `sensor_msgs/msg/PointCloud2` | Project mapping input to OctoMap after range, self, body, rate, and voxel filtering. |
-| `/mapping/occupancy` | `nav_msgs/msg/OccupancyGrid` | Project-retained live 2D mapping grid. |
-| `/odin1/cloud_obstacles` | `sensor_msgs/msg/PointCloud2` | Project floor-free points that mark live Nav2 obstacles. |
-| `/odin1/cloud_clearing` | `sensor_msgs/msg/PointCloud2` | Project floor-inclusive endpoints that clear visible free space. |
-| `/odin1/cloud_obstacles_host_time` | `sensor_msgs/msg/PointCloud2` | Project-restamped obstacle cloud for navigation Collision Monitor. |
-| `/map` | `nav_msgs/msg/OccupancyGrid` | Saved 2D Nav2 map loaded during localization, planning, and navigation. |
-| `/global_costmap/costmap` | `nav_msgs/msg/OccupancyGrid` | Saved map combined with live obstacles and inflation. |
-| `/local_costmap/costmap` | `nav_msgs/msg/OccupancyGrid` | Navigation-only rolling costmap for the controller. |
-| `/plan` | `nav_msgs/msg/Path` | Latest valid global path. |
-| `/local_plan` | `nav_msgs/msg/Path` | Navigation-only DWB controller path. |
-| `/compute_path_to_pose` | `nav2_msgs/action/ComputePathToPose` | Planner action used by the preview tree and CLI. |
-| `/navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | Goal action used by the RViz **Nav2 Goal** tool. |
+| Interface | Purpose |
+|---|---|
+| `/odin1/cloud_raw` | Manifold live depth cloud. |
+| `/odin1/cloud_slam` | Manifold registered SLAM cloud. |
+| `/odin1/odometry_highfreq` | Manifold high-rate Odin pose. |
+| `/robot/odometry` | Project level robot pose for Nav2. |
+| `/mapping/occupancy` | Live 2D mapping grid. |
+| `/odin1/cloud_obstacles` | Floor-free live Nav2 obstacles. |
+| `/odin1/cloud_clearing` | Free-space ray endpoints. |
+| `/map` | Saved 2D Nav2 map. |
+| `/global_costmap/costmap` | Saved map with live obstacles and inflation. |
+| `/plan` | Latest valid global path. |
+| `/navigate_to_pose` | RViz **Nav2 Goal** action. |
+| `/game_status` | Referee match phase and remaining time. |
+| `/robot_status` | Referee robot HP, heat, and alliance. |
+| `/mission/state` | Decision-only mission state. |
 
 ## Saved map files
 
-Each map is stored under `runtime/maps/MAP_NAME/`. Runtime map data is not
-committed to Git.
+Each ignored `runtime/maps/<map-name>/` directory contains:
 
-| File | Use |
-|---|---|
-| `odin_map.bin` | Odin internal map for relocalization. |
-| `nav2_map.pgm` and `nav2_map.yaml` | 2D occupancy map for Nav2. |
-| `source_cloud.pcd` | Registered 3D SLAM cloud for inspection. |
-| `octomap_mapping.yaml` | Mapping parameters used for this map. |
-| `odin1_test_mount.yaml` | Mount calibration used for this map. |
-| `metadata.yaml` | Map pairing, frame, format, and driver revision. |
+- `deployment.yaml`: sealed profile and exact artifact hashes;
+- `odin_map.bin`: Odin relocalization map;
+- `nav2_map.pgm` and `nav2_map.yaml`: Nav2 occupancy map;
+- `source_cloud.pcd`: registered 3D map cloud;
+- `resolved_mount.yaml` and `resolved_mapping.yaml`: generated settings used
+  for that map; and
+- `metadata.yaml`: map and driver metadata.
 
-Keep these files together. A Nav2 map and an Odin map from different mapping
-sessions do not share the same coordinate system.
+Keep the directory together. Do not mix files from different mapping
+sessions.
 
-## Apply code changes
+## More information
 
-After a ROS source, launch, parameter, or script change, run:
-
-```bash
-./scripts/build.sh
-```
-
-After a Dockerfile, Compose file, or image dependency change, run:
-
-```bash
-./scripts/setup.sh
-```
-
-For diagnostics, see [Odin1 bring-up](docs/bringup/ODIN1.md),
-[planning](docs/navigation/PLANNING.md), and
-[RViz](docs/visualization/RVIZ.md). For floor-map fault isolation, use the
-[OctoMap floor handoff](docs/agents/OCTOMAP_FLOOR_HANDOFF.md).
+- [Deployment profiles](docs/integration/DEPLOYMENT_PROFILE.md)
+- [Odin1 bring-up](docs/bringup/ODIN1.md)
+- [RViz](docs/visualization/RVIZ.md)
+- [Planner-only mode](docs/navigation/PLANNING.md)
+- [Navigation mode](docs/navigation/NAVIGATION.md)
+- [MCU and Jetson bridge](docs/integration/MCU_JETSON_BRIDGE.md)

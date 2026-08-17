@@ -36,6 +36,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 
 namespace ultraviolet_odin1_nav
@@ -59,7 +60,10 @@ CalibratedOctomapServer::CalibratedOctomapServer(
 : OctomapServer(node_options),
   ground_maximum_z_(declare_parameter<double>(
       "calibrated_ground_max_height", 0.04,
-      readOnlyDescriptor("Maximum ground height in the calibrated robot frame")))
+      readOnlyDescriptor("Maximum ground height in the calibrated robot frame"))),
+  obstacle_confirmation_scans_(declare_parameter<int>(
+      "obstacle_confirmation_scans", 2,
+      readOnlyDescriptor("Consecutive scans required before an obstacle voxel is occupied")))
 {
   if (filter_ground_plane_) {
     throw std::invalid_argument(
@@ -72,12 +76,17 @@ CalibratedOctomapServer::CalibratedOctomapServer(
     throw std::invalid_argument(
             "calibrated_ground_max_height must be within the point-cloud Z limits");
   }
+  if (obstacle_confirmation_scans_ < 1 || obstacle_confirmation_scans_ > 2) {
+    throw std::invalid_argument(
+            "obstacle_confirmation_scans must be 1 or 2");
+  }
 
   RCLCPP_INFO(
     get_logger(),
     "Using deterministic ground classification in '%s': %.3f m through %.3f m is free-only; "
-    "higher points through %.3f m can mark obstacles.",
-    base_frame_id_.c_str(), point_cloud_min_z_, ground_maximum_z_, point_cloud_max_z_);
+    "higher points through %.3f m can mark obstacles after %d consecutive scan(s).",
+    base_frame_id_.c_str(), point_cloud_min_z_, ground_maximum_z_, point_cloud_max_z_,
+    obstacle_confirmation_scans_);
 
   parameter_callback_handle_ = add_on_set_parameters_callback(
     [](const std::vector<rclcpp::Parameter> & parameters) {
@@ -93,6 +102,37 @@ CalibratedOctomapServer::CalibratedOctomapServer(
       }
       return result;
     });
+}
+
+bool CalibratedOctomapServer::hasNeighbor(
+  const octomap::OcTreeKey & key,
+  const octomap::KeySet & candidates)
+{
+  constexpr int minimum_key = 0;
+  constexpr int maximum_key = std::numeric_limits<octomap::key_type>::max();
+  for (int dx = -1; dx <= 1; ++dx) {
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dz = -1; dz <= 1; ++dz) {
+        const int x = static_cast<int>(key[0]) + dx;
+        const int y = static_cast<int>(key[1]) + dy;
+        const int z = static_cast<int>(key[2]) + dz;
+        if (x < minimum_key || x > maximum_key ||
+          y < minimum_key || y > maximum_key ||
+          z < minimum_key || z > maximum_key)
+        {
+          continue;
+        }
+        const octomap::OcTreeKey neighbor(
+          static_cast<octomap::key_type>(x),
+          static_cast<octomap::key_type>(y),
+          static_cast<octomap::key_type>(z));
+        if (candidates.find(neighbor) != candidates.end()) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 MappingPointClass CalibratedOctomapServer::classifyPoint(
@@ -208,6 +248,7 @@ void CalibratedOctomapServer::insertScan(
 
   octomap::KeySet free_cells;
   octomap::KeySet occupied_cells;
+  octomap::KeySet obstacle_candidates;
 
   for (const auto & sample : ground) {
     octomap::point3d endpoint(sample.x, sample.y, sample.z);
@@ -238,7 +279,7 @@ void CalibratedOctomapServer::insertScan(
 
       octomap::OcTreeKey endpoint_key;
       if (octree_->coordToKeyChecked(measured_endpoint, endpoint_key)) {
-        occupied_cells.insert(endpoint_key);
+        obstacle_candidates.insert(endpoint_key);
         updateMinKey(endpoint_key, update_bbox_min_);
         updateMaxKey(endpoint_key, update_bbox_max_);
       }
@@ -257,6 +298,14 @@ void CalibratedOctomapServer::insertScan(
       }
     }
   }
+
+  for (const auto & key : obstacle_candidates) {
+    const bool confirmed_from_previous = hasNeighbor(key, previous_obstacle_candidates_);
+    if (obstacle_confirmation_scans_ == 1 || confirmed_from_previous) {
+      occupied_cells.insert(key);
+    }
+  }
+  previous_obstacle_candidates_ = obstacle_candidates;
 
   for (const auto & key : free_cells) {
     if (occupied_cells.find(key) == occupied_cells.end()) {

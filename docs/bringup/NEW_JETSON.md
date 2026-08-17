@@ -3,7 +3,7 @@
 Use this procedure on a Jetson Orin Nano Developer Kit. Run project commands
 on the Jetson host. Run them from the repository root.
 
-Last review: 2026-07-25.
+Last review: 2026-08-12.
 
 ## 1. Install Jetson Linux
 
@@ -92,7 +92,7 @@ The script does these tasks:
 2. Build `robomaster-nav:humble-dev` for your user ID.
 3. Import the pinned Odin1 driver.
 4. Apply the driver configuration patch.
-5. Build the two ROS packages with one build worker.
+5. Build the ROS packages with one build worker.
 
 The first build downloads all image dependencies. It takes more time than a
 cached build.
@@ -134,16 +134,21 @@ must be white, and a real barrier must stay black.
 
 ## 6. Start a mode
 
+The current test profile contains the measured square-rig geometry and Odin
+mount. Do not use it with a different robot or mount. See the
+[deployment profile guide](../integration/DEPLOYMENT_PROFILE.md) before you
+make another profile.
+
 Start headless mapping:
 
 ```bash
-./scripts/run.sh mapping test_room
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml
 ```
 
 Start mapping and local RViz from a Jetson desktop terminal:
 
 ```bash
-./scripts/run.sh mapping test_room --visualize
+./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize
 ```
 
 Start the odometry diagnostic:
@@ -158,18 +163,18 @@ Keep the Odin1 stationary until the driver reports
 To save a map, keep mapping open. In a second host terminal, run:
 
 ```bash
-./scripts/save-map.sh test_room
+./scripts/save-map.sh config/deployments/current_test_setup.yaml
 ```
 
-Wait for `Map transfer completed`. Then stop mapping with `Ctrl+C`. Stopping
-mapping before this command completes does not save the map. The output
-directory contains the Odin `.bin`, a viewable PCD, the Nav2 PGM and YAML map,
-metadata, mapping settings, and mount calibration.
+Wait for `Map transfer completed and deployment profile sealed.` Then stop
+mapping with `Ctrl+C`. Stopping mapping before this command completes does not
+save the map. The command writes the sealed profile to
+`runtime/maps/room_nav_test_02/deployment.yaml`.
 
 Inspect the PCD and occupancy map without the Odin1:
 
 ```bash
-./scripts/run.sh view-map test_room
+./scripts/run.sh view-map runtime/maps/room_nav_test_02/deployment.yaml
 ```
 
 Do not continue until observed floor is white and vertical barriers are black.
@@ -181,7 +186,8 @@ Restart the Odin1 near its original path and orientation. Then test saved-map
 localization:
 
 ```bash
-./scripts/run.sh localization test_room --visualize
+./scripts/run.sh localization runtime/maps/room_nav_test_02/deployment.yaml \
+  --visualize
 ```
 
 Wait for `relocalization success!`. The pinned driver then publishes the
@@ -191,7 +197,8 @@ Wait for `relocalization success!`. The pinned driver then publishes the
 To test dynamic path planning without motion, start planner-only mode:
 
 ```bash
-./scripts/run.sh planning test_room --visualize
+./scripts/run.sh planning runtime/maps/room_nav_test_02/deployment.yaml \
+  --visualize
 ```
 
 After relocalization, wait for `Nav2 path preview is active.` Select **Nav2
@@ -205,10 +212,31 @@ you cancel it. You can also request one path from a second host terminal:
 Read the [planning guide](../navigation/PLANNING.md) before you evaluate a
 path. This mode does not publish velocity commands.
 
+To test referee-driven mission decisions without the robot, run:
+
+```bash
+./scripts/run-mission-sim.sh running
+```
+
+In another host terminal, run:
+
+```bash
+./scripts/set-game-state.sh 4 180
+./scripts/set-robot-state.sh red 200 100
+./scripts/check-mission-sim.sh
+```
+
+The low-health red state selects the symbolic `red_home` role. Use `blue` to
+select `blue_home`. The reference MCU meaning is `team_color=false` for red
+and `team_color=true` for blue. This test does not start Nav2 or publish a
+motion command. See the
+[MCU and Jetson bridge guide](../integration/MCU_JETSON_BRIDGE.md).
+
 To run the standard Nav2 replanning and control loop:
 
 ```bash
-./scripts/run.sh navigation test_room --visualize
+./scripts/run.sh navigation runtime/maps/room_nav_test_02/deployment.yaml \
+  --visualize
 ```
 
 After relocalization, select **Nav2 Goal** in RViz. Navigation mode can publish
@@ -248,8 +276,12 @@ For a normal ROS change, run:
 ./scripts/build.sh
 ./scripts/preflight.sh
 ./scripts/preflight.sh --probe-odin
-./scripts/run.sh mapping deploy_test --visualize
 ```
+
+Then test the changed mode with a valid profile. Mapping needs an unbound
+profile with a new `profile.name` and `map.name`. Saved modes need the sealed
+profile from the applicable map directory. Do not bypass a profile or artifact
+validation error.
 
 For an image change, replace `build.sh` with `setup.sh`.
 

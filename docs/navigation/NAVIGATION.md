@@ -13,8 +13,12 @@ Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-fr
 Run on the Jetson host:
 
 ```bash
-./scripts/run.sh navigation test_room --visualize
+./scripts/run.sh navigation runtime/maps/room_nav_test_02/deployment.yaml \
+  --visualize
 ```
+
+Use the sealed `deployment.yaml` written by `save-map.sh`. Startup stops if a
+paired map artifact is missing or its hash differs.
 
 Wait for these messages:
 

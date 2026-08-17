@@ -52,4 +52,4 @@ echo "[4/4] Building the ROS workspace"
 echo
 echo "Setup complete. Reconnect the Odin1 if it was attached during setup."
 echo "Then check the system with: ./scripts/preflight.sh"
-echo "Start local mapping with:    ./scripts/run.sh mapping test_room --visualize"
+echo "Start local mapping with:    ./scripts/run.sh mapping config/deployments/current_test_setup.yaml --visualize"

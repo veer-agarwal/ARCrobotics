@@ -10,8 +10,12 @@ Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-fr
 Use a complete paired map. Run on the Jetson host:
 
 ```bash
-./scripts/run.sh planning test_room --visualize
+./scripts/run.sh planning runtime/maps/room_nav_test_02/deployment.yaml \
+  --visualize
 ```
+
+Use the sealed `deployment.yaml` written by `save-map.sh`. Startup stops if a
+paired map artifact is missing or its hash differs.
 
 This command starts these nodes:
 
@@ -66,6 +70,10 @@ Reject the test if floor under or in front of the Odin becomes red or purple
 when the robot approaches it. The mount-relative filter must keep that floor
 out of `/odin1/cloud_obstacles`.
 
+To store a reviewed mission pose, use `set-mission-goal.sh`. Numeric and RViz
+capture procedures are in the
+[deployment profile guide](../integration/DEPLOYMENT_PROFILE.md#4-define-mission-points).
+
 ## Verified stationary smoke test
 
 On 2026-08-12, Odin relocalized against a new corrected stationary map in
@@ -77,6 +85,20 @@ in both `/map` and `/global_costmap/costmap`. No `/cmd_vel` topic existed.
 
 This verifies localization, costmap input, replanning, and the no-motion
 boundary. It does not verify a moving robot or a competition-size map.
+
+## Verified moving-map and physical-obstacle test
+
+On 2026-08-12, a slow moving room session produced and sealed
+`room_nav_test_02`. Odin relocalized after the sensor was moved from its saved
+pose. A planner-only Nav2 Goal produced a 25-pose, 1.381 m baseline route.
+
+A physical obstacle placed across the route appeared in the live global
+costmap. Five consecutive 1 Hz replans converged on a 17-pose, 1.345 m route.
+The route moved by as much as 0.208 m and averaged 0.132 m displacement from
+the baseline. The preview exposed no `/cmd_vel` topic.
+
+This verifies the moving map, saved-map relocalization, live obstacle marking,
+and planner-only dynamic replanning. It does not verify chassis motion.
 
 ## Current planner limits
 

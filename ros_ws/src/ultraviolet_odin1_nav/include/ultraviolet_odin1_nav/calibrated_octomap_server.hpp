@@ -39,7 +39,13 @@ protected:
     const PCLPointCloud & nonground) override;
 
 private:
+  static bool hasNeighbor(
+    const octomap::OcTreeKey & key,
+    const octomap::KeySet & candidates);
+
   double ground_maximum_z_;
+  int obstacle_confirmation_scans_;
+  octomap::KeySet previous_obstacle_candidates_;
   uint64_t scan_count_{0};
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_handle_;
 };
