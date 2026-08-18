@@ -1,6 +1,6 @@
 # Project Context for Agents
 
-This file contains current project facts. Last review: 2026-08-12.
+This file contains current project facts. Last review: 2026-08-17.
 
 ## Project purpose
 
@@ -11,7 +11,7 @@ Teach by default. Implement only after a clear request.
 
 ## Hardware
 
-- Jetson Orin Nano Developer Kit, 8 GB
+- Verified reference: Jetson Orin Nano Developer Kit, 8 GB
 - ARM64 architecture
 - Ubuntu 24.04.4 host
 - NVIDIA Jetson Linux R39.2
@@ -21,6 +21,11 @@ Teach by default. Implement only after a clear request.
 
 ROS 2 is not installed on the host. Host versions can change after an update.
 Check them before you depend on an exact version.
+
+Preflight recognizes other ARM64 NVIDIA Jetsons, including AGX Xavier,
+Xavier NX, AGX Orin, and Orin NX. It warns that these platforms are unverified
+and continues with the Docker, NVIDIA, USB, ROS, and display checks. A
+preflight pass is not hardware acceptance for a new Jetson model.
 
 ## Localization design
 
@@ -66,7 +71,8 @@ remain future work.
 ## Current repository state
 
 - The GitLab integration branch is `main`.
-- The MCU and referee scaffold is on `codex/mcu-jetson-bridge`.
+- The MCU, referee, remote-access, and systemd work is based on
+  `codex/mcu-jetson-bridge`.
 - ADR 0023 accepts one operator-selected deployment profile for robot
   geometry, Odin mount calibration, saved-map identity, and named mission
   points. All map modes now take a deployment-profile path. There is no
@@ -103,15 +109,37 @@ remain future work.
 - GitLab CI builds and tests the four project packages in the official ROS 2
   Humble base image. Hardware, NVIDIA, USB, and Odin checks stay on the Jetson.
 - Setup applies a patch that makes the driver use its `config_file` parameter.
-- The public scripts are `setup.sh`, `preflight.sh`, `build.sh`, `run.sh`,
+- The public scripts are `setup.sh`, `setup-remote-desktop.sh`,
+  `setup-systemd-launcher.sh`, `odin-service.sh`, `preflight.sh`, `build.sh`,
+  `run.sh`,
   `save-map.sh`, `plan-path.sh`, `run-referee-sim.sh`,
   `set-mission-goal.sh`, `check-referee-sim.sh`, `set-game-state.sh`,
   `set-robot-state.sh`, `run-mission-sim.sh`, and `check-mission-sim.sh`.
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can
   start local RViz.
-- Passive preflight and the active Odin1 probe work on the target Jetson.
+- The optional systemd launcher keeps one headless hardware mode active after
+  an operator connection closes. Installation leaves it unconfigured,
+  inactive, disabled at boot, and without automatic restart. It delegates all
+  mode logic to `run.sh`. Managed modes use deterministic container names so
+  systemd can wait for clean Docker removal during stop. See ADR 0027.
+- Passive preflight and the active Odin1 probe work on the verified Orin Nano.
+  Other ARM64 Jetsons continue past model detection with an unverified-platform
+  warning so their actual host and hardware requirements can be tested.
 - Local RViz works through the Jetson X11 and NVIDIA OpenGL stack.
+- Optional Foxglove visualization runs in the ROS container and publishes
+  host port 8765 only on Jetson localhost. It exports a small topic allowlist.
+  Planning and navigation accept only `/foxglove/goal_pose`; services,
+  parameters, assets, arbitrary publication, and velocity topics are disabled.
+  The image pins Foxglove Bridge `3.4.3-2jammy.20260725.213251`. See ADR 0026.
+- The optional remote desktop uses XRDP through an SSH tunnel and a separate
+  XFCE session. It does not change the physical NVIDIA GNOME desktop or a
+  user's `.xsessionrc`. See ADR 0025.
+- The 2026-08-16 XRDP reference test opened the saved
+  `room_nav_test_02` map and 60,115-point source cloud in RViz without an Odin.
+  XRDP used Mesa `llvmpipe`. RViz consumed approximately three CPU cores and
+  exited with `SIGSEGV` during shutdown after the other ROS processes stopped
+  cleanly. Use XRDP RViz only for short inspections.
 - The container includes the released ROS 2 Humble Nav2 packages.
 - Planner-only mode starts Nav2 Planner Server and BT Navigator with NavFn.
   Its global costmap

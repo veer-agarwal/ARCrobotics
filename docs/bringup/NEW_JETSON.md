@@ -1,9 +1,9 @@
 # Set Up a New Jetson
 
-Use this procedure on a Jetson Orin Nano Developer Kit. Run project commands
-on the Jetson host. Run them from the repository root.
+Use this verified procedure on a Jetson Orin Nano Developer Kit. Run project
+commands on the Jetson host. Run them from the repository root.
 
-Last review: 2026-08-12.
+Last review: 2026-08-17.
 
 ## 1. Install Jetson Linux
 
@@ -16,6 +16,13 @@ This project works with this host:
 - ARM64 Jetson Orin Nano Developer Kit
 - Ubuntu 24.04
 - Jetson Linux R39.2
+
+`preflight.sh` also recognizes other ARM64 NVIDIA Jetsons, including AGX
+Xavier, Xavier NX, AGX Orin, and Orin NX. It reports an unverified-platform
+warning and continues all checks. Use the NVIDIA installation procedure for
+that exact model and Jetson Linux release. Do not treat a preflight pass as
+platform acceptance until the Odin probe, mapping, save, relocalization,
+planning, Foxglove, and managed shutdown tests pass on that model.
 
 ROS 2 Humble runs in the Ubuntu 22.04 ROS container. It does not run on the
 host. Test the project again after a Jetson Linux update.
@@ -96,6 +103,16 @@ The script does these tasks:
 
 The first build downloads all image dependencies. It takes more time than a
 cached build.
+
+Install the optional persistent launcher when a headless mode must continue
+after the operator disconnects:
+
+```bash
+./scripts/setup-systemd-launcher.sh
+```
+
+The installer leaves the service inactive and disabled at boot. Read the
+[systemd launcher guide](SYSTEMD_LAUNCHER.md) before you configure a mode.
 
 ## 5. Connect and check the Odin1
 
@@ -263,6 +280,7 @@ Use this table to select the next command:
 | --- | --- |
 | Markdown only | No build |
 | `scripts/` only | Run `bash -n scripts/*.sh`, then preflight |
+| `config/systemd/` | Run `systemd-analyze verify` on the rendered unit |
 | ROS source, launch, YAML, RViz, CMake, or `package.xml` | Run `./scripts/build.sh` |
 | `compose.yaml` only | Run preflight |
 | `docker/Dockerfile` or image packages | Run `./scripts/setup.sh` |

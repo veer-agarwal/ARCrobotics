@@ -85,6 +85,7 @@ install(
     scripts/deployment_profile.py
     scripts/filter_mapping_cloud.py
     scripts/filter_obstacle_cloud.py
+    scripts/foxglove_nav_goal.py
     scripts/goal_pose_planner.py
     scripts/map_cloud_recorder.py
     scripts/map_cloud_viewer.py
@@ -140,6 +141,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_mapping_cloud_filter
     test/test_mapping_cloud_filter.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
+    test_foxglove_nav_goal
+    test/test_foxglove_nav_goal.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
   )
   ament_add_pytest_test(
