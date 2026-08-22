@@ -70,6 +70,20 @@ map:
 
 Do not reuse a map name. Do not edit generated files under `runtime/`.
 
+If only the room changes, stop here. If the robot or Odin mount changes,
+measure and update these fields before mapping:
+
+| Profile field | Configure |
+|---|---|
+| `robot.footprint_m`, `footprint_padding_m`, `body_height_m` | Complete robot collision geometry |
+| `odin1.body_to_imu` | Measured Odin pose in `turret_link` |
+| `odin1.self_return_exclusions_m` | Measured fixed robot/mount returns only |
+| `odin1.obstacle_height_m`, `clearing_height_m` | Floor and obstacle classification |
+| `nav2.*` | Inflation, sensor ranges, and Collision Monitor margin |
+
+Keep `frames.planar_body: base_footprint`; it is the gimbal/lidar navigation
+frame. Do not copy calibration values between physically different mounts.
+
 ### 3. Start mapping
 
 Use the managed launcher so mapping continues after SSH or Wi-Fi disconnects:
@@ -197,28 +211,80 @@ Replace `<map-name>` with a directory under `runtime/maps/`.
 | Preview paths | `planning` | Publishes `/plan`; cannot publish velocity |
 | Run Nav2 control | `navigation` | Can publish `/cmd_vel` |
 
-Configure and start a mode:
+### Localization check
+
+Localization loads both saved maps but cannot plan or command motion:
 
 ```bash
+./scripts/odin-service.sh stop
+./scripts/odin-service.sh configure localization \
+  runtime/maps/<map-name>/deployment.yaml --foxglove
+./scripts/odin-service.sh start
+./scripts/odin-service.sh logs
+```
+
+Wait for `relocalization success!`, verify the pose and map in Foxglove, then
+stop the service.
+
+### Path preview without movement
+
+Planning adds Nav2 path generation but deliberately starts no velocity nodes:
+
+```bash
+./scripts/odin-service.sh stop
 ./scripts/odin-service.sh configure planning \
   runtime/maps/<map-name>/deployment.yaml --foxglove
 ./scripts/odin-service.sh start
 ```
 
-In planning or navigation, Foxglove can publish a pose to
-`/foxglove/goal_pose` in the `map` frame. Use planning for the normal no-motion
-path test. Do not use navigation until the movement safety checks pass.
+In Foxglove, publish a goal pose on `/foxglove/goal_pose` with
+`header.frame_id: map`. Confirm `/plan` reaches the requested free-space pose.
+Planning mode cannot publish velocity or reach the MCU.
 
-Navigation does not reach the MCU by default. After the MCU bench test and
-movement checks pass, add `--enable-chassis`:
+### Navigation with real chassis commands
 
-```bash
-./scripts/run.sh navigation runtime/maps/<map-name>/deployment.yaml \
-  --foxglove --enable-chassis
+Use this only after the MCU bench test, wheels-up axis test, footprint check,
+and emergency-stop check pass. The required command convention is:
+
+```text
++vx = gimbal/lidar forward
++vy = gimbal/lidar left
++wz = counter-clockwise chassis rotation
 ```
 
-This enables the pinned external bridge and a bounded `/cmd_vel` adapter. See
-[Navigation](docs/navigation/NAVIGATION.md) for the limits and health topics.
+Configure the managed navigation service with explicit chassis output:
+
+```bash
+./scripts/odin-service.sh stop
+./scripts/odin-service.sh configure navigation \
+  runtime/maps/<map-name>/deployment.yaml --foxglove --enable-chassis
+./scripts/odin-service.sh start
+./scripts/odin-service.sh logs
+```
+
+Continue only after the logs show all three lines:
+
+```text
+relocalization success!
+MCU bridge ready
+MCU chassis output armed
+```
+
+In Foxglove, confirm `/mcu/bridge_healthy` is true and
+`/mcu/cmd_vel_echo` is zero before publishing a goal. Publish the goal on
+`/foxglove/goal_pose` in the `map` frame. Watch `/plan`, the local costmap,
+`/cmd_vel`, and `/mcu/cmd_vel_echo`; keep the emergency stop ready.
+
+Cancel the goal before stopping:
+
+```bash
+./scripts/odin-service.sh stop
+```
+
+Without `--enable-chassis`, navigation can compute `/cmd_vel` but cannot reach
+the MCU. The enabled adapter clamps speed and fails closed on stale commands,
+bridge telemetry, or obstacle clouds. See
+[Navigation](docs/navigation/NAVIGATION.md) for the limits and safety checks.
 
 ## Service commands
 
