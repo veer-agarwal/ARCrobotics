@@ -13,7 +13,7 @@ Usage:
   ./scripts/odin-service.sh configure mapping PROFILE [--foxglove]
   ./scripts/odin-service.sh configure localization PROFILE [--foxglove]
   ./scripts/odin-service.sh configure planning PROFILE [--foxglove]
-  ./scripts/odin-service.sh configure navigation PROFILE [--foxglove]
+  ./scripts/odin-service.sh configure navigation PROFILE [--foxglove] [--enable-chassis]
   ./scripts/odin-service.sh configure odometry
   ./scripts/odin-service.sh clear
   ./scripts/odin-service.sh start|stop|restart|status|show|logs
@@ -43,6 +43,7 @@ write_configuration() {
     local mode="$1"
     local profile="$2"
     local foxglove="$3"
+    local enable_chassis="$4"
     local temporary
 
     temporary="$(mktemp)"
@@ -52,6 +53,7 @@ write_configuration() {
         printf 'ODIN_NAV_MODE=%s\n' "${mode}"
         printf 'ODIN_NAV_PROFILE=%s\n' "${profile}"
         printf 'ODIN_NAV_FOXGLOVE=%s\n' "${foxglove}"
+        printf 'ODIN_NAV_ENABLE_CHASSIS=%s\n' "${enable_chassis}"
     } >"${temporary}"
     sudo install --directory --owner=root --group=root --mode=0755 \
         "${environment_dir}"
@@ -65,12 +67,14 @@ install_configuration() {
     local mode="$1"
     local profile="$2"
     local foxglove="$3"
+    local enable_chassis="$4"
 
     ODIN_NAV_MODE="${mode}" \
     ODIN_NAV_PROFILE="${profile}" \
     ODIN_NAV_FOXGLOVE="${foxglove}" \
+    ODIN_NAV_ENABLE_CHASSIS="${enable_chassis}" \
         "${repo_root}/scripts/run-managed.sh" --check
-    write_configuration "${mode}" "${profile}" "${foxglove}"
+    write_configuration "${mode}" "${profile}" "${foxglove}" "${enable_chassis}"
 }
 
 command_name="${1:-}"
@@ -85,6 +89,7 @@ case "${command_name}" in
         mode="${2:-}"
         profile=""
         foxglove=false
+        enable_chassis=false
         case "${mode}" in
             odometry)
                 if [[ $# -ne 2 ]]; then
@@ -98,34 +103,40 @@ case "${command_name}" in
                     usage
                     exit 2
                 fi
-                case "${4:-}" in
-                    "") ;;
-                    --foxglove) foxglove=true ;;
-                    *)
-                        usage
-                        exit 2
-                        ;;
-                esac
-                if [[ $# -gt 4 ]]; then
-                    usage
-                    exit 2
-                fi
+                shift 3
+                for option in "$@"; do
+                    case "${option}" in
+                        --foxglove) foxglove=true ;;
+                        --enable-chassis)
+                            if [[ "${mode}" != "navigation" ]]; then
+                                echo "--enable-chassis is valid only in navigation mode."
+                                exit 2
+                            fi
+                            enable_chassis=true
+                            ;;
+                        *)
+                            usage
+                            exit 2
+                            ;;
+                    esac
+                done
                 ;;
             *)
                 usage
                 exit 2
                 ;;
         esac
-        install_configuration "${mode}" "${profile}" "${foxglove}"
+        install_configuration "${mode}" "${profile}" "${foxglove}" "${enable_chassis}"
         if [[ "${mode}" == "navigation" ]]; then
             echo "Navigation mode can publish /cmd_vel."
+            echo "Chassis output: ${enable_chassis}"
         fi
         echo "Configuration installed. The service remains stopped."
         ;;
     clear)
         require_installation
         require_inactive
-        write_configuration disabled "" false
+        write_configuration disabled "" false false
         echo "Configuration cleared. The service remains stopped."
         ;;
     start)

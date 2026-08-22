@@ -10,7 +10,7 @@ ConditionFileIsExecutable=__ODIN_NAV_REPO__/scripts/run-managed.sh
 Type=simple
 User=__ODIN_NAV_USER__
 Group=__ODIN_NAV_GROUP__
-SupplementaryGroups=docker
+SupplementaryGroups=docker dialout
 WorkingDirectory=__ODIN_NAV_REPO__
 Environment=HOME=__ODIN_NAV_HOME__
 EnvironmentFile=/etc/odin1-nav/launcher.env

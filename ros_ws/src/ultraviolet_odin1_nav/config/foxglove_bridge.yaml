@@ -10,12 +10,14 @@ foxglove_bridge:
       - ^/tf$
       - ^/tf_static$
       - ^/robot/odometry$
+      - ^/mapping/cloud_filtered$
       - ^/mapping/occupancy$
       - ^/map$
       - ^/odin1/cloud_(obstacles|clearing)$
       - ^/(global|local)_costmap/(costmap|costmap_updates|published_footprint)$
       - ^/plan$
       - ^/local_plan$
+      - ^/mcu/(cmd_vel_echo|bridge_healthy)$
       - ^/foxglove/goal_pose$
     client_topic_whitelist:
       - ^/foxglove/goal_pose$

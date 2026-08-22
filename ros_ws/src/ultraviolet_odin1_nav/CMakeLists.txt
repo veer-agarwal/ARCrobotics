@@ -89,6 +89,7 @@ install(
     scripts/goal_pose_planner.py
     scripts/map_cloud_recorder.py
     scripts/map_cloud_viewer.py
+    scripts/mcu_velocity_adapter.py
     scripts/planar_robot_frame.py
     scripts/pcd_to_occupancy.py
     scripts/relay_mapping_occupancy.py
@@ -98,7 +99,10 @@ install(
 )
 
 install(
-  FILES scripts/mount_geometry.py
+  FILES
+    scripts/latest_sample.py
+    scripts/mcu_velocity_protocol.py
+    scripts/mount_geometry.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -124,8 +128,18 @@ if(BUILD_TESTING)
     test/test_deployment_profile.py
   )
   ament_add_pytest_test(
+    test_mcu_velocity_protocol
+    test/test_mcu_velocity_protocol.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
     test_mount_geometry
     test/test_mount_geometry.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
+  )
+  ament_add_pytest_test(
+    test_latest_sample
+    test/test_latest_sample.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
   )
   ament_add_pytest_test(

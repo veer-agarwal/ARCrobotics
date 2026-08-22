@@ -44,14 +44,16 @@ ws://127.0.0.1:8765
 
 Keep the SSH terminal open while Foxglove is connected.
 
-## Make a navigation layout
+## Make a visualization layout
 
-Add a **3D** panel. Set the display frame to `map`. Enable the applicable
-topics:
+Add a **3D** panel. Use `odom` as the display frame during mapping. Use `map`
+after a saved map relocalizes in localization, planning, or navigation mode.
+Enable the applicable topics:
 
 | Topic | Purpose |
 |---|---|
 | `/map` | Saved occupancy map. |
+| `/mapping/cloud_filtered` | Voxel-filtered, calibrated cloud used to build the live map. |
 | `/mapping/occupancy` | Live occupancy during mapping. |
 | `/robot/odometry` | Robot pose. |
 | `/odin1/cloud_obstacles` | Filtered live obstacles. |
@@ -59,10 +61,16 @@ topics:
 | `/local_costmap/costmap` | Navigation costmap. |
 | `/plan` | Current global path. |
 | `/local_plan` | Current controller path. |
+| `/mcu/cmd_vel_echo` | Command returned by the MCU. |
+| `/mcu/bridge_healthy` | Fresh MCU command-echo status. |
 | `/tf` and `/tf_static` | Frame transforms. |
 
-Raw and SLAM point clouds are not exported by default. This keeps Wi-Fi and
-Jetson load bounded.
+For mapping verification, enable `/mapping/cloud_filtered` and
+`/mapping/occupancy` together. Color the cloud by `z`, set its range to
+`-0.05` through `0.50` meters, and use `odom` for both the fixed and display
+frames. Low returns should lie on the grid plane; tall returns should align
+with black occupied cells. The unfiltered raw and SLAM clouds remain hidden to
+keep Wi-Fi and Jetson load bounded.
 
 ## Send a path or navigation goal
 

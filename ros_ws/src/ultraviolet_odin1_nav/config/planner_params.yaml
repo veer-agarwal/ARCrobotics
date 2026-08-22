@@ -5,6 +5,7 @@ obstacle_cloud_filter:
     marking_topic: /odin1/cloud_obstacles
     clearing_topic: /odin1/cloud_clearing
     expected_frame: lidar
+    max_rate_hz: 5.0
     # Mount-specific exclusion boxes come from odin1_test_mount.yaml.
 
 bt_navigator:

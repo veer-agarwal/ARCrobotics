@@ -2,7 +2,9 @@
 # The host run script replaces the map placeholder below.
 register_keys:
   strict_usb3.0_check: 1
-  use_host_ros_time: 0
+  # Nav2 compares transforms against its host wall clock. Device-uptime
+  # stamps make map -> odom appear decades old and prevent control output.
+  use_host_ros_time: 1
   streamctrl: 1
 
   sendrgbcompressed: 0
@@ -15,7 +17,7 @@ register_keys:
 
   sendodom: 1
   send_odom_baselink_tf: 1
-  # Keep the TF chain ahead of device-stamped point clouds.
+  # Republish the TF chain frequently enough for the high-rate point clouds.
   tf_extra_publish_rate: 100
 
   senddtof: 1

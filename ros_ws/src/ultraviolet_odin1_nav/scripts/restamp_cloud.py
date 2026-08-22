@@ -4,7 +4,18 @@
 from sensor_msgs.msg import PointCloud2
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy
+from rclpy.qos import HistoryPolicy
+from rclpy.qos import QoSProfile
+from rclpy.qos import ReliabilityPolicy
+
+
+LATEST_SENSOR_QOS = QoSProfile(
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    durability=DurabilityPolicy.VOLATILE,
+)
 
 
 class CloudRestamper(Node):
@@ -19,13 +30,13 @@ class CloudRestamper(Node):
         self.publisher = self.create_publisher(
             PointCloud2,
             output_topic,
-            qos_profile_sensor_data,
+            LATEST_SENSOR_QOS,
         )
         self.subscription = self.create_subscription(
             PointCloud2,
             input_topic,
             self.cloud_received,
-            qos_profile_sensor_data,
+            LATEST_SENSOR_QOS,
         )
         self.get_logger().info(
             f"Restamping {input_topic} as {output_topic} for Collision Monitor."

@@ -2,8 +2,10 @@
 
 ## Current scope
 
-This branch supplies the ROS referee contract and a robotless test source. It
-does not operate the MCU, chassis, turret, or serial port.
+This project keeps the physical bridge external. Opt-in navigation starts the
+pinned bridge from the `controls_typec` repository and forwards the final
+Collision Monitor `/cmd_vel` through its radar PTY. No ROS component opens the
+real MCU serial port.
 
 The contract comes from `nyu_rm_sentry`, branch `cv-tensorrt-adapter`, commit
 `11a24d8aa36d67cb55ef2d5186067a3c5facf2b4`.
@@ -100,7 +102,7 @@ The reference coordinates are stored as non-production examples. The manager
 does not publish them. A later executor must use a reviewed Odin map profile,
 bridge health, and movement authority before it can call Nav2.
 
-## Future hardware topology
+## Hardware topology
 
 The reference uses this topology:
 
@@ -127,7 +129,53 @@ Do not copy the backup bridge into this package. Its source revision and
 license are not established here. Verify the robot firmware revision, axes,
 units, and watchdogs before a connected write test.
 
-## Future Nav2 execution
+## Nav2 execution
+
+Navigation without `--enable-chassis` does not start the adapter. With the
+flag, `mcu_velocity_adapter.py` owns the radar PTY, publishes command echoes on
+`/mcu/cmd_vel_echo`, and publishes link freshness on
+`/mcu/bridge_healthy`. It clamps translation to 0.20 m/s, clamps rotation to
+0.35 rad/s, and zeros commands that are more than 0.25 seconds old.
+
+The adapter sends A5 and A3 at 20 Hz. On shutdown it first sends repeated zero
+velocity with valid authority, then removes authority. This ordering is
+required by the connected MCU firmware.
+
+The sentry firmware multiplies incoming angular velocity by `15000` before
+chassis control and returns that internal value in ST telemetry. The adapter
+divides the echo by the same pinned scale before publishing
+`/mcu/cmd_vel_echo`, so its angular field is again in rad/s. The configured
+firmware axis signs remain visible in the echo. The firmware must map ROS
+`+vx` to the same internal sign as right-stick up and ROS `+vy` to the same
+internal sign as right-stick left. Keep the gimbal-relative frame enabled so
+both paths use the same gimbal-to-chassis yaw rotation.
+
+The adapter independently requires a locally received filtered obstacle cloud
+within the last 0.5 seconds. If that heartbeat is missing, it sends zero even
+when an upstream Nav2 component publishes a nonzero command. This keeps stale
+Collision Monitor input fail-closed at the actuator boundary. The upstream
+filter and relay use depth-one latest-sample queues so filtering load replaces
+old clouds instead of accumulating latency.
+
+## No-actuator bench result
+
+On 2026-08-22, a Jetson connected only to the MCU board sent a ROS command of
+`vx=0.10 m/s`, `vy=0.05 m/s`, and `wz=0`. The MCU returned
+`vx=-0.10`, `vy=0.05`, and `wz=0` through the bridge; the X sign matches the
+firmware's configured axis inversion. The MCU echo returned to zero after ROS
+publishing stopped and was still zero after adapter shutdown. The bridge then
+released `/dev/ttyACM0` cleanly.
+
+That bench result came from the previously flashed positive external Y sign.
+The controls source now uses a negative external Y sign so ROS left matches
+right-stick left. The updated firmware still requires a wheels-up directional
+test after it is built and flashed.
+
+This verifies the ROS-to-MCU transport, echo parser, stale-command watchdog,
+and shutdown-zero sequence. It does not verify chassis direction, wheel
+motion, stopping distance, or competition safety.
+
+## Future mission execution
 
 Add a separate mission executor after the real state source is stable. It
 should:

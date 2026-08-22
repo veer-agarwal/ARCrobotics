@@ -1,0 +1,81 @@
+schema_version: 1
+
+profile:
+  name: odin_on_white_box
+
+frames:
+  map: map
+  world: odom
+  imu: imu
+  lidar: lidar
+  rigid_body: turret_link
+  planar_body: base_footprint
+
+robot:
+  footprint_m:
+    - [0.1524, 0.1524]
+    - [0.1524, -0.1524]
+    - [-0.1524, -0.1524]
+    - [-0.1524, 0.1524]
+  footprint_padding_m: 0.02
+  body_height_m:
+    minimum: -0.02
+    maximum: 0.50
+
+odin1:
+  # Same orientation as the calibrated front-center mount. The revised
+  # height was estimated from ten stationary live floor frames on 2026-08-22.
+  body_to_imu:
+    translation_m: [0.1524, 0.0, 0.13608]
+    quaternion_xyzw: [0.730084, 0.031323, -0.033541, 0.681814]
+  minimum_range_m: 0.20
+  self_return_exclusions_m:
+    - min_xyz: [0.03, 0.12, -0.21]
+      max_xyz: [0.12, 0.25, -0.04]
+    - min_xyz: [0.05, 0.15, 0.04]
+      max_xyz: [0.11, 0.21, 0.12]
+  obstacle_height_m:
+    minimum: 0.04
+    maximum: 0.50
+  clearing_height_m:
+    minimum: -0.10
+    maximum: 0.50
+
+mapping:
+  voxel_size_m: 0.075
+  recording_voxel_size_m: 0.05
+  maximum_publish_rate_hz: 2.0
+  minimum_points: 100
+  input_height_m:
+    minimum: -0.04
+    maximum: 0.50
+  ground_maximum_height_m: 0.04
+  map_saver:
+    free_threshold: 0.25
+    occupied_threshold: 0.65
+  octomap:
+    resolution_m: 0.10
+    maximum_range_m: 5.0
+    occupancy_height_m:
+      minimum: -0.30
+      maximum: 1.00
+    sensor_model:
+      hit: 0.70
+      miss: 0.40
+      minimum: 0.12
+      maximum: 0.97
+
+nav2:
+  inflation_radius_m: 0.18
+  cost_scaling_factor: 3.0
+  obstacle_max_range_m: 4.0
+  clearing_max_range_m: 4.5
+  collision_stop_margin_m: 0.10
+
+map:
+  name: melly_room
+  binding: null
+
+mission:
+  required_goal_names: [red_home, blue_home, objective]
+  goals: {}

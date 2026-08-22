@@ -1,169 +1,258 @@
 # Controls Odin1 Nav
 
 ROS 2 mapping, localization, planning, and navigation for an ARM64 NVIDIA
-Jetson with a Manifold Tech Odin1. The verified reference is an Orin Nano;
-other Jetson models receive a preflight compatibility warning.
+Jetson with a Manifold Tech Odin1.
 
-Run all commands on the **Jetson host** from the repository root.
+Run **Jetson** commands from the repository root. Commands marked **operator
+computer** run on the laptop that has Foxglove.
 
-## Contents
+First connect from the operator computer, then enter the repository:
 
-- [Deploy](#deploy)
-- [Configure](#configure)
-- [Run](#run)
-- [Map](#map)
-- [Run after disconnect](#run-after-disconnect)
-- [Foxglove](#foxglove)
-- [Other scripts](#other-scripts)
+```bash
+ssh <user>@<jetson-ip>
+cd <controls-odin1-nav-repository>
+```
 
-## Deploy
+If the repository is not installed, complete
+[New Jetson setup](docs/bringup/NEW_JETSON.md) first.
 
-New Jetson:
+## First mapping deployment
+
+Use this procedure to map a new environment and inspect it wirelessly without
+RViz. It assumes the Odin uses the mount and robot geometry in
+`config/deployments/current_test_setup.yaml`. A different room does not require
+new calibration. A different mount or robot does.
+
+### 1. Deploy and test the hardware
+
+**Jetson — new installation:**
 
 ```bash
 ./scripts/setup.sh
-./scripts/preflight.sh --probe-odin
+./scripts/setup-systemd-launcher.sh
 ```
 
-Normal code update:
+**Jetson — normal code update:**
 
 ```bash
 git pull --ff-only
 ./scripts/build.sh
-./scripts/preflight.sh
 ```
 
-Use `setup.sh` instead of `build.sh` after an image, driver, or USB-rule
-change. See [New Jetson setup](docs/bringup/NEW_JETSON.md) for host packages
-and cloning.
-
-## Configure
-
-| Use | Profile path |
-|---|---|
-| Create a map | `config/deployments/current_test_setup.yaml` |
-| Use a saved map | `runtime/maps/<map-name>/deployment.yaml` |
-
-Set a new, unused `map.name` before each mapping session. The source profile
-contains these settings:
-
-| Section | Controls |
-|---|---|
-| `robot` | Footprint and body height |
-| `odin1` | Sensor mount, range, and filtering |
-| `mapping` | Mapping rate, voxels, and occupancy |
-| `nav2` | Inflation, obstacle range, and collision margin |
-| `map.name` | Saved map directory name |
-| `mission` | Named mission goals |
-
-Do not edit generated files in `runtime/`. `save-map.sh` creates the sealed
-profile required by saved-map modes. For every field, see
-[Deployment profiles](docs/integration/DEPLOYMENT_PROFILE.md).
-
-## Run
-
-Replace `<map-name>` with the saved map directory.
-
-| Task | Command |
-|---|---|
-| Test the Odin | `./scripts/run.sh odometry` |
-| Create a map | `./scripts/run.sh mapping config/deployments/current_test_setup.yaml` |
-| Localize | `./scripts/run.sh localization runtime/maps/<map-name>/deployment.yaml` |
-| Preview paths, no velocity | `./scripts/run.sh planning runtime/maps/<map-name>/deployment.yaml` |
-| Run Nav2 control | `./scripts/run.sh navigation runtime/maps/<map-name>/deployment.yaml` |
-| View a map without Odin | `./scripts/run.sh view-map runtime/maps/<map-name>/deployment.yaml` |
-
-Navigation can publish `/cmd_vel`; planning cannot. Press `Ctrl+C` to stop.
-Only one Odin hardware mode can run at a time.
-
-Optional mode flags (see `./scripts/run.sh --help`):
-
-| Flag | Result |
-|---|---|
-| `--visualize` | Open RViz on the Jetson desktop |
-| `--foxglove` | Start the restricted Foxglove bridge |
-| `--camera` | Add the high-load RGB mapping diagnostic |
-
-## Map
-
-1. Set a new `map.name` in the source profile.
-2. Start mapping:
-
-   ```bash
-   ./scripts/run.sh mapping config/deployments/current_test_setup.yaml --foxglove
-   ```
-
-3. Move the robot through the area.
-4. Keep mapping open. In a second terminal, run:
-
-   ```bash
-   ./scripts/save-map.sh config/deployments/current_test_setup.yaml
-   ```
-
-5. Wait for `Map transfer completed and deployment profile sealed.`
-6. Stop mapping with `Ctrl+C`.
-
-The result is `runtime/maps/<map-name>/deployment.yaml`.
-
-## Run after disconnect
-
-Install once:
+Connect and power the Odin1. Then run:
 
 ```bash
-./scripts/setup-systemd-launcher.sh
+./scripts/preflight.sh --probe-odin
 ```
 
-Configure a mode, then start it:
+Continue only if preflight reports `0 failure(s)` and confirms that the Odin
+activated its streams. The probe does not update firmware.
+
+### 2. Create a profile for this map
+
+Choose a unique lowercase name. This example uses `new_environment_01`:
 
 ```bash
-./scripts/odin-service.sh configure mapping config/deployments/current_test_setup.yaml --foxglove
+cp config/deployments/current_test_setup.yaml \
+  config/deployments/new_environment_01.yaml
+```
+
+Edit the copied file:
+
+```yaml
+profile:
+  name: new_environment_01
+
+map:
+  name: new_environment_01
+  binding: null
+```
+
+Do not reuse a map name. Do not edit generated files under `runtime/`.
+
+### 3. Start mapping
+
+Use the managed launcher so mapping continues after SSH or Wi-Fi disconnects:
+
+```bash
+./scripts/odin-service.sh stop
+./scripts/odin-service.sh configure mapping \
+  config/deployments/new_environment_01.yaml --foxglove
+./scripts/odin-service.sh start
+./scripts/odin-service.sh logs
+```
+
+Wait for:
+
+```text
+Device ready and streams activated
+Using deterministic ground classification in 'turret_link'
+```
+
+Press `Ctrl+C` to close the log view. This does not stop mapping.
+
+### 4. Connect Foxglove over Wi-Fi
+
+The Jetson and operator computer must be on the same Wi-Fi network or hotspot.
+The Odin stays connected to the Jetson by USB.
+
+**Operator computer:**
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 <user>@<jetson-ip>
+```
+
+Keep that terminal open. In Foxglove, open a **Foxglove WebSocket** connection:
+
+```text
+ws://127.0.0.1:8765
+```
+
+Add a **3D** panel with these settings:
+
+```text
+Fixed frame: odom
+Display frame: odom
+Topics: /mapping/cloud_filtered, /mapping/occupancy, /robot/odometry,
+        /tf, /tf_static
+```
+
+For the occupancy map, white is observed floor, black is occupied, and gray is
+unobserved. Reject the map if clear floor becomes black or a black strip touches
+the Odin axes. Color `/mapping/cloud_filtered` by `z` from `-0.05` through
+`0.50` meters: floor returns should sit on the grid plane while walls and
+obstacles rise above black cells. If Wi-Fi drops, reopen the SSH tunnel and
+reconnect Foxglove. Do not restart a healthy mapping service.
+
+### 5. Map the area
+
+Move the robot slowly and keep it level. Pause for at least one second at each
+viewpoint. Revisit occluded floor and view walls and thin obstacles from more
+than one position.
+
+Mapping does not start Nav2 control or intentionally publish a chassis command.
+
+### 6. Save the map
+
+Keep mapping active. Open another SSH terminal to the Jetson and run:
+
+```bash
+./scripts/save-map.sh config/deployments/new_environment_01.yaml
+```
+
+Wait for:
+
+```text
+Map transfer completed and deployment profile sealed.
+```
+
+Then stop mapping:
+
+```bash
+./scripts/odin-service.sh stop
+```
+
+The saved deployment is:
+
+```text
+runtime/maps/new_environment_01/deployment.yaml
+```
+
+### 7. Verify the saved map
+
+Keep the Odin near a distinctive part of the mapped route. Start localization:
+
+```bash
+./scripts/odin-service.sh configure localization \
+  runtime/maps/new_environment_01/deployment.yaml --foxglove
+./scripts/odin-service.sh start
+./scripts/odin-service.sh logs
+```
+
+Wait for `relocalization success!`. Reconnect Foxglove if necessary. Change the
+3D panel to:
+
+```text
+Display frame: map
+Topics: /map, /robot/odometry, /tf, /tf_static
+```
+
+Confirm that the robot pose aligns with the room and its complete footprint is
+in known free space. An Odin relocalization message by itself does not accept
+the paired Nav2 map.
+
+Stop when the check is complete:
+
+```bash
+./scripts/odin-service.sh stop
+```
+
+## Run a saved map
+
+Replace `<map-name>` with a directory under `runtime/maps/`.
+
+| Task | Managed mode | Result |
+|---|---|---|
+| Check localization | `localization` | Loads the map; no planner or control |
+| Preview paths | `planning` | Publishes `/plan`; cannot publish velocity |
+| Run Nav2 control | `navigation` | Can publish `/cmd_vel` |
+
+Configure and start a mode:
+
+```bash
+./scripts/odin-service.sh configure planning \
+  runtime/maps/<map-name>/deployment.yaml --foxglove
 ./scripts/odin-service.sh start
 ```
 
-Use `localization`, `planning`, or `navigation` with a saved profile. Use
-`./scripts/odin-service.sh configure odometry` for the diagnostic.
+In planning or navigation, Foxglove can publish a pose to
+`/foxglove/goal_pose` in the `map` frame. Use planning for the normal no-motion
+path test. Do not use navigation until the movement safety checks pass.
+
+Navigation does not reach the MCU by default. After the MCU bench test and
+movement checks pass, add `--enable-chassis`:
+
+```bash
+./scripts/run.sh navigation runtime/maps/<map-name>/deployment.yaml \
+  --foxglove --enable-chassis
+```
+
+This enables the pinned external bridge and a bounded `/cmd_vel` adapter. See
+[Navigation](docs/navigation/NAVIGATION.md) for the limits and health topics.
+
+## Service commands
 
 | Command | Action |
 |---|---|
-| `./scripts/odin-service.sh status` | Show service state |
-| `./scripts/odin-service.sh logs` | Follow logs; `Ctrl+C` only closes the log view |
-| `./scripts/odin-service.sh show` | Show selected mode and profile |
-| `./scripts/odin-service.sh stop` | Stop the mode |
-| `./scripts/odin-service.sh clear` | Clear selection after stopping |
+| `./scripts/odin-service.sh show` | Show the selected mode and profile |
+| `./scripts/odin-service.sh status` | Show whether the mode is active |
+| `./scripts/odin-service.sh logs` | Follow logs without owning the process |
+| `./scripts/odin-service.sh stop` | Stop the active mode cleanly |
+| `./scripts/odin-service.sh clear` | Clear the selection after stopping |
 
-The service continues after SSH, Wi-Fi, or USB disconnects. Its config is
-`/etc/odin1-nav/launcher.env`; change it only through `odin-service.sh`. It is
-disabled at boot and does not auto-restart. See
-[Systemd launcher](docs/bringup/SYSTEMD_LAUNCHER.md).
+The service is disabled at boot and does not restart automatically. Only one
+Odin hardware mode can run at a time.
 
-## Foxglove
+## Direct development commands
 
-Start a mode with `--foxglove`. On the operator computer, run:
+Use these instead of systemd for a short foreground test:
 
-```bash
-ssh -L 8765:127.0.0.1:8765 <user>@<jetson-ip>
-```
-
-Connect Foxglove to `ws://localhost:8765`. Send planning or navigation goals
-on `/foxglove/goal_pose`. See [Foxglove](docs/visualization/FOXGLOVE.md).
-
-## Other scripts
-
-| Command | Purpose |
+| Task | Command |
 |---|---|
-| `./scripts/plan-path.sh X Y [YAW_DEG]` | Request one path while planning runs |
-| `./scripts/set-mission-goal.sh PROFILE GOAL [X Y YAW]` | Set `red_home`, `blue_home`, or `objective` |
-| `./scripts/set-mission-goal.sh PROFILE --list\|--validate` | Inspect mission goals |
-| `./scripts/setup-remote-desktop.sh` | Install the SSH-tunneled XRDP desktop |
-| `./scripts/run-referee-sim.sh idle\|running\|low_hp` | Start fake referee topics |
-| `./scripts/check-referee-sim.sh` | Check fake referee topics |
-| `./scripts/run-mission-sim.sh idle\|running\|low_hp` | Start the decision-only mission test |
-| `./scripts/set-game-state.sh PROGRESS TIME` | Change simulated game state |
-| `./scripts/set-robot-state.sh COLOR HP HEAT [ID]` | Change simulated robot state |
-| `./scripts/check-mission-sim.sh` | Check mission output and no-motion boundary |
+| Test Odin odometry | `./scripts/run.sh odometry` |
+| Map with local RViz | `./scripts/run.sh mapping PROFILE --visualize` |
+| Map with Foxglove | `./scripts/run.sh mapping PROFILE --foxglove` |
+| View a saved map in local RViz | `./scripts/run.sh view-map runtime/maps/<map-name>/deployment.yaml` |
 
-Detailed guides: [Odin1](docs/bringup/ODIN1.md),
-[RViz](docs/visualization/RVIZ.md),
-[Windows App](docs/visualization/WINDOWS_APP.md),
-[Planning](docs/navigation/PLANNING.md), and
-[Navigation](docs/navigation/NAVIGATION.md).
+Press `Ctrl+C` to stop a foreground mode. `--camera` enables a short high-load
+RGB mapping diagnostic; do not use it for the mapping-quality run.
+
+## More information
+
+- [Deployment profile fields](docs/integration/DEPLOYMENT_PROFILE.md)
+- [Odin1 hardware and map acceptance](docs/bringup/ODIN1.md)
+- [Managed launcher](docs/bringup/SYSTEMD_LAUNCHER.md)
+- [Foxglove topics and goal tool](docs/visualization/FOXGLOVE.md)
+- [Planning](docs/navigation/PLANNING.md)
+- [Navigation](docs/navigation/NAVIGATION.md)
+- [New Jetson setup](docs/bringup/NEW_JETSON.md)

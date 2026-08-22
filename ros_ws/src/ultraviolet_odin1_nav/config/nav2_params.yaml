@@ -14,6 +14,9 @@ obstacle_cloud_filter:
     marking_topic: /odin1/cloud_obstacles
     clearing_topic: /odin1/cloud_clearing
     expected_frame: lidar
+    # A depth-one latest-sample worker prevents old high-rate clouds from
+    # accumulating while the Nano classifies the current frame.
+    max_rate_hz: 5.0
     # Mount-specific exclusion boxes come from odin1_test_mount.yaml.
 
 bt_navigator:
@@ -86,7 +89,7 @@ controller_server:
   ros__parameters:
     use_sim_time: false
     odom_topic: /robot/odometry
-    controller_frequency: 15.0
+    controller_frequency: 10.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
     min_theta_velocity_threshold: 0.001
@@ -120,9 +123,10 @@ controller_server:
       decel_lim_x: -0.50
       decel_lim_y: -0.50
       decel_lim_theta: -1.00
-      vx_samples: 15
-      vy_samples: 15
-      vtheta_samples: 20
+      # 7 x 7 x 10 candidates keeps DWB responsive on a Jetson Nano.
+      vx_samples: 7
+      vy_samples: 7
+      vtheta_samples: 10
       sim_time: 1.5
       linear_granularity: 0.05
       angular_granularity: 0.025

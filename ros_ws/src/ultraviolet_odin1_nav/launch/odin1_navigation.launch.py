@@ -4,7 +4,13 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    GroupAction,
+    IncludeLaunchDescription,
+    Shutdown,
+)
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -30,6 +36,8 @@ def generate_launch_description():
     profile_params = LaunchConfiguration("profile_params")
     visualize = LaunchConfiguration("visualize")
     foxglove = LaunchConfiguration("foxglove")
+    enable_chassis = LaunchConfiguration("enable_chassis")
+    mcu_radar_device = LaunchConfiguration("mcu_radar_device")
 
     lifecycle_nodes = [
         "controller_server",
@@ -76,21 +84,42 @@ def generate_launch_description():
                 default_value="false",
                 description="Start Foxglove with restricted Nav2 goal input.",
             ),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(localization_launch),
-                launch_arguments={
-                    "config_file": config_file,
-                    "map_yaml": map_yaml,
-                    "mount_config": mount_config,
-                    "visualize": visualize,
-                }.items(),
+            DeclareLaunchArgument(
+                "enable_chassis",
+                default_value="false",
+                description="Forward collision-monitored /cmd_vel to the MCU bridge.",
             ),
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(foxglove_launch),
-                launch_arguments={
-                    "enabled": foxglove,
-                    "allow_goal": foxglove,
-                }.items(),
+            DeclareLaunchArgument(
+                "mcu_radar_device",
+                default_value="/dev/nyush-rm-sentry-radar",
+                description="Container device for the external bridge radar PTY.",
+            ),
+            GroupAction(
+                scoped=True,
+                actions=[
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(localization_launch),
+                        launch_arguments={
+                            "config_file": config_file,
+                            "map_yaml": map_yaml,
+                            "mount_config": mount_config,
+                            "visualize": visualize,
+                            "foxglove": "false",
+                        }.items(),
+                    )
+                ],
+            ),
+            GroupAction(
+                scoped=True,
+                actions=[
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(foxglove_launch),
+                        launch_arguments={
+                            "enabled": foxglove,
+                            "allow_goal": foxglove,
+                        }.items(),
+                    )
+                ],
             ),
             Node(
                 package="ultraviolet_odin1_nav",
@@ -159,6 +188,26 @@ def generate_launch_description():
                 name="collision_monitor",
                 output="screen",
                 parameters=[params_file, profile_params],
+            ),
+            Node(
+                package="ultraviolet_odin1_nav",
+                executable="mcu_velocity_adapter.py",
+                name="mcu_velocity_adapter",
+                output="screen",
+                condition=IfCondition(enable_chassis),
+                parameters=[
+                    {
+                        "device": mcu_radar_device,
+                        "max_linear_speed": 0.20,
+                        "max_angular_speed": 0.35,
+                        "firmware_angular_command_scale": 15000.0,
+                        "command_timeout_s": 0.25,
+                        "echo_timeout_s": 0.25,
+                        "safety_cloud_timeout_s": 0.50,
+                        "send_rate_hz": 20.0,
+                    }
+                ],
+                on_exit=Shutdown(reason="MCU velocity adapter exited"),
             ),
             Node(
                 package="ultraviolet_odin1_nav",

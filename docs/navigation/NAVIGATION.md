@@ -3,8 +3,8 @@
 Navigation mode keeps one goal active. It updates the global path at 1 Hz and
 uses split live Odin marking and clearing clouds in both costmaps.
 
-The mode publishes `/cmd_vel`. This repository does not forward that topic to
-a chassis.
+The mode publishes `/cmd_vel`. Chassis output remains disabled unless the
+operator supplies `--enable-chassis`.
 
 Use the calibrated [test mount and frames](../bringup/ODIN1.md#test-mount-and-frames).
 
@@ -26,6 +26,37 @@ Wait for these messages:
 relocalization success!
 Nav2 navigation is active.
 ```
+
+This default command cannot reach the MCU. Read the chassis section before
+you enable output.
+
+## Enable chassis output
+
+Complete a no-motor MCU bench test first. Keep a physical emergency stop ready
+for every later moving test. Start navigation with the explicit output flag:
+
+```bash
+./scripts/run.sh navigation runtime/maps/room_nav_test_02/deployment.yaml \
+  --foxglove --enable-chassis
+```
+
+The host starts the pinned external `controls_typec` bridge. The ROS adapter
+then forwards only the final Collision Monitor `/cmd_vel` output. It limits
+translation to 0.20 m/s and rotation to 0.35 rad/s. A command older than 0.25
+seconds becomes zero. A missing or stale filtered-cloud heartbeat also forces
+zero at the adapter.
+
+Wait for:
+
+```text
+MCU bridge ready
+MCU chassis output armed
+```
+
+Check `/mcu/bridge_healthy` and `/mcu/cmd_vel_echo` before you set a goal.
+Stop if health is false or the echo does not respond to a low command. The
+echo uses controller axes and units; it is not guaranteed to equal the ROS
+message numerically.
 
 Move the Odin slowly through a familiar area if it does not match while it is
 stationary.
@@ -52,8 +83,11 @@ terminal to stop all nodes.
 - Nav2 uses the current 0.3048 m square test footprint.
 - Collision Monitor uses a 0.10 m stop margin around that square.
 - Recovery actions can produce velocity commands.
-- No chassis adapter subscribes to `/cmd_vel`.
-- Do not connect `/cmd_vel` to a robot before a movement safety review.
+- Chassis output requires `--enable-chassis`.
+- The adapter clamps translation to 0.20 m/s and rotation to 0.35 rad/s.
+- The adapter sends zero after 0.25 seconds without a fresh command.
+- Shutdown sends zero while authority is valid, then releases authority.
+- Do not run a moving test without an emergency stop and a clear test area.
 
 Use [planning mode](PLANNING.md) when you need a path test that cannot publish
 velocity commands.

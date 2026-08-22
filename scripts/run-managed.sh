@@ -6,6 +6,7 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 mode="${ODIN_NAV_MODE:-disabled}"
 profile="${ODIN_NAV_PROFILE:-}"
 foxglove="${ODIN_NAV_FOXGLOVE:-false}"
+enable_chassis="${ODIN_NAV_ENABLE_CHASSIS:-false}"
 check_only=0
 
 usage() {
@@ -41,6 +42,13 @@ case "${foxglove}" in
         exit 2
         ;;
 esac
+case "${enable_chassis}" in
+    true|false) ;;
+    *)
+        echo "ODIN_NAV_ENABLE_CHASSIS must be true or false."
+        exit 2
+        ;;
+esac
 
 arguments=()
 case "${mode}" in
@@ -56,6 +64,10 @@ case "${mode}" in
         fi
         if [[ "${foxglove}" == "true" ]]; then
             echo "Odometry mode does not support Foxglove."
+            exit 2
+        fi
+        if [[ "${enable_chassis}" == "true" ]]; then
+            echo "Odometry mode does not support chassis output."
             exit 2
         fi
         arguments=(odometry)
@@ -89,6 +101,13 @@ case "${mode}" in
         if [[ "${foxglove}" == "true" ]]; then
             arguments+=(--foxglove)
         fi
+        if [[ "${enable_chassis}" == "true" ]]; then
+            if [[ "${mode}" != "navigation" ]]; then
+                echo "Chassis output is valid only in navigation mode."
+                exit 2
+            fi
+            arguments+=(--enable-chassis)
+        fi
         ;;
     *)
         echo "Unsupported ODIN_NAV_MODE: ${mode}"
@@ -103,6 +122,7 @@ if (( check_only )); then
         echo "Profile: ${profile}"
     fi
     echo "Foxglove: ${foxglove}"
+    echo "Chassis output: ${enable_chassis}"
     exit 0
 fi
 

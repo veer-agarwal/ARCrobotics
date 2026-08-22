@@ -77,6 +77,10 @@ if ! getent group docker >/dev/null; then
     echo "The Docker group is missing. Install Docker before this launcher."
     exit 1
 fi
+if ! getent group dialout >/dev/null; then
+    echo "The dialout group is missing. Serial MCU access cannot be configured."
+    exit 1
+fi
 for value in \
     "${repo_root}" "${service_user}" "${service_group}" "${service_home}"; do
     if [[ ! "${value}" =~ ^[A-Za-z0-9._/-]+$ ]]; then

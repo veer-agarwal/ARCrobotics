@@ -8,7 +8,7 @@ Usage:
   ./scripts/run.sh mapping DEPLOYMENT_PROFILE [--visualize] [--camera] [--foxglove]
   ./scripts/run.sh localization DEPLOYMENT_PROFILE [--visualize] [--foxglove]
   ./scripts/run.sh planning DEPLOYMENT_PROFILE [--visualize] [--foxglove]
-  ./scripts/run.sh navigation DEPLOYMENT_PROFILE [--visualize] [--foxglove]
+  ./scripts/run.sh navigation DEPLOYMENT_PROFILE [--visualize] [--foxglove] [--enable-chassis]
   ./scripts/run.sh view-map DEPLOYMENT_PROFILE
   ./scripts/run.sh odometry
 
@@ -30,6 +30,11 @@ host load. Keep it off for the mapping-quality run.
 
 --foxglove publishes the restricted bridge on Jetson 127.0.0.1:8765. Use an
 SSH tunnel to connect. Only planning and navigation accept Foxglove goals.
+
+--enable-chassis is valid only in navigation mode. It starts the pinned
+external MCU bridge, passes its radar PTY into the ROS container, and forwards
+bounded collision-monitored /cmd_vel output. Navigation does not command the
+MCU without this explicit option.
 EOF
 }
 
@@ -50,9 +55,27 @@ mapping_marker=""
 mapping_dir=""
 resolved_dir=""
 odin_hardware_lock_fd=""
+mcu_bridge_pid=""
+mcu_radar_link="${NYUSH_MCU_RADAR_LINK:-/tmp/nyush-rm-sentry-radar}"
+mcu_container_device="/dev/nyush-rm-sentry-radar"
 host_user="$(id -un)"
 
 cleanup() {
+    if [[ -n "${mcu_bridge_pid}" ]] \
+        && kill -0 "${mcu_bridge_pid}" >/dev/null 2>&1; then
+        kill -INT "${mcu_bridge_pid}" >/dev/null 2>&1 || true
+        for _ in $(seq 1 30); do
+            if ! kill -0 "${mcu_bridge_pid}" >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.1
+        done
+        if kill -0 "${mcu_bridge_pid}" >/dev/null 2>&1; then
+            kill -TERM "${mcu_bridge_pid}" >/dev/null 2>&1 || true
+        fi
+        wait "${mcu_bridge_pid}" >/dev/null 2>&1 || true
+    fi
+
     if [[ "${display_access_added}" -eq 1 ]]; then
         xhost -SI:localuser:"${host_user}" >/dev/null 2>&1 || true
     fi
@@ -76,6 +99,74 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+
+enable_mcu_bridge() {
+    local bridge_script
+    local expected_hash_file
+    local expected_hash
+    local actual_hash
+    local radar_device
+    local -a bridge_command
+
+    bridge_script="${NYUSH_MCU_BRIDGE_SCRIPT:-${repo_root}/../controls_typec/scripts/sentry_bridge.py}"
+    expected_hash_file="${repo_root}/config/mcu_bridge.sha256"
+    if [[ ! -f "${bridge_script}" || ! -r "${bridge_script}" ]]; then
+        echo "The external MCU bridge script is missing:"
+        echo "${bridge_script}"
+        echo "Clone controls_typec beside this repository or set NYUSH_MCU_BRIDGE_SCRIPT."
+        exit 1
+    fi
+    if [[ ! -s "${expected_hash_file}" ]]; then
+        echo "The pinned MCU bridge checksum is missing: ${expected_hash_file}"
+        exit 1
+    fi
+    read -r expected_hash <"${expected_hash_file}"
+    actual_hash="$(sha256sum "${bridge_script}" | awk '{print $1}')"
+    if [[ ! "${expected_hash}" =~ ^[0-9a-f]{64}$ ]] \
+        || [[ "${actual_hash}" != "${expected_hash}" ]]; then
+        echo "The external MCU bridge does not match the reviewed version."
+        echo "Expected SHA-256: ${expected_hash}"
+        echo "Actual SHA-256:   ${actual_hash}"
+        exit 1
+    fi
+    if ! python3 -c 'import serial' >/dev/null 2>&1; then
+        echo "The Jetson host needs Python pyserial for the external MCU bridge."
+        exit 1
+    fi
+
+    bridge_command=(
+        python3 "${bridge_script}"
+        --radar-link "${mcu_radar_link}"
+    )
+    if [[ -n "${NYUSH_MCU_PORT:-}" ]]; then
+        bridge_command+=(--port "${NYUSH_MCU_PORT}")
+    fi
+    "${bridge_command[@]}" &
+    mcu_bridge_pid="$!"
+
+    radar_device=""
+    for _ in $(seq 1 50); do
+        if ! kill -0 "${mcu_bridge_pid}" >/dev/null 2>&1; then
+            wait "${mcu_bridge_pid}" || true
+            echo "The external MCU bridge exited before its radar PTY was ready."
+            exit 1
+        fi
+        if [[ -L "${mcu_radar_link}" ]]; then
+            radar_device="$(readlink -f "${mcu_radar_link}")"
+            if [[ -c "${radar_device}" ]]; then
+                break
+            fi
+        fi
+        sleep 0.1
+    done
+    if [[ -z "${radar_device}" || ! -c "${radar_device}" ]]; then
+        echo "The external MCU bridge did not create a valid radar PTY."
+        exit 1
+    fi
+
+    compose_arguments+=(--volume "${radar_device}:${mcu_container_device}")
+    echo "MCU bridge ready: ${mcu_radar_link}"
+}
 
 resolve_profile_path() {
     local requested_path="$1"
@@ -473,7 +564,7 @@ PY
         launch_command="ros2 launch ultraviolet_odin1_nav odin1_mapping.launch.py visualize:=${visualize} foxglove:=${foxglove} cloud_output:=${source_cloud_container} mount_config:=${mount_overlay_container} occupancy_config:=${octomap_overlay_container}${mapping_config_argument}"
         ;;
     localization|planning|navigation)
-        if [[ $# -lt 1 || $# -gt 3 ]]; then
+        if [[ $# -lt 1 || $# -gt 4 ]]; then
             usage
             exit 2
         fi
@@ -481,10 +572,18 @@ PY
         shift
         visualize="false"
         foxglove="false"
+        enable_chassis="false"
         for option in "$@"; do
             case "${option}" in
                 --visualize) visualize="true" ;;
                 --foxglove) foxglove="true" ;;
+                --enable-chassis)
+                    if [[ "${mode}" != "navigation" ]]; then
+                        echo "--enable-chassis is valid only in navigation mode."
+                        exit 2
+                    fi
+                    enable_chassis="true"
+                    ;;
                 *)
                     echo "Unknown ${mode} option: ${option}"
                     usage
@@ -543,7 +642,13 @@ PY
             container_name="ultraviolet-odin1-navigation"
             profile_params_argument=" profile_params:=${nav2_overlay_container}"
             echo "Navigation mode can publish /cmd_vel."
-            echo "No project component forwards it to a chassis."
+            if [[ "${enable_chassis}" == "true" ]]; then
+                enable_mcu_bridge
+                profile_params_argument+=" enable_chassis:=true mcu_radar_device:=${mcu_container_device}"
+                echo "Chassis output is enabled with bounded MCU commands."
+            else
+                echo "Chassis output is disabled. Add --enable-chassis only after the movement checks."
+            fi
         fi
         compose_arguments+=(--name "${container_name}")
         launch_command="ros2 launch ultraviolet_odin1_nav ${launch_file} config_file:=${generated_config_container} map_yaml:=${nav2_map_container} mount_config:=${mount_overlay_container} visualize:=${visualize} foxglove:=${foxglove}${profile_params_argument}"

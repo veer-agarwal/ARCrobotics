@@ -355,16 +355,18 @@ def test_octomap_policy_change_changes_mapping_identity(tmp_path):
     assert changed != original
 
 
-def test_odin_configs_keep_tf_ahead_of_device_clouds():
+def test_odin_configs_use_a_clock_compatible_with_their_consumers():
     config_dir = Path(__file__).parents[1] / "config"
-    for name in (
-        "odin1_mapping.yaml",
-        "odin1_localization.yaml.in",
-        "odin1_odometry.yaml",
-    ):
+    for name in ("odin1_mapping.yaml", "odin1_odometry.yaml"):
         parsed = yaml.safe_load((config_dir / name).read_text(encoding="utf-8"))
         assert parsed["register_keys"]["use_host_ros_time"] == 0
         assert parsed["register_keys"]["tf_extra_publish_rate"] == 100
+
+    localization = yaml.safe_load(
+        (config_dir / "odin1_localization.yaml.in").read_text(encoding="utf-8")
+    )
+    assert localization["register_keys"]["use_host_ros_time"] == 1
+    assert localization["register_keys"]["tf_extra_publish_rate"] == 100
 
 
 def test_ground_plane_policy_is_effective_and_bound_to_mapping_identity(tmp_path):

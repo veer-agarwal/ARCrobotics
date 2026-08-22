@@ -45,8 +45,8 @@ and obstacle returns inside that range. The physical mount must also keep the
 first 0.20 m of the front field of view free of robot parts. These are separate
 requirements.
 
-The future drive controller must transform turret-frame velocity commands to
-the chassis frame. That controller is not in the current milestone. See
+The MCU transforms turret-frame velocity commands to the chassis frame. The
+Jetson adapter keeps Nav2 output in the turret frame. See
 [ADR 0001](../decisions/0001-turret-navigation-frame.md).
 
 ## Current milestone
@@ -65,8 +65,8 @@ hardware tests. The deterministic mapping pipeline passed stationary and slow
 moving room tests. The moving map was saved, the moved Odin relocalized, and
 planner-only Nav2 changed its route around a physical obstacle. A full-power-
 cycle localization test and moving navigation acceptance remain. The standard
-Nav2 navigation loop is scaffolded. Robot movement and the chassis adapter
-remain future work.
+Nav2 navigation loop is scaffolded. The chassis adapter has a no-motor bench
+path; robot movement remains unverified.
 
 ## Current repository state
 
@@ -162,13 +162,33 @@ remain future work.
 - The default behavior tree updates the global path at 1 Hz. DWB uses a live
   rolling local costmap. Both costmaps use `/odin1/cloud_obstacles` only for
   marking and `/odin1/cloud_clearing` only for ray clearing.
+- The live obstacle filter uses best-effort depth-one QoS and classifies only
+  the newest pending cloud at 5 Hz. Intermediate frames are intentionally
+  replaced so Nano CPU load cannot turn into a queue of stale clouds. See ADR
+  0029.
 - Navigation commands pass through `/cmd_vel_nav`, `/cmd_vel_smoothed`, and
-  Collision Monitor before `/cmd_vel`. No project component forwards
-  `/cmd_vel` to a chassis.
+  Collision Monitor before `/cmd_vel`. The opt-in MCU adapter forwards the
+  final output only when navigation starts with `--enable-chassis`. It clamps
+  translation to 0.20 m/s, rotation to 0.35 rad/s, and zeros input after 0.25
+  seconds. It also sends zero unless the locally received Collision Monitor
+  cloud heartbeat is at most 0.5 seconds old.
 - The reference sentry hardware bridge remains external to this project. It
   must be the sole owner of the MCU serial device. The pinned producer, parser,
   and self-test make the code's 39-byte `ST` frame authoritative. The stale
   27-byte prose omitted measured velocities. See ADR 0022.
+- Opt-in navigation starts a checksum-pinned copy of that external bridge and
+  passes only its radar PTY into the ROS container. The adapter publishes MCU
+  command echo on `/mcu/cmd_vel_echo` and freshness on
+  `/mcu/bridge_healthy`. See ADR 0028.
+- A 2026-08-22 no-actuator bench test sent `(0.10, 0.05, 0.00)` through the
+  ROS adapter and external bridge. The connected MCU returned
+  `(-0.10, 0.05, 0.00)`, matching its configured X-axis inversion, then
+  returned and remained at zero after the 0.25-second ROS watchdog and adapter
+  shutdown. This verifies transport and fail-closed behavior, not chassis
+  motion or field safety. That flashed build used a positive external Y sign.
+  The controls source now uses a negative Y sign so ROS left matches
+  right-stick left, but that firmware change has not been flashed or
+  motion-tested.
 - The mission manager follows `center_attack_simple.xml`: game progress 4 and
   time 0 through 300 permit the match branch; HP 250 or greater and heat 350 or
   less select `objective`. An unhealthy red robot selects `red_home`; an
@@ -197,7 +217,14 @@ remain future work.
 - Odin raw clouds use device-uptime stamps. A navigation-only relay publishes
   `/odin1/cloud_obstacles_host_time` for Collision Monitor. The relay preserves
   the obstacle points and `lidar` frame, replaces only the stamp, and permits a
-  0.5 second source timeout. Both costmaps use the device-stamped split clouds.
+  0.5 second source timeout. Both sides of the relay use depth-one QoS. Both
+  costmaps use the device-stamped split clouds.
+- A 2026-08-22 live navigation test with chassis output disabled measured the
+  host-time obstacle cloud at approximately 4.5 through 5.0 Hz. The largest
+  observed inter-frame gap was 0.408 seconds and the message delay was 1
+  through 12 ms. The previous 0.5 through 0.98 second stale-source warnings did
+  not recur. The filter replaced 58 pending frames instead of processing them
+  late.
 - Planning and navigation use the 0.3048 m square test footprint, 0.02 m
   padding, and 0.18 m inflation. This profile is not the final independently
   rotating chassis footprint.

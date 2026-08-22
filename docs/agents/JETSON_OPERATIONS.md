@@ -270,8 +270,10 @@ movement checks pass:
   runtime/maps/MAP_NAME/deployment.yaml --foxglove
 ```
 
-Navigation can publish `/cmd_vel`. Foxglove goal input does not change that
-safety boundary.
+Navigation can publish `/cmd_vel`, but it does not reach the MCU unless the
+operator also supplies `--enable-chassis`. Use that flag only after the MCU
+bench test, emergency-stop check, clear-area check, and low-speed review.
+Foxglove goal input does not bypass that safety boundary.
 
 ## 9. Connect Foxglove
 

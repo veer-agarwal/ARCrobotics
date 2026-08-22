@@ -48,7 +48,17 @@ Configure a saved-map mode with its sealed profile:
   runtime/maps/room_nav_test_02/deployment.yaml --foxglove
 ```
 
-Navigation can publish `/cmd_vel`. Configuration does not start the service.
+Navigation can publish `/cmd_vel`, but chassis output is disabled by default.
+After the MCU bench test and movement checks pass, configure explicit output:
+
+```bash
+./scripts/odin-service.sh configure navigation \
+  runtime/maps/room_nav_test_02/deployment.yaml \
+  --foxglove --enable-chassis
+```
+
+The managed process then starts and stops the pinned external MCU bridge with
+navigation. Configuration does not start the service.
 Configure the hardware diagnostic without a profile:
 
 ```bash
