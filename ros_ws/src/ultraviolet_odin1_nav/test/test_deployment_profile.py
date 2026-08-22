@@ -140,6 +140,11 @@ def profile_data(map_name="test_map"):
             "clearing_max_range_m": 4.5,
             "collision_stop_margin_m": 0.10,
         },
+        "mcu": {
+            "wire_command_sign": {"vx": 1.0, "vy": -1.0, "wz": 1.0},
+            "command_echo_sign": {"vx": -1.0, "vy": -1.0, "wz": 1.0},
+            "firmware_angular_command_scale": 15000.0,
+        },
         "map": {"name": map_name, "binding": None},
         "mission": {
             "required_goal_names": ["red_home", "blue_home", "objective"],
@@ -203,6 +208,33 @@ def test_current_profile_validates_and_derives_existing_mount_transform():
         "body_exclusion_min"
     ]
     assert body_minimum == pytest.approx([-0.1724, -0.1724, -0.02])
+    mcu_parameters = profile.nav2_overlay()["mcu_velocity_adapter"][
+        "ros__parameters"
+    ]
+    assert mcu_parameters["wire_vx_sign"] == 1.0
+    assert mcu_parameters["wire_vy_sign"] == -1.0
+    assert mcu_parameters["echo_vx_sign"] == -1.0
+    assert mcu_parameters["echo_vy_sign"] == -1.0
+
+
+def test_legacy_profile_without_mcu_section_uses_current_board_defaults(tmp_path):
+    data = profile_data()
+    del data["mcu"]
+    workspace, path = write_profile(tmp_path, data)
+    profile = deployment_profile.load_deployment_profile(
+        path, workspace_root=workspace
+    )
+
+    assert profile.data["mcu"] == deployment_profile.MCU_COMPATIBILITY_DEFAULT
+
+
+def test_rejects_non_unit_mcu_axis_sign(tmp_path):
+    data = profile_data()
+    data["mcu"]["wire_command_sign"]["vy"] = 0.0
+    workspace, path = write_profile(tmp_path, data)
+
+    with pytest.raises(DeploymentProfileError, match="must be exactly -1 or 1"):
+        deployment_profile.load_deployment_profile(path, workspace_root=workspace)
 
 
 def test_mapping_allows_unbound_but_saved_modes_do_not(tmp_path):
@@ -353,6 +385,25 @@ def test_octomap_policy_change_changes_mapping_identity(tmp_path):
         deployment_profile.OCTOMAP_POLICY["filter_speckles"] = old_value
 
     assert changed != original
+
+
+def test_mcu_calibration_does_not_change_mapping_identity(tmp_path):
+    original_data = profile_data()
+    workspace, original_path = write_profile(tmp_path, original_data)
+    original = deployment_profile.load_deployment_profile(
+        original_path, workspace_root=workspace
+    )
+
+    changed_data = deepcopy(original_data)
+    changed_data["mcu"]["wire_command_sign"]["vy"] = 1.0
+    changed_path = workspace / "changed-profile.yaml"
+    changed_path.write_text(yaml.safe_dump(changed_data, sort_keys=False))
+    changed = deployment_profile.load_deployment_profile(
+        changed_path, workspace_root=workspace
+    )
+
+    assert changed.profile_id != original.profile_id
+    assert changed.mapping_configuration_id == original.mapping_configuration_id
 
 
 def test_odin_configs_use_a_clock_compatible_with_their_consumers():

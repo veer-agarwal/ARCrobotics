@@ -19,6 +19,7 @@ The profile has these strict top-level sections:
 | `robot` | Body dimensions, footprint, padding, and height limits |
 | `odin1` | Body-to-IMU transform, minimum range, and exclusion volumes |
 | `mapping` and `nav2` | Map recording, Map Saver, OctoMap, and Nav2 values |
+| `mcu` | Jetson wire and echo calibration for the flashed control firmware |
 | `map` | Map name, files, and sealed identity |
 | `mission` | Named points in the `map` frame |
 
@@ -29,6 +30,23 @@ transform that ROS needs.
 
 Do not put factory calibration, firmware, credentials, bags, point clouds, or
 map data in a committed profile.
+
+The current board keeps its flashed external-command calibration unchanged.
+Use these values unless a bench test proves that a different board needs a
+different interface calibration:
+
+```yaml
+mcu:
+  wire_command_sign: {vx: 1.0, vy: -1.0, wz: 1.0}
+  command_echo_sign: {vx: -1.0, vy: -1.0, wz: 1.0}
+  firmware_angular_command_scale: 15000.0
+```
+
+`wire_command_sign` converts ROS turret-frame commands immediately before the
+Jetson writes the MCU packet. `command_echo_sign` converts the accepted MCU
+telemetry back to ROS signs. Each sign must be exactly `-1` or `1`. This
+section is not part of the map-making identity, so correcting an interface
+calibration does not require a new map.
 
 ## Life cycle
 

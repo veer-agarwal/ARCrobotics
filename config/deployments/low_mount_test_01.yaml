@@ -72,6 +72,12 @@ nav2:
   clearing_max_range_m: 4.5
   collision_stop_margin_m: 0.10
 
+mcu:
+  # Keep the board's currently flashed X=-1, Y=+1 calibration unchanged.
+  wire_command_sign: {vx: 1.0, vy: -1.0, wz: 1.0}
+  command_echo_sign: {vx: -1.0, vy: -1.0, wz: 1.0}
+  firmware_angular_command_scale: 15000.0
+
 map:
   name: low_mount_test_01
   binding: null

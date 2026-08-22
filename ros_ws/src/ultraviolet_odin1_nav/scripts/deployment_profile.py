@@ -52,6 +52,11 @@ OCTOMAP_POLICY = {
     "publish_free_space": False,
     "latch": False,
 }
+MCU_COMPATIBILITY_DEFAULT = {
+    "wire_command_sign": {"vx": 1.0, "vy": -1.0, "wz": 1.0},
+    "command_echo_sign": {"vx": -1.0, "vy": -1.0, "wz": 1.0},
+    "firmware_angular_command_scale": 15000.0,
+}
 
 
 class DeploymentProfileError(ValueError):
@@ -315,6 +320,20 @@ class DeploymentProfile:
                     },
                 }
             }
+            mcu = self.data["mcu"]
+            result["mcu_velocity_adapter"] = {
+                "ros__parameters": {
+                    "wire_vx_sign": mcu["wire_command_sign"]["vx"],
+                    "wire_vy_sign": mcu["wire_command_sign"]["vy"],
+                    "wire_wz_sign": mcu["wire_command_sign"]["wz"],
+                    "echo_vx_sign": mcu["command_echo_sign"]["vx"],
+                    "echo_vy_sign": mcu["command_echo_sign"]["vy"],
+                    "echo_wz_sign": mcu["command_echo_sign"]["wz"],
+                    "firmware_angular_command_scale": mcu[
+                        "firmware_angular_command_scale"
+                    ],
+                }
+            }
         return result
 
 
@@ -362,6 +381,13 @@ def _nonnegative(value: Any, label: str) -> float:
     result = _number(value, label)
     if result < 0.0:
         raise DeploymentProfileError(f"{label} cannot be negative")
+    return result
+
+
+def _axis_sign(value: Any, label: str) -> float:
+    result = _number(value, label)
+    if result not in (-1.0, 1.0):
+        raise DeploymentProfileError(f"{label} must be exactly -1 or 1")
     return result
 
 
@@ -545,6 +571,7 @@ def _normalize_profile(raw: Any) -> dict[str, Any]:
             "mission",
         },
         "deployment profile",
+        optional={"mcu"},
     )
     if root["schema_version"] != SCHEMA_VERSION:
         raise DeploymentProfileError(f"schema_version must be {SCHEMA_VERSION}")
@@ -785,6 +812,36 @@ def _normalize_profile(raw: Any) -> dict[str, Any]:
             "nav2.inflation_radius_m cannot be less than footprint_padding_m"
         )
 
+    mcu_raw = _exact_keys(
+        root.get("mcu", MCU_COMPATIBILITY_DEFAULT),
+        {
+            "wire_command_sign",
+            "command_echo_sign",
+            "firmware_angular_command_scale",
+        },
+        "mcu",
+    )
+
+    def axis_signs(value: Any, label: str) -> dict[str, float]:
+        raw_signs = _exact_keys(value, {"vx", "vy", "wz"}, label)
+        return {
+            axis: _axis_sign(raw_signs[axis], f"{label}.{axis}")
+            for axis in ("vx", "vy", "wz")
+        }
+
+    mcu = {
+        "wire_command_sign": axis_signs(
+            mcu_raw["wire_command_sign"], "mcu.wire_command_sign"
+        ),
+        "command_echo_sign": axis_signs(
+            mcu_raw["command_echo_sign"], "mcu.command_echo_sign"
+        ),
+        "firmware_angular_command_scale": _positive(
+            mcu_raw["firmware_angular_command_scale"],
+            "mcu.firmware_angular_command_scale",
+        ),
+    }
+
     map_raw = _exact_keys(root["map"], {"name", "binding"}, "map")
     map_name = _safe_name(map_raw["name"], "map.name")
     binding = _normalize_binding(map_raw["binding"])
@@ -841,6 +898,7 @@ def _normalize_profile(raw: Any) -> dict[str, Any]:
         "odin1": odin,
         "mapping": mapping,
         "nav2": nav2,
+        "mcu": mcu,
         "map": {"name": map_name, "binding": binding},
         "mission": {
             "required_goal_names": required_goal_names,

@@ -89,6 +89,17 @@ def limit_velocity(vx, vy, wz, max_linear_speed, max_angular_speed):
     return vx, vy, wz
 
 
+def apply_axis_signs(vx, vy, wz, vx_sign, vy_sign, wz_sign):
+    """Apply an explicit ROS-to-interface axis calibration."""
+    values = (vx, vy, wz, vx_sign, vy_sign, wz_sign)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("velocity and axis signs must be finite")
+    signs = (vx_sign, vy_sign, wz_sign)
+    if any(isinstance(sign, bool) or sign not in (-1.0, 1.0) for sign in signs):
+        raise ValueError("axis signs must be exactly -1 or 1")
+    return vx * vx_sign, vy * vy_sign, wz * wz_sign
+
+
 def normalize_command_echo(vx, vy, firmware_wz, angular_command_scale):
     """Convert the firmware's scaled angular command echo back to ROS units."""
     values = (vx, vy, firmware_wz, angular_command_scale)

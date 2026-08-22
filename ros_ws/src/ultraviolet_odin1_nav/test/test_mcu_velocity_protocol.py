@@ -3,6 +3,7 @@ import struct
 
 import pytest
 
+from mcu_velocity_protocol import apply_axis_signs
 from mcu_velocity_protocol import build_control_frame
 from mcu_velocity_protocol import build_velocity_frame
 from mcu_velocity_protocol import CHASSIS_CONTROL_FLAGS
@@ -42,6 +43,20 @@ def test_normalizes_firmware_angular_command_echo():
     assert normalize_command_echo(-0.10, 0.05, 3000.0, 15000.0) == pytest.approx(
         (-0.10, 0.05, 0.20)
     )
+
+
+def test_adapts_ros_axes_for_the_currently_flashed_firmware():
+    wire = apply_axis_signs(0.10, 0.05, 0.20, 1.0, -1.0, 1.0)
+    assert wire == pytest.approx((0.10, -0.05, 0.20))
+
+    ros_echo = apply_axis_signs(-0.10, -0.05, 0.20, -1.0, -1.0, 1.0)
+    assert ros_echo == pytest.approx((0.10, 0.05, 0.20))
+
+
+@pytest.mark.parametrize("sign", [0.0, 0.5, -2.0, float("nan"), True])
+def test_rejects_invalid_axis_sign(sign):
+    with pytest.raises(ValueError):
+        apply_axis_signs(0.0, 0.0, 0.0, 1.0, sign, 1.0)
 
 
 @pytest.mark.parametrize("scale", [0.0, -1.0, float("nan")])

@@ -144,11 +144,15 @@ required by the connected MCU firmware.
 The sentry firmware multiplies incoming angular velocity by `15000` before
 chassis control and returns that internal value in ST telemetry. The adapter
 divides the echo by the same pinned scale before publishing
-`/mcu/cmd_vel_echo`, so its angular field is again in rad/s. The configured
-firmware axis signs remain visible in the echo. The firmware must map ROS
-`+vx` to the same internal sign as right-stick up and ROS `+vy` to the same
-internal sign as right-stick left. Keep the gimbal-relative frame enabled so
-both paths use the same gimbal-to-chassis yaw rotation.
+`/mcu/cmd_vel_echo`, so its angular field is again in rad/s. The selected
+deployment profile also converts ROS axes to the MCU wire convention and
+converts the accepted command echo back to ROS signs. Keep the gimbal-relative
+frame enabled so the MCU still owns the gimbal-to-chassis yaw rotation.
+
+The currently flashed board applies X `-1` and Y `+1`. Its deployment profile
+sends wire signs X `+1` and Y `-1`, then applies echo signs X `-1` and Y `-1`.
+This keeps Nav2 and Foxglove at `+vx` gimbal-forward and `+vy` gimbal-left
+without a firmware update.
 
 The adapter independently requires a locally received filtered obstacle cloud
 within the last 0.5 seconds. If that heartbeat is missing, it sends zero even
@@ -166,10 +170,10 @@ firmware's configured axis inversion. The MCU echo returned to zero after ROS
 publishing stopped and was still zero after adapter shutdown. The bridge then
 released `/dev/ttyACM0` cleanly.
 
-That bench result came from the previously flashed positive external Y sign.
-The controls source now uses a negative external Y sign so ROS left matches
-right-stick left. The updated firmware still requires a wheels-up directional
-test after it is built and flashed.
+That result measured the board's still-flashed X `-1`, Y `+1` behavior. The
+Jetson compatibility transform now sends a negative wire Y for positive ROS Y
+and normalizes the returned command to ROS signs. No MCU reflash is required.
+A wheels-up directional test is still required because the bench had no motors.
 
 This verifies the ROS-to-MCU transport, echo parser, stale-command watchdog,
 and shutdown-zero sequence. It does not verify chassis direction, wheel

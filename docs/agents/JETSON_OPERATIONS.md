@@ -100,7 +100,8 @@ Before making or changing a profile, ask for the applicable measured values:
 - Odin minimum range and robot or sensor exclusion volumes;
 - obstacle and clearing height limits;
 - mapping resolution, range, and rate requirements;
-- Nav2 inflation, obstacle range, and collision margin; and
+- Nav2 inflation, obstacle range, and collision margin;
+- the flashed MCU wire signs, echo signs, and angular command scale; and
 - a unique profile name and map name.
 
 Do not copy the current test mount values to another robot. A changed robot
@@ -274,6 +275,10 @@ Navigation can publish `/cmd_vel`, but it does not reach the MCU unless the
 operator also supplies `--enable-chassis`. Use that flag only after the MCU
 bench test, emergency-stop check, clear-area check, and low-speed review.
 Foxglove goal input does not bypass that safety boundary.
+
+The current profiles compensate for the already-flashed board on the Jetson.
+They do not require an MCU firmware update. Before using a different board,
+verify each `mcu.*` sign one axis at a time with the wheels lifted.
 
 ## 9. Connect Foxglove
 

@@ -80,6 +80,7 @@ measure and update these fields before mapping:
 | `odin1.self_return_exclusions_m` | Measured fixed robot/mount returns only |
 | `odin1.obstacle_height_m`, `clearing_height_m` | Floor and obstacle classification |
 | `nav2.*` | Inflation, sensor ranges, and Collision Monitor margin |
+| `mcu.*` | Jetson wire and echo signs for the board's flashed control calibration |
 
 Keep `frames.planar_body: base_footprint`; it is the gimbal/lidar navigation
 frame. Do not copy calibration values between physically different mounts.
@@ -252,6 +253,11 @@ and emergency-stop check pass. The required command convention is:
 +wz = counter-clockwise chassis rotation
 ```
 
+The current profiles keep the existing board firmware unchanged. The Jetson
+converts ROS `(vx, vy, wz)` to MCU-wire `(vx, -vy, wz)` and normalizes the
+accepted command echo back to ROS signs. Do not change `mcu.*` without a
+separate low-command bench test for each axis.
+
 Configure the managed navigation service with explicit chassis output:
 
 ```bash
@@ -271,7 +277,8 @@ MCU chassis output armed
 ```
 
 In Foxglove, confirm `/mcu/bridge_healthy` is true and
-`/mcu/cmd_vel_echo` is zero before publishing a goal. Publish the goal on
+`/mcu/cmd_vel_echo` is zero before publishing a goal. A nonzero echo uses ROS
+signs after the profile calibration. Publish the goal on
 `/foxglove/goal_pose` in the `map` frame. Watch `/plan`, the local costmap,
 `/cmd_vel`, and `/mcu/cmd_vel_echo`; keep the emergency stop ready.
 

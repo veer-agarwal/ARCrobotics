@@ -205,7 +205,8 @@ def generate_launch_description():
                         "echo_timeout_s": 0.25,
                         "safety_cloud_timeout_s": 0.50,
                         "send_rate_hz": 20.0,
-                    }
+                    },
+                    profile_params,
                 ],
                 on_exit=Shutdown(reason="MCU velocity adapter exited"),
             ),

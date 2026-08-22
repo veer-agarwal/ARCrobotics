@@ -14,6 +14,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import Bool
 
+from mcu_velocity_protocol import apply_axis_signs
 from mcu_velocity_protocol import build_control_frame
 from mcu_velocity_protocol import build_velocity_frame
 from mcu_velocity_protocol import CHASSIS_CONTROL_FLAGS
@@ -42,6 +43,12 @@ class McuVelocityAdapter(Node):
         self.declare_parameter("max_linear_speed", 0.20)
         self.declare_parameter("max_angular_speed", 0.35)
         self.declare_parameter("firmware_angular_command_scale", 15000.0)
+        self.declare_parameter("wire_vx_sign", 1.0)
+        self.declare_parameter("wire_vy_sign", -1.0)
+        self.declare_parameter("wire_wz_sign", 1.0)
+        self.declare_parameter("echo_vx_sign", -1.0)
+        self.declare_parameter("echo_vy_sign", -1.0)
+        self.declare_parameter("echo_wz_sign", 1.0)
 
         self.device = str(self.get_parameter("device").value)
         self.send_rate_hz = float(self.get_parameter("send_rate_hz").value)
@@ -60,6 +67,14 @@ class McuVelocityAdapter(Node):
         )
         self.firmware_angular_command_scale = float(
             self.get_parameter("firmware_angular_command_scale").value
+        )
+        self.wire_signs = tuple(
+            float(self.get_parameter(name).value)
+            for name in ("wire_vx_sign", "wire_vy_sign", "wire_wz_sign")
+        )
+        self.echo_signs = tuple(
+            float(self.get_parameter(name).value)
+            for name in ("echo_vx_sign", "echo_vy_sign", "echo_wz_sign")
         )
         if self.send_rate_hz < 10.0 or self.send_rate_hz > 50.0:
             raise ValueError("send_rate_hz must be from 10 through 50")
@@ -89,6 +104,8 @@ class McuVelocityAdapter(Node):
             0.0,
             self.firmware_angular_command_scale,
         )
+        apply_axis_signs(0.0, 0.0, 0.0, *self.wire_signs)
+        apply_axis_signs(0.0, 0.0, 0.0, *self.echo_signs)
 
         self.fd = os.open(
             self.device,
@@ -132,8 +149,14 @@ class McuVelocityAdapter(Node):
         self._write(build_velocity_frame(0.0, 0.0, 0.0))
         self.timer = self.create_timer(1.0 / self.send_rate_hz, self.tick)
         self.get_logger().warning(
-            "MCU chassis output armed on %s; limits are %.2f m/s and %.2f rad/s."
-            % (self.device, self.max_linear_speed, self.max_angular_speed)
+            "MCU chassis output armed on %s; limits are %.2f m/s and %.2f rad/s; "
+            "wire signs are (%+.0f, %+.0f, %+.0f)."
+            % (
+                self.device,
+                self.max_linear_speed,
+                self.max_angular_speed,
+                *self.wire_signs,
+            )
         )
 
     def command_received(self, message):
@@ -198,6 +221,7 @@ class McuVelocityAdapter(Node):
                     firmware_wz,
                     self.firmware_angular_command_scale,
                 )
+                vx, vy, wz = apply_axis_signs(vx, vy, wz, *self.echo_signs)
                 self.last_echo_time = time.monotonic()
                 message = Twist()
                 message.linear.x = float(vx)
@@ -244,7 +268,8 @@ class McuVelocityAdapter(Node):
                     self.get_logger().warning(
                         "MCU obstacle-cloud safety gate is closed; sending zero."
                     )
-            self._write(build_velocity_frame(*command))
+            wire_command = apply_axis_signs(*command, *self.wire_signs)
+            self._write(build_velocity_frame(*wire_command))
             self._write(build_control_frame(CHASSIS_CONTROL_FLAGS))
             self._read_echoes()
             healthy = self.last_echo_time is not None and (

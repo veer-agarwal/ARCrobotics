@@ -185,10 +185,10 @@ path; robot movement remains unverified.
   `(-0.10, 0.05, 0.00)`, matching its configured X-axis inversion, then
   returned and remained at zero after the 0.25-second ROS watchdog and adapter
   shutdown. This verifies transport and fail-closed behavior, not chassis
-  motion or field safety. That flashed build used a positive external Y sign.
-  The controls source now uses a negative Y sign so ROS left matches
-  right-stick left, but that firmware change has not been flashed or
-  motion-tested.
+  motion or field safety. The board remains on its X `-1`, Y `+1` external
+  calibration. The deployment profile makes the Jetson send wire
+  `(vx, -vy, wz)` and converts accepted X and Y echoes back to ROS signs. This
+  avoids an MCU reflash. A wheels-up one-axis-at-a-time test remains required.
 - The mission manager follows `center_attack_simple.xml`: game progress 4 and
   time 0 through 300 permit the match branch; HP 250 or greater and heat 350 or
   less select `objective`. An unhealthy red robot selects `red_home`; an

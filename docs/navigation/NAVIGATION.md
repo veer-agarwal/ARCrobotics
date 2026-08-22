@@ -55,8 +55,14 @@ MCU chassis output armed
 
 Check `/mcu/bridge_healthy` and `/mcu/cmd_vel_echo` before you set a goal.
 Stop if health is false or the echo does not respond to a low command. The
-echo uses controller axes and units; it is not guaranteed to equal the ROS
-message numerically.
+adapter uses the deployment profile to normalize the echo to ROS signs and
+rad/s. A low command echo should therefore match the bounded ROS command.
+
+The current profile supports the already-flashed board without a firmware
+update. It sends MCU-wire `(vx, -vy, wz)` for ROS `(vx, vy, wz)`. The board's
+existing X inversion and positive Y calibration then match right-stick up and
+right-stick left at the shared chassis-command boundary. Do not change these
+signs from observation alone. Test one axis at a time with the wheels lifted.
 
 Move the Odin slowly through a familiar area if it does not match while it is
 stationary.
