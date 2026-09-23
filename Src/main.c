@@ -139,14 +139,16 @@ int main(void)
   // TODO STEP 1 (Motor spin setup):
   
   //TODO: Call the command from the driver to configure the filter, pass in the address of hcan1 (&hcan1)
-  //GM6020_ConfigFilter
-  
+  GM6020_ConfigFilter(&hcan1);
+
   //TODO: Activate CAN FIFO0 RX interrupts for feedback processing by passing in the address of hcan1 (&hcan1) and the interrupt type CAN_IT_RX_FIFO0_MSG_PENDING
   //Look for HAL_CAN_ActivateNotification in the HAL generated CAN code for reference
-  
+  HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
+
   //TODO: Start CAN1 in normal mode by passing in the address of hcan1 (&hcan1)
   //Look for HAL_CAN_Start in the HAL generated CAN code for reference
-  
+  HAL_CAN_Start(&hcan1);
+
   s_command_current = GM6020_KEY_ON_CURRENT;
   s_last_command_tick = HAL_GetTick();
   s_last_heartbeat_tick = s_last_command_tick;
@@ -171,12 +173,15 @@ int main(void)
           // make sure you make it wrap around/zero before exceeding GM6020_CURRENT_MAX
        */
       //TODO: send the command current via GM6020_SendCurrent;
+      GM6020_SendCurrent(&hcan1, GM6020_KEY_MOTOR_ID, s_command_current);
     }
 
     if ((uint32_t)(now - s_last_heartbeat_tick) >= HEARTBEAT_PERIOD_MS) {
       s_last_heartbeat_tick = now; //set the last tick to now
         // TODO STEP 3: toggle the heartbeat LED
+        HAL_GPIO_TogglePin(HEARTBEAT_LED_GPIO_PORT, HEARTBEAT_LED_PIN);
         // TODO STEP 3: print a heartbeat debug message with Debug_Print
+        Debug_Print("[HB] tick=%lu cmd=%d\r\n", (unsigned long)now, (int)s_command_current);
     }
 
     uint8_t have_feedback = 0; //initialize a uint8_t called have_feedback to 0 
@@ -184,8 +189,11 @@ int main(void)
     __disable_irq();
     if (s_feedback_pending) {
       //TODO: copy the  s_last_feedback to feedback_copy
+      feedback_copy = s_last_feedback;
       //TODO: set s_feedback_pending to 0
+      s_feedback_pending = 0;
       //TODO: set have_feedback to 1 (written as 1U, indicates unsigned
+      have_feedback = 1U;
     }
     __enable_irq();
     if (have_feedback) {
@@ -194,6 +202,7 @@ int main(void)
            //make sure you complete the gm6020_printfeedback function first
        */
      // TODO: print the feedback copy, use GM6020_PrintFeedback
+      GM6020_PrintFeedback(&feedback_copy);
     }
   }
   /* USER CODE END 3 */
@@ -262,14 +271,16 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
     return;
   }
   //TODO: Pull the message from FIFO0 by calling HAL_CAN_GetRxMessage with hcan, CAN_RX_FIFO0, &rx, data
-  //HAL_CAN_GetRxMessage(...)
-  
+  HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx, data);
+
   //TODO: Parse the GM6020 frame by calling GM6020_ParseFeedback with &rx, data, &feedback
   //Do this in an if statement, as if it has valid feedback we want to set s_last_feedback and s_feedback_pending
-  if (????) { //TODO: parse GM6020 frame
-    if (????) { //TODO: check if the motor id matches the key motor id
+  if (GM6020_ParseFeedback(&rx, data, &feedback)) { //TODO: parse GM6020 frame
+    if (feedback.motor_id == GM6020_KEY_MOTOR_ID) { //TODO: check if the motor id matches the key motor id
       //TODO: store the feedback in s_last_feedback
+      s_last_feedback = feedback;
        //TODO: set s_feedback_pending to 1U (unsigned)
+      s_feedback_pending = 1U;
     }
   }
 }
@@ -293,12 +304,11 @@ static void GM6020_PrintFeedback(const GM6020_Feedback_t *fb)
   //torque current (int)
   //temp (unsigned int)
   Debug_Print("[GM6020] id=%u angle=%u rpm=%d curr=%d temp=%u\r\n",
-              //fb->????,
-              //(unsigned int)fb->????,
-              //(int)fb->???,
-              //(int)fb->????,
-              //(unsigned int)fb->????
-         );
+              (unsigned int)fb->motor_id,
+              (unsigned int)fb->angle_raw,
+              (int)fb->rpm,
+              (int)fb->torque_current,
+              (unsigned int)fb->temperature);
 }
 
 /* 
