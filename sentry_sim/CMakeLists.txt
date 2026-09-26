@@ -15,6 +15,7 @@ install(PROGRAMS
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py
   scripts/demo_drive.py
+  scripts/build_model.py
   scripts/diagnose.sh
   DESTINATION lib/${PROJECT_NAME})
 

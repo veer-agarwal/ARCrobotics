@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Wheel odometry for the simulated Sentry swerve chassis (ROS 2 Humble).
+"""Wheel odometry for the simulated Sentry chassis (ROS 2 Humble).
+
+Param `drive` (default swerve) selects the drivetrain: swerve | mecanum | xdrive.
+For mecanum / xdrive there are no steer joints; the body twist is the least-squares
+solution of the 4 wheel equations (sentry_sim.swerve_kinematics.fixed_wheel_fk).
 
 Subscribes
     /joint_states   sensor_msgs/JointState   <m>_steer_joint position, <m>_wheel_joint velocity
@@ -13,7 +17,7 @@ Publishes
                                              already broadcasts the ground-truth odom->base_footprint
                                              transform; two parents for one child confuse tf2.
 
-Parameters: wheel_x 0.18, wheel_y 0.18, wheel_radius 0.065, odom_frame odom,
+Parameters: drive swerve, wheel_x 0.18, wheel_y 0.18, wheel_radius 0.065, odom_frame odom,
             base_frame base_footprint, publish_tf false
 """
 import math
@@ -21,10 +25,12 @@ import os
 import sys
 
 try:
-    from sentry_sim.swerve_kinematics import MODULES, module_positions, forward_kinematics
+    from sentry_sim.swerve_kinematics import (MODULES, module_positions, forward_kinematics,
+                                              FIXED_DRIVES, fixed_wheel_fk)
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from sentry_sim.swerve_kinematics import MODULES, module_positions, forward_kinematics
+    from sentry_sim.swerve_kinematics import (MODULES, module_positions, forward_kinematics,
+                                              FIXED_DRIVES, fixed_wheel_fk)
 
 try:
     import rclpy
@@ -57,7 +63,13 @@ class WheelOdometry(Node):
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_footprint')
         self.declare_parameter('publish_tf', False)
+        self.declare_parameter('drive', 'swerve')
         g = lambda n: self.get_parameter(n).value
+        self.drive = str(g('drive')).strip().lower()
+        if self.drive not in ('swerve',) + tuple(FIXED_DRIVES):
+            self.get_logger().error("unknown drive '%s' (swerve|mecanum|xdrive); using swerve" % self.drive)
+            self.drive = 'swerve'
+        self.fixed = self.drive in FIXED_DRIVES
         self.pos = module_positions(float(g('wheel_x')), float(g('wheel_y')))
         self.r = float(g('wheel_radius'))
         self.odom_frame = str(g('odom_frame'))
@@ -81,8 +93,8 @@ class WheelOdometry(Node):
                                    % (self.odom_frame, self.base_frame))
         self.create_subscription(JointState, '/joint_states', self.on_joints, 20)
         self.create_subscription(Odometry, '/odom', self.on_truth, 10)
-        self.get_logger().info('wheel_odometry up: r=%.3f m, modules +/-(%.2f, %.2f), %s -> %s'
-                               % (self.r, float(g('wheel_x')), float(g('wheel_y')),
+        self.get_logger().info('wheel_odometry up: drive=%s, r=%.3f m, modules +/-(%.2f, %.2f), %s -> %s'
+                               % (self.drive, self.r, float(g('wheel_x')), float(g('wheel_y')),
                                   self.odom_frame, self.base_frame))
 
     def on_truth(self, msg):
@@ -103,9 +115,15 @@ class WheelOdometry(Node):
                 steer[n[:-len('_steer_joint')]] = msg.position[i]
             elif n.endswith('_wheel_joint') and have_vel:
                 wheel_w[n[:-len('_wheel_joint')]] = msg.velocity[i]
-        if not all(m in steer and m in wheel_w for m in MODULES):
-            return
-        vx, vy, wz = forward_kinematics(steer, wheel_w, self.pos, self.r)
+        if self.fixed:
+            # mecanum / xdrive: no steer joints, FK from the 4 wheel velocities only
+            if not all(m in wheel_w for m in MODULES):
+                return
+            vx, vy, wz = fixed_wheel_fk(self.drive, wheel_w, self.pos, self.r)
+        else:
+            if not all(m in steer and m in wheel_w for m in MODULES):
+                return
+            vx, vy, wz = forward_kinematics(steer, wheel_w, self.pos, self.r)
         self.v = (vx, vy, wz)
 
         t = stamp_to_s(msg.header.stamp)

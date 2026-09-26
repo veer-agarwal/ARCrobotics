@@ -40,6 +40,11 @@
        (realistic scrub while re-steering) and creep longitudinally under drive torque. -->
   <xacro:property name="wheel_slip_lat"   value="0.0005"/> <!-- slip1: along the axle (collision Z) -->
   <xacro:property name="wheel_slip_long"  value="0.002"/>  <!-- slip2: rolling direction -->
+  <!-- alternative drivetrains (launch/xacro arg drive:=mecanum|xdrive), same wheel_radius and motor limits -->
+  <xacro:property name="mecanum_wheel_width" value="0.05"/> <!-- mecanum wheel tread width (m), rollers at 45 deg -->
+  <xacro:property name="omni_wheel_width"    value="0.04"/> <!-- xdrive omni wheel tread width (m) -->
+  <xacro:property name="roller_mu"           value="0.05"/> <!-- friction along the free roller direction (mu1 with fdir1 = roller axis);
+                                                                 wheel_mu (1.0) stays the grip direction (mu2) -->
   <!-- steer motor: RoboMaster GM6020 (datasheet: ~1.2 N*m continuous, 320 rpm no-load = 33 rad/s; we cap lower) -->
   <xacro:property name="steer_torque"     value="2.0"/>   <!-- N*m -->
   <xacro:property name="steer_max_rate"   value="12.0"/>  <!-- rad/s, ~0.13 s for a 90 deg re-steer -->

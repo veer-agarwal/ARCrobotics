@@ -80,6 +80,21 @@ ros2 launch sentry_sim sim.launch.py with_camera:=true foxglove:=true
 On the AGX Orin use `headless:=true`; the point cloud still renders through ogre2 (EGL). If the
 real-time factor drops below 1, set `max_step_size` to 0.002 in the world file.
 
+## Drivetrains
+
+`drive:=swerve|mecanum|xdrive` (launch arg, default swerve). All three share the chassis, turret, pitch
+joint and Odin1; only the wheel modules change.
+
+| drive | wheels | how it moves in sim |
+|---|---|---|
+| swerve | 4 steer + drive modules (the real Sentry) | steer joints turn, then wheels drive; all from physics |
+| mecanum | 4 fixed wheels, 45 deg rollers | anisotropic tyre friction: free along the roller direction, grip across it. The roller direction is fixed in the body frame, so the model is spawned as SDF produced by `scripts/build_model.py` (`gz sdf -p` + `gz:expressed_in="base_footprint"` on each `fdir1`). Needs `gz` on PATH; the launch falls back to the URDF with a warning otherwise |
+| xdrive | 4 omni wheels at the corners, axles pointing at the centre | anisotropic friction with the free direction along the axle, which does not rotate with the wheel, so the plain URDF works |
+
+Kinematics for all three live in `sentry_sim/swerve_kinematics.py` (`module_targets` for swerve,
+`fixed_wheel_targets` / `fixed_wheel_fk` for the other two). `swerve_controller.py` and
+`wheel_odometry.py` take the same `drive` parameter. Wheel torque and speed limits are shared.
+
 ## Teleop
 
 Second terminal, `source install/setup.bash` first:
