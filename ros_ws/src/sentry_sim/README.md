@@ -43,6 +43,16 @@ ros2 run sentry_sim wasd_teleop.py
 | Space | stop |
 | Esc | quit |
 
+## Other drivetrains
+
+Wafleem asked for these for future robots. Same arena, same controls, different wheels:
+
+```bash
+ros2 launch sentry_sim sim.launch.py drive:=swerve    # default, what the sentry actually has
+ros2 launch sentry_sim sim.launch.py drive:=mecanum
+ros2 launch sentry_sim sim.launch.py drive:=xdrive    # 4 omni wheels at 45 deg
+```
+
 ## Useful stuff
 
 ```bash
@@ -66,3 +76,4 @@ pkill -f "gz sim"
 then launch again.
 
 More detail (physics, all the topics, tests, dimensions): `docs/DETAILS.md`
+Walkthrough for showing it at a meeting: `docs/DEMO.md`
