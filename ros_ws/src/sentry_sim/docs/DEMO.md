@@ -40,7 +40,7 @@ angles and wheel speeds, with a 20 ms command latency like the real serial link.
 
 ## 4. Gimbal (30 s)
 
-R and F tilt the shooter up and down. C recentres. Limits come from the Type C firmware.
+R and F tilt the shooter up and down. C recentres. Limits are 25 deg up / 28 deg down, straight from PITCH_MAX_ANGLE / PITCH_MIN_ANGLE in the Type C firmware (robot_sentry.h).
 
 ## 5. Odin1 (1 min)
 

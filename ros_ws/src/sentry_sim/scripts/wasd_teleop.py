@@ -25,7 +25,7 @@ Modes
 
 Parameters (ROS params and/or CLI flags; CLI wins):
     linear_speed 1.0  boost_factor 2.0  yaw_rate 1.5  pitch_rate 1.0
-    pitch_min -0.5236  pitch_max 0.3491  key_timeout 0.5  mode hold|latch  rate 30
+    pitch_min -0.4363  pitch_max 0.4887  key_timeout 0.5  mode hold|latch  rate 30
 
 `--selftest` runs the pure key-handling logic through a scripted key sequence
 and needs neither a tty nor ROS.
@@ -73,7 +73,7 @@ class TeleopState:
     """Pure key-handling logic, no ROS, no terminal. Time is passed in explicitly."""
 
     def __init__(self, linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5,
-                 pitch_rate=1.0, pitch_min=-0.5236, pitch_max=0.3491,
+                 pitch_rate=1.0, pitch_min=-0.4363, pitch_max=0.4887,
                  key_timeout=0.5, mode='hold'):
         if mode not in ('hold', 'latch'):
             raise ValueError("mode must be 'hold' or 'latch'")
@@ -207,7 +207,7 @@ def selftest():
         return abs(a - b) < eps
 
     s = TeleopState(linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5,
-                    pitch_rate=1.0, pitch_min=-0.5236, pitch_max=0.3491,
+                    pitch_rate=1.0, pitch_min=-0.4363, pitch_max=0.4887,
                     key_timeout=0.5, mode='hold')
     t = 0.0
     s.compute(t)
@@ -251,7 +251,7 @@ def selftest():
         t += 0.1
         s.press('r', t)
         vx, vy, wz, p = s.compute(t)
-    assert close(p, -0.5236), p
+    assert close(p, -0.4363), p
 
     # C recenters
     s.press('c', t)
@@ -263,7 +263,7 @@ def selftest():
         t += 0.1
         s.press('f', t)
         vx, vy, wz, p = s.compute(t)
-    assert close(p, 0.3491), p
+    assert close(p, 0.4887), p
     t += 0.6
     s.compute(t)
 
@@ -274,7 +274,7 @@ def selftest():
     s.press(' ', t)
     vx, vy, wz, p = s.compute(t)
     assert close(vx, 0.0) and close(vy, 0.0) and close(wz, 0.0), (vx, vy, wz)
-    assert close(p, 0.3491), p
+    assert close(p, 0.4887), p
 
     # T scales linear_speed x1.1 and yaw_rate proportionally
     s.press('t', t)
@@ -338,7 +338,7 @@ def build_argparser():
 
 
 DEFAULTS = dict(linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5, pitch_rate=1.0,
-                pitch_min=-0.5236, pitch_max=0.3491, key_timeout=0.5, mode='hold', rate=30.0)
+                pitch_min=-0.4363, pitch_max=0.4887, key_timeout=0.5, mode='hold', rate=30.0)
 
 
 class TeleopNode(Node):

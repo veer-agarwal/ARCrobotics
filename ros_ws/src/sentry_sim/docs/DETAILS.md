@@ -123,7 +123,7 @@ let go. In **latch** mode a key press toggles that movement on and off (for SSH 
 autorepeat); `Space` clears everything. Hold mode feels smoother with a faster autorepeat:
 `xset r rate 200 30`.
 
-Gimbal pitch by hand (radians, URDF convention: positive = nose down, range -0.5236 .. 0.3491):
+Gimbal pitch by hand (radians, URDF convention: positive = nose down, range -0.4363 .. 0.4887):
 
 ```bash
 ros2 topic pub -1 /gimbal/pitch_cmd std_msgs/msg/Float64 "{data: -0.3}"   # 17 deg up
@@ -152,7 +152,7 @@ to the launch to bag the run.
 | `/cmd_vel` | geometry_msgs/Twist | ROS only | body frame: linear.x forward, linear.y left, angular.z yaw. Consumed by `swerve_controller` only, not bridged |
 | `/swerve/<m>/steer_vel` | std_msgs/Float64 | ROS -> GZ | steer joint rate, rad/s, `m` in fl fr rl rr (JointController velocity mode) |
 | `/swerve/<m>/wheel` | std_msgs/Float64 | ROS -> GZ | wheel angular velocity, rad/s |
-| `/gimbal/pitch_cmd` | std_msgs/Float64 | ROS -> GZ | pitch target, rad; publishers clamp to [-0.5236, 0.3491] |
+| `/gimbal/pitch_cmd` | std_msgs/Float64 | ROS -> GZ | pitch target, rad; publishers clamp to [-0.4363, 0.4887] |
 | `/joint_states` | sensor_msgs/JointState | GZ -> ROS | 4 steer + 4 wheel + pitch, ~100 Hz |
 | `/odom` | nav_msgs/Odometry | GZ -> ROS | ground truth, frame `odom`, child `base_footprint`, 50 Hz |
 | `/tf` | tf2_msgs/TFMessage | GZ -> ROS | `odom -> base_footprint`; the rest comes from robot_state_publisher |
@@ -278,7 +278,7 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
 - Joint effort limits (4 N*m wheel, 2 N*m steer, 3 N*m pitch) are in the URDF; DART applies them to
   the velocity and position commands, so wall pushes and bump climbing are bounded by motor torque
   and tyre friction rather than being kinematic.
-- Pitch limits (-30 deg up, +20 deg down) are placeholders until confirmed on the robot.
+- Pitch limits (25 deg up, 28 deg down) come from the Type C firmware software limits (robot_sentry.h); the physical hard stops may differ slightly.
 
 ## Robot model (from CAD, 2026-09-25)
 
@@ -292,7 +292,7 @@ Robot frame: origin on the ground under the yaw axis, +X forward, +Y left, +Z up
 | yaw ring | r 0.155 m, z 0.27..0.38 |
 | turret side posts | x -0.10..0.06, y ±0.072, z 0.21..0.51 |
 | pitch axis | along Y through (0, *, 0.482) |
-| pitch limits | -20 deg (down) .. +30 deg (up)  **placeholder, confirm on robot** |
+| pitch limits | 28 deg down .. 25 deg up (Type C firmware `PITCH_MIN_ANGLE` / `PITCH_MAX_ANGLE`, robot_sentry.h) |
 | Odin1 (IMU datum) | (0.0123, 0.1636, 0.5099) on turret_link, from shanghai_sentry.yaml |
 
 The Odin1 adapter bolts to the left turret side post (the yaw frame). It turns with yaw and
