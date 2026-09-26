@@ -11,9 +11,17 @@ Examples
   ros2 launch sentry_sim sim.launch.py record:=true bag_dir:=/data/run1  # rosbag of the contract topics
   ros2 launch sentry_sim sim.launch.py foxglove:=true                    # foxglove_bridge on ws://localhost:8765
   ros2 launch sentry_sim sim.launch.py kill_stale:=false                 # do not pkill old gz sim / bridges
+  ros2 launch sentry_sim sim.launch.py drive:=mecanum                    # mecanum wheels (spawns the SDF from build_model.py)
+  ros2 launch sentry_sim sim.launch.py drive:=xdrive                     # 4 omni wheels, axles toward the centre
 
 Launch arguments
   world       arc_arena | test_arena                       (arc_arena)
+  drive       swerve | mecanum | xdrive                    (swerve)  passed to the xacro, swerve_controller and
+                                                                    wheel_odometry. For mecanum/xdrive the model
+                                                                    spawned into Gazebo is the SDF written by
+                                                                    scripts/build_model.py (-file), so the mecanum
+                                                                    roller friction directions are fixed in the
+                                                                    body frame; swerve spawns from -topic robot_description.
   start       red | blue | custom                          (red)   red: x=-5.25 y=3.0 yaw=0
                                                                    blue: x=5.25 y=-3.0 yaw=3.14159
   x y yaw     spawn pose, used only when start:=custom     (red pose)
@@ -35,7 +43,7 @@ import os
 import subprocess
 import time
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
                             LogInfo, OpaqueFunction, SetEnvironmentVariable, TimerAction)
@@ -91,13 +99,48 @@ def _pgrep(pattern):
         return []
 
 
+def _find_build_model(pkg_share):
+    """scripts/build_model.py: installed to lib/sentry_sim; fall back to the source tree next to share/."""
+    candidates = []
+    try:
+        candidates.append(os.path.join(get_package_prefix('sentry_sim'), 'lib', 'sentry_sim', 'build_model.py'))
+    except Exception:
+        pass
+    candidates.append(os.path.join(os.path.dirname(pkg_share), 'scripts', 'build_model.py'))  # share/../scripts
+    candidates.append(os.path.join(pkg_share, '..', '..', '..', 'src', 'sentry_sim', 'scripts', 'build_model.py'))
+    for c in candidates:
+        if os.path.isfile(c):
+            return os.path.abspath(c)
+    raise RuntimeError('build_model.py not found; tried ' + ', '.join(candidates))
+
+
+def _build_model(pkg_share, drive, with_odin1, with_camera):
+    """Run scripts/build_model.py for a non-swerve drive. Returns (sdf_path or None, log messages)."""
+    out_dir = f'/tmp/sentry_model_{os.getpid()}'
+    script = _find_build_model(pkg_share)
+    cmd = ['python3', script, '--drive', drive,
+           '--with-odin1', 'true' if with_odin1 else 'false',
+           '--with-camera', 'true' if with_camera else 'false',
+           '--out-dir', out_dir]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        raise RuntimeError('build_model.py failed (exit {}):\n{}\n{}'.format(
+            res.returncode, res.stdout.strip(), res.stderr.strip()))
+    msgs = ['build_model: ' + line for line in (res.stdout + res.stderr).splitlines() if line.strip()]
+    sdf = os.path.join(out_dir, 'sentry.sdf')
+    return (sdf if os.path.isfile(sdf) else None), msgs
+
+
 def launch_setup(context, *args, **kwargs):
     pkg = get_package_share_directory('sentry_sim')
     lc = {name: LaunchConfiguration(name).perform(context) for name in (
-        'world', 'start', 'x', 'y', 'yaw', 'headless', 'gui', 'rviz', 'with_odin1', 'with_camera',
+        'world', 'drive', 'start', 'x', 'y', 'yaw', 'headless', 'gui', 'rviz', 'with_odin1', 'with_camera',
         'record', 'bag_dir', 'kill_stale', 'foxglove')}
 
     world = lc['world']
+    drive = lc['drive'].strip().lower()
+    if drive not in ('swerve', 'mecanum', 'xdrive'):
+        raise RuntimeError(f"drive:={lc['drive']} must be one of swerve | mecanum | xdrive")
     headless = _as_bool(lc['headless'])
     gui = _as_bool(lc['gui']) and not headless
     rviz = _as_bool(lc['rviz']) and not headless
@@ -163,6 +206,7 @@ def launch_setup(context, *args, **kwargs):
     xacro_file = os.path.join(pkg, 'urdf', 'sentry.urdf.xacro')
     robot_description = ParameterValue(
         Command([FindExecutable(name='xacro'), ' ', xacro_file,
+                 ' drive:=', drive,
                  ' with_odin1:=', 'true' if with_odin1 else 'false',
                  ' with_camera:=', 'true' if with_camera else 'false']),
         value_type=str)
@@ -172,10 +216,24 @@ def launch_setup(context, *args, **kwargs):
                                      'use_sim_time': True}]))
 
     # ---- spawn (delayed so the gz server is up and /robot_description is latched) -----------
+    # swerve: spawn the URDF from /robot_description. mecanum/xdrive: spawn the SDF written by
+    # scripts/build_model.py (body-frame fdir1 for the mecanum rollers); fall back to the URDF if
+    # `gz sdf` was unavailable.
+    spawn_source = ['-topic', 'robot_description']
+    if drive != 'swerve':
+        sdf_path, msgs = _build_model(pkg, drive, with_odin1, with_camera)
+        actions += [LogInfo(msg=m) for m in msgs]
+        if sdf_path:
+            spawn_source = ['-file', sdf_path]
+            actions.append(LogInfo(msg=f'drive={drive}: spawning {sdf_path}'))
+        else:
+            actions.append(LogInfo(msg=f'WARNING: drive={drive} but build_model.py produced no SDF (gz missing?); '
+                                       'spawning the URDF from /robot_description instead. Mecanum roller '
+                                       'friction directions will be WRONG (fdir1 not fixed in the body frame).'))
     actions.append(TimerAction(period=3.0, actions=[
         Node(package='ros_gz_sim', executable='create', name='spawn_sentry', output='screen',
-             arguments=['-topic', 'robot_description', '-name', 'sentry',
-                        '-x', x, '-y', y, '-z', '0.05', '-Y', yaw]),
+             arguments=spawn_source + ['-name', 'sentry',
+                                       '-x', x, '-y', y, '-z', '0.05', '-Y', yaw]),
     ]))
 
     # ---- ROS <-> GZ bridge ------------------------------------------------------------------
@@ -187,10 +245,10 @@ def launch_setup(context, *args, **kwargs):
     # ---- controllers ------------------------------------------------------------------------
     actions.append(Node(package='sentry_sim', executable='swerve_controller.py',
                         name='swerve_controller', output='screen',
-                        parameters=[dict(SWERVE_PARAMS, use_sim_time=True)]))
+                        parameters=[dict(SWERVE_PARAMS, drive=drive, use_sim_time=True)]))
     actions.append(Node(package='sentry_sim', executable='wheel_odometry.py',
                         name='wheel_odometry', output='screen',
-                        parameters=[dict(WHEEL_ODOM_PARAMS, use_sim_time=True)]))
+                        parameters=[dict(WHEEL_ODOM_PARAMS, drive=drive, use_sim_time=True)]))
 
     # ---- visualisation / tooling ------------------------------------------------------------
     if rviz:
@@ -209,7 +267,7 @@ def launch_setup(context, *args, **kwargs):
         actions.append(ExecuteProcess(cmd=['ros2', 'bag', 'record', '-o', bag_dir] + topics,
                                       output='screen'))
 
-    actions.append(LogInfo(msg=f'sentry_sim: world={world} start={start} pose=({x}, {y}, {yaw}) '
+    actions.append(LogInfo(msg=f'sentry_sim: world={world} drive={drive} start={start} pose=({x}, {y}, {yaw}) '
                                f'headless={headless} gui={gui} rviz={rviz} odin1={with_odin1} '
                                f'camera={with_camera} record={record} foxglove={foxglove}'))
     return actions
@@ -224,6 +282,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('world', default_value='arc_arena',
                               description='arc_arena | test_arena'),
+        DeclareLaunchArgument('drive', default_value='swerve',
+                              description='swerve | mecanum | xdrive'),
         DeclareLaunchArgument('start', default_value='red',
                               description='red | blue | custom (custom uses x y yaw)'),
         DeclareLaunchArgument('x', default_value=str(red_x), description='spawn x (m), start:=custom'),
