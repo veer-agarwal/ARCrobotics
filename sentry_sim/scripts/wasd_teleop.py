@@ -7,13 +7,15 @@ Publishes
 
 Key map
     W / S        forward / back            (linear.x  + / -)
-    A / D        strafe left / right       (linear.y  + / -)
-    Q / E        yaw left / right          (angular.z + / -)
+    A / D        turn (yaw) left / right   (angular.z + / -)
+    Q / E        strafe left / right       (linear.y  + / -)
     R / F        gimbal pitch UP / DOWN    (R decreases the value, F increases it)
     Shift+key    boost (uppercase W A S D Q E)  x boost_factor
     Space        stop everything (zero twist, hold pitch; clears latches)
     T / G        linear_speed x1.1 / /1.1, clamped [0.1, 3.0]; yaw_rate scales with it
     C            center gimbal (pitch 0)
+    V            cycle the Gazebo camera: third-person chase -> first-person (robot camera
+                 window) -> free camera -> ... (scripts/chase_cam.py --cycle)
     Esc / Ctrl-C quit (publishes a zero Twist first)
 
 Modes
@@ -25,14 +27,16 @@ Modes
 
 Parameters (ROS params and/or CLI flags; CLI wins):
     linear_speed 1.0  boost_factor 2.0  yaw_rate 1.5  pitch_rate 1.0
-    pitch_min -0.5236  pitch_max 0.3491  key_timeout 0.5  mode hold|latch  rate 30
+    pitch_min -0.4363  pitch_max 0.4887  key_timeout 0.5  mode hold|latch  rate 30
 
 `--selftest` runs the pure key-handling logic through a scripted key sequence
 and needs neither a tty nor ROS.
 """
 import argparse
 import math
+import os
 import select
+import subprocess
 import sys
 import time
 
@@ -52,19 +56,34 @@ CTRL_C = '\x03'
 
 KEYMAP_TEXT = """
 Sentry WASD teleop
-  W/S  forward/back      A/D  strafe left/right    Q/E  yaw left/right
+  W/S  forward/back      A/D  turn left/right      Q/E  strafe left/right
   R/F  gimbal up/down    C    center gimbal        Shift+key = boost
-  T/G  speed x1.1 / /1.1 Space = stop              Esc or Ctrl-C = quit
+  T/G  speed x1.1 / /1.1 Space = stop              V = cycle camera (third/first/free)
+  Esc or Ctrl-C = quit
 """
+
+
+def _cycle_chase_cam():
+    """Run scripts/chase_cam.py --cycle in the background (third -> first -> free -> third)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(here, 'chase_cam.py')
+    if not os.path.isfile(script):
+        sys.stdout.write('\r\nchase_cam.py not found next to this script\r\n')
+        return
+    try:
+        subprocess.Popen([sys.executable, script, '--cycle', '--retries', '1'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        sys.stdout.write(f'\r\ncamera cycle failed: {e}\r\n')
 
 # key (lowercase) -> (vx, vy, wz) unit contribution
 MOVE_KEYS = {
     'w': (1.0, 0.0, 0.0),
     's': (-1.0, 0.0, 0.0),
-    'a': (0.0, 1.0, 0.0),
-    'd': (0.0, -1.0, 0.0),
-    'q': (0.0, 0.0, 1.0),
-    'e': (0.0, 0.0, -1.0),
+    'a': (0.0, 0.0, 1.0),    # turn left  (yaw +)
+    'd': (0.0, 0.0, -1.0),   # turn right (yaw -)
+    'q': (0.0, 1.0, 0.0),    # strafe left  (+y)
+    'e': (0.0, -1.0, 0.0),   # strafe right (-y)
 }
 PITCH_KEYS = {'r': -1.0, 'f': 1.0}   # R = nose up = decrease value (URDF: + is nose down)
 
@@ -73,7 +92,7 @@ class TeleopState:
     """Pure key-handling logic, no ROS, no terminal. Time is passed in explicitly."""
 
     def __init__(self, linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5,
-                 pitch_rate=1.0, pitch_min=-0.5236, pitch_max=0.3491,
+                 pitch_rate=1.0, pitch_min=-0.4363, pitch_max=0.4887,
                  key_timeout=0.5, mode='hold'):
         if mode not in ('hold', 'latch'):
             raise ValueError("mode must be 'hold' or 'latch'")
@@ -90,6 +109,7 @@ class TeleopState:
 
         self.pitch = 0.0
         self.quit = False
+        self.cycle_camera = False
         # per-key last_seen timestamps (movement + pitch), and boost flag per key
         self.last_seen = {}
         self.boost = {}
@@ -135,6 +155,9 @@ class TeleopState:
             self.pitch = 0.0
             self.last_seen.pop('r', None)
             self.last_seen.pop('f', None)
+            return
+        if low == 'v':
+            self.cycle_camera = True   # handled by the node (needs gz on PATH), not by the pure logic
             return
         if low in MOVE_KEYS:
             boosted = key.isupper()
@@ -207,7 +230,7 @@ def selftest():
         return abs(a - b) < eps
 
     s = TeleopState(linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5,
-                    pitch_rate=1.0, pitch_min=-0.5236, pitch_max=0.3491,
+                    pitch_rate=1.0, pitch_min=-0.4363, pitch_max=0.4887,
                     key_timeout=0.5, mode='hold')
     t = 0.0
     s.compute(t)
@@ -217,10 +240,10 @@ def selftest():
     vx, vy, wz, p = s.compute(t)
     assert close(vx, 1.0) and close(vy, 0.0) and close(wz, 0.0), (vx, vy, wz)
 
-    # W + A -> diagonal
-    s.press('a', t)
+    # W + Q -> forward + strafe left (diagonal)
+    s.press('q', t)
     vx, vy, wz, p = s.compute(t)
-    assert close(vx, 1.0) and close(vy, 1.0), (vx, vy)
+    assert close(vx, 1.0) and close(vy, 1.0) and close(wz, 0.0), (vx, vy, wz)
 
     # uppercase W -> boost
     s.press('W', t)
@@ -232,12 +255,23 @@ def selftest():
     vx, vy, wz, p = s.compute(t)
     assert close(vx, 0.0) and close(vy, 0.0) and close(wz, 0.0), (vx, vy, wz)
 
-    # Q -> yaw left
-    s.press('q', t)
+    # A -> turn left (yaw +), no translation
+    s.press('a', t)
     vx, vy, wz, p = s.compute(t)
-    assert close(wz, 1.5), wz
+    assert close(wz, 1.5) and close(vx, 0.0) and close(vy, 0.0), (vx, vy, wz)
     t += 0.6
     s.compute(t)
+    # D -> turn right, E -> strafe right
+    s.press('d', t)
+    s.press('e', t)
+    vx, vy, wz, p = s.compute(t)
+    assert close(wz, -1.5) and close(vy, -1.0) and close(vx, 0.0), (vx, vy, wz)
+    t += 0.6
+    s.compute(t)
+    # V flags a camera cycle for the node, no motion
+    s.press('v', t)
+    assert s.cycle_camera
+    s.cycle_camera = False
 
     # R lowers pitch (nose up = negative), integrates at pitch_rate
     s.press('r', t)
@@ -251,7 +285,7 @@ def selftest():
         t += 0.1
         s.press('r', t)
         vx, vy, wz, p = s.compute(t)
-    assert close(p, -0.5236), p
+    assert close(p, -0.4363), p
 
     # C recenters
     s.press('c', t)
@@ -263,7 +297,7 @@ def selftest():
         t += 0.1
         s.press('f', t)
         vx, vy, wz, p = s.compute(t)
-    assert close(p, 0.3491), p
+    assert close(p, 0.4887), p
     t += 0.6
     s.compute(t)
 
@@ -274,7 +308,7 @@ def selftest():
     s.press(' ', t)
     vx, vy, wz, p = s.compute(t)
     assert close(vx, 0.0) and close(vy, 0.0) and close(wz, 0.0), (vx, vy, wz)
-    assert close(p, 0.3491), p
+    assert close(p, 0.4887), p
 
     # T scales linear_speed x1.1 and yaw_rate proportionally
     s.press('t', t)
@@ -303,8 +337,8 @@ def selftest():
     l.press('w', 5.0)                # toggle off
     vx, vy, wz, p = l.compute(5.0)
     assert close(vx, 0.0), vx
-    l.press('A', 5.0)
-    l.press('q', 5.0)
+    l.press('Q', 5.0)                # boosted strafe left
+    l.press('a', 5.0)                # turn left
     vx, vy, wz, p = l.compute(6.0)
     assert close(vy, 2.0) and close(wz, 1.5), (vy, wz)
     l.press(' ', 6.0)
@@ -338,7 +372,7 @@ def build_argparser():
 
 
 DEFAULTS = dict(linear_speed=1.0, boost_factor=2.0, yaw_rate=1.5, pitch_rate=1.0,
-                pitch_min=-0.5236, pitch_max=0.3491, key_timeout=0.5, mode='hold', rate=30.0)
+                pitch_min=-0.4363, pitch_max=0.4887, key_timeout=0.5, mode='hold', rate=30.0)
 
 
 class TeleopNode(Node):
@@ -369,7 +403,6 @@ class TeleopNode(Node):
 
 def read_keys(fd, timeout):
     """Return list of key strings available on fd within timeout (non-blocking)."""
-    import os
     r, _, _ = select.select([fd], [], [], timeout)
     if not r:
         return []
@@ -432,6 +465,9 @@ def main(argv=None):
             wait = max(0.0, next_t - now)
             for k in read_keys(fd, wait):
                 st.press(k, time.monotonic())
+            if st.cycle_camera:
+                st.cycle_camera = False
+                _cycle_chase_cam()
             now = time.monotonic()
             if now >= next_t:
                 next_t += period

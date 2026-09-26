@@ -55,7 +55,7 @@ STEER_TORQUE, STEER_MAX_RATE = 2.0, 12.0
 WHEEL_TORQUE, WHEEL_MAX_RATE, WHEEL_DEADBAND = 4.0, 50.0, 0.3
 STEER_TOL = 0.35
 PITCH_EFFORT = 3.0
-PITCH_LOWER, PITCH_UPPER = -0.5236, 0.3491
+PITCH_LOWER, PITCH_UPPER = -0.4363, 0.4887
 CTRL_RATE = 100.0
 WHEEL_CONTACT_K, WHEEL_CONTACT_D = 5.0e4, 1.0e3   # N/m, N*s/m spring-damper tyre contact (PyBullet only)
 DT = 1.0 / 1000.0                 # physics step
@@ -486,7 +486,7 @@ def scenario_pitch(sim):
         sim.run((0, 0, 0), 1.5, f'pitch -> {tgt:+.3f}', on_step)
         errs[tgt] = sim.robot.pitch_angle() - tgt
     ok = all(abs(e) < math.radians(1) for e in errs.values()) and worst_over < math.radians(1)
-    report('pitch hold -30/+20/0 deg', ok,
+    report('pitch hold -25/+28/0 deg', ok,
            ' '.join(f'{deg(t):+.0f}deg:err={deg(e):+.2f}' for t, e in errs.items()) + f' overshoot={deg(worst_over):.2f}deg')
     sim.robot.pitch_target = 0.0
 

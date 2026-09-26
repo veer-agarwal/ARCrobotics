@@ -15,9 +15,17 @@ Masses, dimensions and sensor mount come from the team Onshape CAD and
 
 ```
 sentry_sim/
-  urdf/sentry.urdf.xacro          robot: chassis block + turret + pitch joint + 4 swerve modules (+ Odin1, + camera)
+  urdf/sentry.urdf.xacro          robot: chassis block + turret + pitch joint + 4 wheel modules (swerve | mecanum | xdrive) (+ Odin1, + camera)
   urdf/sentry_dims.xacro          every dimension, mass, motor limit and PID gain (from the CAD). Edit numbers here.
   urdf/odin1.urdf.xacro           Odin1 macro: box body, `lidar` + `imu` frames, gpu_lidar + imu sensors
+  urdf/sentry_visuals.xacro       GENERATED (scripts/gen_visuals.py): CAD part visuals for turret_link / pitch_link
+  meshes/wheels/                  procedural drivetrain meshes (scripts/gen_wheel_meshes.py)
+  meshes/cad/                     Onshape CAD export: manifest.json + parts/*.stl|glb (scripts/import_cad_meshes.py)
+  scripts/import_cad_meshes.py    unpack sentry_cad_meshes*.zip into meshes/cad/, optional glb -> STL, run gen_visuals
+  scripts/gen_visuals.py          manifest -> urdf/sentry_visuals.xacro (--check: robot-frame bboxes; --selftest)
+  scripts/gen_wheel_meshes.py     procedural swerve / mecanum / omni wheel STLs -> meshes/wheels/ (needs trimesh)
+  scripts/build_model.py          xacro -> URDF -> `gz sdf -p` SDF, body-frame fdir1 for mecanum (used by the launch)
+  scripts/chase_cam.py            Gazebo GUI camera modes: third-person follow / first-person (rqt) / free (V in teleop)
   worlds/arc_arena.sdf            12 x 8 m ARC 3v3-style field (ramps + railed high ground, bumpy road)
   worlds/test_arena.sdf           simple rectangular room with ramps and boxes
   worlds/make_arena.py            generates arc_arena.sdf (edit + rerun instead of hand-editing the sdf)
@@ -38,9 +46,10 @@ sentry_sim/
 
 ```bash
 sudo apt install ros-humble-ros-gzharmonic ros-humble-xacro ros-humble-robot-state-publisher \
-                 ros-humble-rviz2 ros-humble-tf2-tools
+                 ros-humble-rviz2 ros-humble-tf2-tools ros-humble-rqt-image-view
 sudo apt install ros-humble-foxglove-bridge      # optional, foxglove:=true
 pip install pybullet xacro                       # only for the offline tests
+pip install trimesh                              # only for import_cad_meshes.py --to-stl / gen_wheel_meshes.py
 
 mkdir -p ~/arc/sentry_ws/src && cd ~/arc/sentry_ws/src
 # put this folder here (git clone, or copy sentry_sim/)
@@ -65,17 +74,20 @@ ros2 launch sentry_sim sim.launch.py with_camera:=true foxglove:=true
 | arg | default | meaning |
 |---|---|---|
 | `world` | `arc_arena` | `arc_arena` or `test_arena` (worlds/<name>.sdf) |
+| `drive` | `swerve` | `swerve`, `mecanum` or `xdrive`; passed to the xacro, `swerve_controller`, `wheel_odometry` (and `build_model.py` for the non-swerve SDF). See Drivetrains |
 | `start` | `red` | `red`, `blue` or `custom` (custom uses `x y yaw`) |
 | `x`, `y`, `yaw` | red start pose | spawn pose (m, m, rad) when `start:=custom` |
 | `headless` | `false` | gz server only with headless rendering; implies `gui:=false rviz:=false` |
 | `gui` | `!headless` | run the Gazebo GUI |
 | `rviz` | `true` | run rviz2 with `rviz/sentry.rviz` |
 | `with_odin1` | `true` | include the simulated Odin1 (lidar + imu) |
-| `with_camera` | `false` | add a 640 x 480 RGB camera on the pitch link (`/camera/image`) |
+| `with_camera` | `auto` | add a 640 x 480 RGB camera on the pitch link (`/camera/image`); `auto` = on when the GUI runs, off when headless / `gui:=false`; `true` / `false` force it |
 | `record` | `false` | `ros2 bag record` the contract topics |
 | `bag_dir` | timestamped dir | bag output directory |
 | `kill_stale` | `true` | `pkill` leftover `gz sim` / `parameter_bridge` before starting |
+| `chase` | `true` | start in the third-person chase camera in the Gazebo GUI (`scripts/chase_cam.py`, uses the GUI `/gui/follow` services; offset -2.5 m behind, 1.2 m up in the robot frame). `V` in the teleop cycles third -> first -> free (see below) |
 | `foxglove` | `false` | run `foxglove_bridge` (port 8765) for a browser dashboard |
+| `cad_visuals` | `auto` | `auto` (CAD meshes iff `<share>/meshes/cad/manifest.json` exists), `true` or `false` (box model). See Realistic robot model |
 
 On the AGX Orin use `headless:=true`; the point cloud still renders through ogre2 (EGL). If the
 real-time factor drops below 1, set `max_step_size` to 0.002 in the world file.
@@ -108,14 +120,27 @@ ros2 run sentry_sim wasd_teleop.py --ros-args -p linear_speed:=1.5 -p yaw_rate:=
 | key | action |
 |---|---|
 | `W` / `S` | forward / back |
-| `A` / `D` | strafe left / right |
-| `Q` / `E` | yaw left / right (whole body turns) |
+| `A` / `D` | turn (yaw) left / right (whole body turns) |
+| `Q` / `E` | strafe left / right |
 | `R` / `F` | gimbal pitch up / down |
 | `Shift` + key | boost (x `boost_factor`, default 2) |
 | `Space` | stop everything (zero twist, hold pitch, clear latches) |
 | `T` / `G` | speed + / - |
 | `C` | center gimbal (pitch 0) |
+| `V` | cycle the Gazebo camera: third-person chase -> first-person -> free (`scripts/chase_cam.py --cycle`) |
 | `Esc` | quit (publishes a zero twist first) |
+
+Camera modes (`scripts/chase_cam.py`, state in `/tmp/sentry_chase_cam`: mode name, plus the rqt PID in first mode):
+
+| mode | what it does |
+|---|---|
+| `third` | GUI follows `sentry` at offset (-2.5, 0, 1.2) m in the robot frame (`/gui/follow` + `/gui/follow/offset`). Default at launch |
+| `first` | follow off, then `ros2 run rqt_image_view rqt_image_view /camera/image` is opened as a detached child (a first-person window from the robot camera). Leaving the mode kills it. Needs the camera, hence `with_camera` defaults to on with the GUI |
+| `free` | follow off, no window |
+
+`chase_cam.py --mode third|first|free`, `--cycle`, `--toggle` (third <-> free) and `--off` all work from a shell.
+`--gz-track` makes first mode try the gz-sim 8 `/gui/track` service (`gz.msgs.CameraTrack`, FOLLOW_LOOK_AT
+from a point on the turret) before falling back to rqt; the message fields are unverified so it is off by default.
 
 Modes: in **hold** mode a movement key is active while it keeps arriving through keyboard
 autorepeat and is released `key_timeout` (0.5 s) after the last repeat, so the robot stops when you
@@ -123,7 +148,7 @@ let go. In **latch** mode a key press toggles that movement on and off (for SSH 
 autorepeat); `Space` clears everything. Hold mode feels smoother with a faster autorepeat:
 `xset r rate 200 30`.
 
-Gimbal pitch by hand (radians, URDF convention: positive = nose down, range -0.5236 .. 0.3491):
+Gimbal pitch by hand (radians, URDF convention: positive = nose down, range -0.4363 .. 0.4887):
 
 ```bash
 ros2 topic pub -1 /gimbal/pitch_cmd std_msgs/msg/Float64 "{data: -0.3}"   # 17 deg up
@@ -150,18 +175,18 @@ to the launch to bag the run.
 | ROS topic | type | direction | notes |
 |---|---|---|---|
 | `/cmd_vel` | geometry_msgs/Twist | ROS only | body frame: linear.x forward, linear.y left, angular.z yaw. Consumed by `swerve_controller` only, not bridged |
-| `/swerve/<m>/steer_vel` | std_msgs/Float64 | ROS -> GZ | steer joint rate, rad/s, `m` in fl fr rl rr (JointController velocity mode) |
+| `/swerve/<m>/steer_vel` | std_msgs/Float64 | ROS -> GZ | steer joint rate, rad/s, `m` in fl fr rl rr (JointController velocity mode; swerve only) |
 | `/swerve/<m>/wheel` | std_msgs/Float64 | ROS -> GZ | wheel angular velocity, rad/s |
-| `/gimbal/pitch_cmd` | std_msgs/Float64 | ROS -> GZ | pitch target, rad; publishers clamp to [-0.5236, 0.3491] |
-| `/joint_states` | sensor_msgs/JointState | GZ -> ROS | 4 steer + 4 wheel + pitch, ~100 Hz |
+| `/gimbal/pitch_cmd` | std_msgs/Float64 | ROS -> GZ | pitch target, rad; publishers clamp to [-0.4363, 0.4887] |
+| `/joint_states` | sensor_msgs/JointState | GZ -> ROS | 4 steer (swerve only) + 4 wheel + pitch, ~100 Hz |
 | `/odom` | nav_msgs/Odometry | GZ -> ROS | ground truth, frame `odom`, child `base_footprint`, 50 Hz |
 | `/tf` | tf2_msgs/TFMessage | GZ -> ROS | `odom -> base_footprint`; the rest comes from robot_state_publisher |
-| `/wheel_odom` | nav_msgs/Odometry | ROS only | swerve forward kinematics from `/joint_states` (`wheel_odometry.py`) |
+| `/wheel_odom` | nav_msgs/Odometry | ROS only | forward kinematics from `/joint_states` (`wheel_odometry.py`, per drivetrain) |
 | `/odom_error` | std_msgs/Float64 | ROS only | planar distance `/wheel_odom` vs `/odom`, m |
 | `/swerve/state` | std_msgs/Float64MultiArray | ROS only | [steer fl fr rl rr, wheel target fl..rr, wheel actual fl..rr] |
 | `/odin1/points` | sensor_msgs/PointCloud2 | GZ -> ROS | frame `lidar`, 240 x 180, 15 Hz (gz topic `/odin1/lidar/points`) |
 | `/odin1/imu` | sensor_msgs/Imu | GZ -> ROS | frame `imu`, 200 Hz |
-| `/camera/image`, `/camera/camera_info` | Image, CameraInfo | GZ -> ROS | only with `with_camera:=true` |
+| `/camera/image`, `/camera/camera_info` | Image, CameraInfo | GZ -> ROS | only when the camera is on (`with_camera`: auto = with the GUI) |
 | `/clock` | rosgraph_msgs/Clock | GZ -> ROS | everything runs with `use_sim_time` |
 
 Frames: `odom -> base_footprint -> turret_link -> pitch_link` and
@@ -203,7 +228,7 @@ What is physically simulated and roughly right:
 - 100 Hz control loop with 20 ms command latency, 0.3 rad/s wheel deadband, wheel speed scaled by
   cos(steer error) while a module re-steers, 0.5 s command timeout to zero
 - pitch joint: force-mode PID (Kp 15, Ki 2, Kd 1, output clamped to 3 N*m) holding against gravity,
-  limits -30 deg (up) / +20 deg (down)
+  limits 25 deg up / 28 deg down (Type C firmware)
 
 What is not modelled:
 
@@ -213,7 +238,7 @@ What is not modelled:
 - chassis and turret are one rigid body (no yaw joint, no chassis yaw tracking)
 - the lidar sees the robot's own barrel and Odin1 adapter when the gimbal is pointed into its field
   of view, as on the real robot
-- everything is boxes and cylinders
+- collisions are boxes and cylinders (visuals can be the CAD and wheel meshes; physics does not see them)
 
 ## Diagnostics
 
@@ -259,7 +284,7 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
    shows `frame_id: lidar`, width 240, height 180.
 4. `ros2 run tf2_tools view_frames`: `odom -> base_footprint -> turret_link -> pitch_link`,
    `turret_link -> odin1_link -> lidar, imu`.
-5. WASD: W drives forward, A strafes left, Q turns left (counter-clockwise), R tilts the gimbal up.
+5. WASD: W drives forward, A turns left (counter-clockwise), Q strafes left, R tilts the gimbal up.
    Releasing a key stops the robot within about 0.5 s. Strafing from rest re-steers the modules first.
 6. Drive up a ramp onto the high ground, into a rail (blocked, no tipping), over the bumpy road at
    1 m/s (crosses) and into a wall at speed (stops, no flip).
@@ -269,7 +294,7 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
 
 ## Known simplifications
 
-- Everything is boxes and cylinders. No suspension.
+- Collisions are boxes and cylinders (visuals can be the CAD meshes, see below). No suspension.
 - Chassis + turret are one rigid body; the chassis does not rotate under the turret.
 - Bumpy-road pipe size (3 cm), high-ground size, ramp angles and rail height in `arc_arena.sdf` are
   estimates; the ARCC 2026 Events Manual only gives the 12 x 8 m field size. Rails run along every
@@ -278,7 +303,7 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
 - Joint effort limits (4 N*m wheel, 2 N*m steer, 3 N*m pitch) are in the URDF; DART applies them to
   the velocity and position commands, so wall pushes and bump climbing are bounded by motor torque
   and tyre friction rather than being kinematic.
-- Pitch limits (-30 deg up, +20 deg down) are placeholders until confirmed on the robot.
+- Pitch limits (25 deg up, 28 deg down) come from the Type C firmware software limits (robot_sentry.h); the physical hard stops may differ slightly.
 
 ## Robot model (from CAD, 2026-09-25)
 
@@ -292,11 +317,53 @@ Robot frame: origin on the ground under the yaw axis, +X forward, +Y left, +Z up
 | yaw ring | r 0.155 m, z 0.27..0.38 |
 | turret side posts | x -0.10..0.06, y ±0.072, z 0.21..0.51 |
 | pitch axis | along Y through (0, *, 0.482) |
-| pitch limits | -20 deg (down) .. +30 deg (up)  **placeholder, confirm on robot** |
+| pitch limits | 28 deg down .. 25 deg up (Type C firmware `PITCH_MIN_ANGLE` / `PITCH_MAX_ANGLE`, robot_sentry.h) |
 | Odin1 (IMU datum) | (0.0123, 0.1636, 0.5099) on turret_link, from shanghai_sentry.yaml |
 
 The Odin1 adapter bolts to the left turret side post (the yaw frame). It turns with yaw and
 does **not** move with pitch.
+
+## Realistic robot model (CAD meshes)
+
+`launch cad_visuals:=auto|true|false` (default auto). With the meshes present, turret_link and pitch_link draw
+the real Onshape parts; otherwise (or with `false`) the box/cylinder visuals in `sentry.urdf.xacro` are used.
+Collisions, inertials, joints and plugins are identical in both cases, so nothing physical changes.
+
+Workflow:
+
+1. Export from Onshape through its API: `sentry_cad_meshes.zip` = `manifest.json` + `parts/pNNN.glb`
+   (binary glTF, metres, each part in its own part-studio frame; one file per unique part, reused by every
+   occurrence of that part).
+2. `python3 scripts/import_cad_meshes.py [--zip PATH] [--to-stl] [--decimate 0.5]`: wipes `meshes/cad/`,
+   unpacks the zip there, optionally converts every glb to binary STL with `trimesh` (rewriting the manifest
+   `file` fields; decimation is skipped silently when `fast_simplification` is missing), then runs
+   `scripts/gen_visuals.py`, which writes `urdf/sentry_visuals.xacro`. Without a manifest it writes a stub
+   with empty macros, so the include in `sentry.urdf.xacro` is always valid.
+3. `colcon build` (or `--symlink-install`) so `share/sentry_sim/meshes/cad/` exists; the launch resolves
+   `auto` to true iff `<share>/meshes/cad/manifest.json` exists (xacro cannot stat files) and passes
+   `cad_visuals:=true|false` to the xacro, which only understands those two values.
+
+Frame math (`gen_visuals.py`): the manifest gives, per occurrence, `transform` T (row-major 4x4, part frame to
+CAD assembly frame) and `frames.cad_to_robot_translation` c (robot = CAD + c, no rotation). The robot origin is
+turret_link's origin; pitch_link's origin is `frames.pitch_link_origin_robot` = (0, 0, 0.482) with identity
+rotation at pitch 0. So a visual in link L has
+
+    xyz = T[0:3, 3] + c - origin_L          (origin_L = 0 for turret_link, (0, 0, 0.482) for pitch_link)
+    rpy = fixed-axis roll/pitch/yaw of T[0:3, 0:3]   (URDF: R = Rz(yaw) Ry(pitch) Rx(roll), atan2 extraction with
+                                                      the gimbal-lock guard; round trip self-tested to 1e-9)
+
+Example: translation (0.1, -0.5, 0.3) with c = (0.017, 0.482, 0.208) gives xyz (0.117, -0.018, 0.508) on
+turret_link and (0.117, -0.018, 0.026) on pitch_link. `gen_visuals.py --check` prints the per-link bounding box
+in the robot frame (expect turret roughly x,y -0.3..0.3, z 0..0.6; pitch parts around z 0.44..0.55).
+
+Visuals are emitted as the xacro macros `cad_visuals_turret` / `cad_visuals_pitch` (a URDF `<visual>` must sit
+inside its `<link>`, so the link calls the macro) with `<mesh filename="package://sentry_sim/meshes/cad/...">`.
+Gazebo resolves `package://` through `GZ_SIM_RESOURCE_PATH`, which the launch extends with the parent of the
+share dir (it looks for `sentry_sim/meshes/...` under each entry); RViz resolves it through the ament index.
+Both load STL and glb, but STL is the safer default (every Gazebo / RViz / assimp build reads binary STL; glTF
+support depends on the assimp version), hence `--to-stl`. Mecanum / xdrive spawn the SDF from
+`scripts/build_model.py`; the launch forwards `cad_visuals` to it (`--cad-visuals`), so that SDF carries the same
+visuals as the URDF (`gz sdf -p` keeps the `package://` URIs).
 
 ## Odin1 (for the sensor side)
 

@@ -27,6 +27,11 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
     (+/-0.18, +/-0.18, 0.065), 4 JointControllers on swerve/<m>/wheel, anisotropic tyre friction
     (fdir1 present, mu1 < mu2); xdrive wheel yaw puts the rolling axis on the CCW tangent (-py, px)/|p|
   * mecanum / xdrive kinematics unit tests (wheel_dirs / fixed_wheel_targets / fixed_wheel_fk)
+  * v0.5 CAD visuals: scripts/gen_visuals.py rpy <-> matrix round trip < 1e-9; gen_visuals.py run on a synthetic
+    manifest (one turret part with an identity rotation, one pitch part yawed 90 deg) gives a parseable xacro whose
+    visual origins match hand-computed values (turret xyz 0.117 -0.018 0.508, pitch z 0.026); the stub path (no
+    manifest) yields empty macros; the URDF renders with cad_visuals:=true for all three drives with the box
+    visuals of turret_link / pitch_link replaced by the mesh visuals and the collisions / joints unchanged
   * if `gz` is on PATH: `gz sdf -p` on the URDF and both worlds
 """
 import argparse
@@ -47,7 +52,7 @@ sys.path.insert(0, PKG)
 MODULES = ['fl', 'fr', 'rl', 'rr']
 WHEEL_R = 0.065
 WHEEL_X = WHEEL_Y = 0.18
-PITCH_LOWER, PITCH_UPPER = -0.5236, 0.3491
+PITCH_LOWER, PITCH_UPPER = -0.4363, 0.4887
 
 VERBOSE = False
 RESULTS = []  # (name, ok, detail)
@@ -114,12 +119,16 @@ def origin_of(el):
     return floats(o.get('xyz')), floats(o.get('rpy'))
 
 
-def render_urdf(mappings=None):
-    """Render urdf/sentry.urdf.xacro with $(find sentry_sim) replaced by the package root."""
+def render_urdf(mappings=None, visuals_path=None):
+    """Render urdf/sentry.urdf.xacro with $(find sentry_sim) replaced by the package root.
+    visuals_path: use this file instead of urdf/sentry_visuals.xacro (CAD visual macros)."""
     import xacro
     src_path = os.path.join(PKG, 'urdf', 'sentry.urdf.xacro')
     with open(src_path) as f:
-        src = f.read().replace('$(find sentry_sim)', PKG)
+        src = f.read()
+    if visuals_path:
+        src = src.replace('$(find sentry_sim)/urdf/sentry_visuals.xacro', os.path.abspath(visuals_path))
+    src = src.replace('$(find sentry_sim)', PKG)
     tmpdir = tempfile.mkdtemp(prefix='sentry_check_')
     tmp_xacro = os.path.join(tmpdir, 'sentry.urdf.xacro')
     with open(tmp_xacro, 'w') as f:
@@ -868,6 +877,173 @@ def check_fixed_kinematics():
               sk.fixed_wheel_fk(drive, {m: 0.0 for m in MODULES}, pos, r) == (0.0, 0.0, 0.0))
 
 
+CAD_C2R = [0.017, 0.482, 0.208]      # frames.cad_to_robot_translation used by the synthetic manifest
+CAD_PITCH_ORIGIN = [0.0, 0.0, 0.482]
+XACRO_NS = '{http://www.ros.org/wiki/xacro}'
+
+
+def _synthetic_manifest(path):
+    """Two occurrences: turret part with identity rotation, pitch part yawed +90 deg, same translation."""
+    import json
+    c, s = math.cos(math.pi / 2), math.sin(math.pi / 2)
+    man = {
+        'source': 'check_model synthetic', 'exported': '2026-09-25T00:00:00Z', 'units': 'm',
+        'frames': {'cad_to_robot_translation': CAD_C2R, 'pitch_link_origin_robot': CAD_PITCH_ORIGIN},
+        'occurrences': [
+            {'name': '底盘板 1', 'link': 'turret_link', 'file': 'parts/p000.stl',
+             'transform': [1, 0, 0, 0.1, 0, 1, 0, -0.5, 0, 0, 1, 0.3, 0, 0, 0, 1],
+             'bbox_cad': [[-0.2, -0.7, -0.2], [0.2, -0.3, 0.4]]},
+            {'name': 'pitch part--2', 'link': 'pitch_link', 'file': 'parts/p001.stl',
+             'transform': [c, -s, 0, 0.1, s, c, 0, -0.5, 0, 0, 1, 0.3, 0, 0, 0, 1],
+             'bbox_cad': [[-0.1, -0.6, 0.25], [0.1, -0.4, 0.35]]},
+        ]}
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(man, f, ensure_ascii=False)
+
+
+def _visual_origin(visual):
+    xyz, rpy = origin_of(visual)
+    mesh = visual.find('geometry/mesh')
+    return xyz, rpy, (mesh.get('filename') if mesh is not None else None)
+
+
+def check_cad_visuals(default_model):
+    """scripts/gen_visuals.py + the cad_visuals xacro arg (CONTRACT v0.5 meshes)."""
+    script = os.path.join(PKG, 'scripts', 'gen_visuals.py')
+    if not os.path.isfile(script):
+        check('cad: scripts/gen_visuals.py exists', False)
+        return
+    sys.path.insert(0, os.path.join(PKG, 'scripts'))
+    try:
+        import gen_visuals as gv
+    except Exception as e:  # noqa: BLE001
+        check('cad: import scripts/gen_visuals.py', False, repr(e))
+        return
+    check('cad: import scripts/gen_visuals.py', True)
+    worst = gv.self_test()
+    check('cad: rpy -> matrix -> rpy round trip < 1e-9 (incl. gimbal lock)', worst < 1e-9, f'worst {worst:.2e}')
+    # explicit gimbal-lock extraction
+    R = gv.rpy_to_mat(0.3, math.pi / 2, 0.7)
+    r2 = gv.mat_to_rpy(R)
+    check('cad: gimbal-lock extraction rebuilds the same matrix with yaw = 0',
+          abs(r2[2]) < 1e-12 and gv.mat_diff(R, gv.rpy_to_mat(*r2)) < 1e-9, f'rpy {tuple(round(v, 4) for v in r2)}')
+
+    tmpdir = tempfile.mkdtemp(prefix='sentry_cad_')
+    manifest = os.path.join(tmpdir, 'manifest.json')
+    out = os.path.join(tmpdir, 'synthetic_visuals.xacro')
+    _synthetic_manifest(manifest)
+    r = subprocess.run([sys.executable, script, '--manifest', manifest, '--out', out], capture_output=True, text=True)
+    check('cad: gen_visuals.py --manifest/--out runs on a synthetic manifest', r.returncode == 0 and os.path.isfile(out),
+          (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else '')
+    if r.returncode != 0 or not os.path.isfile(out):
+        return
+    r = subprocess.run([sys.executable, script, '--manifest', manifest, '--check'], capture_output=True, text=True)
+    check('cad: gen_visuals.py --check validates the synthetic manifest and prints robot-frame bboxes',
+          r.returncode == 0 and 'turret_link' in r.stdout and 'bbox in ROBOT frame' in r.stdout,
+          (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else '')
+
+    ok, detail = xml_wellformed(out)
+    check('cad: generated xacro is well-formed XML', ok, detail)
+    if not ok:
+        return
+    with open(out, encoding='utf-8') as f:
+        text = f.read()
+    check('cad: generated XML comments contain no "--" and keep the original part name',
+          '底盘板 1' in text and not re.search(r'<!--(?:(?!-->).)*?[^!]--(?!>)', text, re.S))
+    root = ET.parse(out).getroot()
+    macros = {m.get('name'): m for m in root.findall(f'{XACRO_NS}macro')}
+    check('cad: macros cad_visuals_turret and cad_visuals_pitch present',
+          set(macros) == {'cad_visuals_turret', 'cad_visuals_pitch'}, str(sorted(macros)))
+    bad = []
+    expect = {
+        'cad_visuals_turret': ('cad_0', [0.117, -0.018, 0.508], [0.0, 0.0, 0.0], 'cad/parts/p000.stl'),
+        'cad_visuals_pitch': ('cad_1', [0.117, -0.018, 0.026], [0.0, 0.0, math.pi / 2], 'cad/parts/p001.stl'),
+    }
+    for mname, (vname, exyz, erpy, efile) in expect.items():
+        m = macros.get(mname)
+        if m is None:
+            continue
+        visuals = m.findall('visual')
+        if len(visuals) != 1 or visuals[0].get('name') != vname:
+            bad.append(f'{mname}: visuals {[v.get("name") for v in visuals]} expected [{vname}]')
+            continue
+        xyz, rpy, fname = _visual_origin(visuals[0])
+        if any(abs(a - b) > 1e-6 for a, b in zip(xyz, exyz)):
+            bad.append(f'{vname}: xyz {xyz} expected {exyz}')
+        if any(abs(a - b) > 1e-6 for a, b in zip(rpy, erpy)):
+            bad.append(f'{vname}: rpy {rpy} expected {erpy}')
+        if not fname or not fname.startswith('${mesh_dir}/') or not fname.endswith(efile):
+            bad.append(f'{vname}: mesh filename {fname} expected ${{mesh_dir}}/{efile}')
+        if visuals[0].find('material/color') is None:
+            bad.append(f'{vname}: no material colour')
+    check('cad: visual origins match hand-computed values (turret 0.117 -0.018 0.508; pitch z 0.026, yaw pi/2)',
+          not bad, '; '.join(bad))
+
+    # stub path: no manifest -> empty macros
+    stub = os.path.join(tmpdir, 'stub.xacro')
+    r = subprocess.run([sys.executable, script, '--manifest', os.path.join(tmpdir, 'nope.json'), '--out', stub],
+                       capture_output=True, text=True)
+    stub_ok = r.returncode == 0 and os.path.isfile(stub)
+    if stub_ok:
+        sroot = ET.parse(stub).getroot()
+        smacros = {m.get('name'): m for m in sroot.findall(f'{XACRO_NS}macro')}
+        stub_ok = set(smacros) == {'cad_visuals_turret', 'cad_visuals_pitch'} and \
+            all(len(list(m)) == 0 for m in smacros.values())
+    check('cad: missing manifest -> stub xacro with two empty macros + hint', stub_ok and 'import_cad_meshes' in r.stdout,
+          (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else '')
+    committed = os.path.join(PKG, 'urdf', 'sentry_visuals.xacro')
+    check('cad: urdf/sentry_visuals.xacro exists (stub or generated)', os.path.isfile(committed))
+
+    # full URDF with cad_visuals:=true using the synthetic visuals, for every drive
+    for drive in ('swerve',) + FIXED_DRIVES:
+        label = f'cad drive={drive}'
+        try:
+            xml_on, path_on = render_urdf({'drive': drive, 'cad_visuals': 'true'}, visuals_path=out)
+            xml_off, _ = render_urdf({'drive': drive, 'cad_visuals': 'false'}, visuals_path=out)
+        except Exception as e:  # noqa: BLE001
+            check(f'{label}: xacro renders with cad_visuals true/false', False, repr(e))
+            continue
+        ok, detail = xml_wellformed(path_on)
+        check(f'{label}: xacro renders with cad_visuals:=true, URDF well-formed', ok, detail)
+        if not ok:
+            continue
+        on, off = Model(xml_on), Model(xml_off)
+        bad = []
+        for link, vname in (('turret_link', 'cad_0'), ('pitch_link', 'cad_1')):
+            lv = on.links[link].findall('visual')
+            names = [v.get('name') for v in lv]
+            if names != [vname] or lv[0].find('geometry/mesh') is None:
+                bad.append(f'{link}: visuals {names} expected [{vname}] (mesh)')
+            if not off.links[link].findall('visual') or any(v.find('geometry/mesh') is not None
+                                                            for v in off.links[link].findall('visual')):
+                bad.append(f'{link}: cad_visuals:=false should give box/cylinder visuals only')
+            n_on = len(on.links[link].findall('collision'))
+            n_off = len(off.links[link].findall('collision'))
+            if n_on != n_off or n_on == 0:
+                bad.append(f'{link}: collisions {n_on} (true) vs {n_off} (false)')
+        check(f'{label}: turret/pitch visuals are the CAD meshes, box visuals gone, collisions unchanged',
+              not bad, '; '.join(bad))
+        same = set(on.joints) == set(off.joints) and set(on.links) == set(off.links) and \
+            len(on.plugins()) == len(off.plugins())
+        check(f'{label}: joints, links and plugins identical with and without CAD visuals', same)
+        wheel_vis = all(on.links[f'{m}_wheel_link'].find('visual/geometry/mesh') is not None for m in MODULES
+                        if f'{m}_wheel_link' in on.links)
+        check(f'{label}: wheel mesh visuals untouched', wheel_vis)
+    # the committed file (stub or generated) must render too
+    try:
+        xml_c, _ = render_urdf({'cad_visuals': 'true'})
+        mc = Model(xml_c)
+        boxes = [v for l in ('turret_link', 'pitch_link') for v in mc.links[l].findall('visual')
+                 if v.find('geometry/mesh') is None]
+        check('cad: committed urdf/sentry_visuals.xacro renders with cad_visuals:=true (no box visuals left)', not boxes,
+              f'{len(boxes)} box visuals')
+    except Exception as e:  # noqa: BLE001
+        check('cad: committed urdf/sentry_visuals.xacro renders with cad_visuals:=true', False, repr(e))
+    if default_model is not None:
+        auto_boxes = [v for l in ('turret_link', 'pitch_link') for v in default_model.links[l].findall('visual')]
+        check('cad: default render (cad_visuals=auto, unresolved) falls back to the box visuals', len(auto_boxes) > 0)
+
+
 def check_gz_sdf(urdf_path, worlds):
     gz = shutil.which('gz')
     if not gz:
@@ -967,6 +1143,7 @@ def main():
         check_controller_joint_names(default_model)
     check_kinematics()
     check_fixed_kinematics()
+    check_cad_visuals(default_model)
     if default_urdf_path:
         check_gz_sdf(default_urdf_path, worlds)
 
