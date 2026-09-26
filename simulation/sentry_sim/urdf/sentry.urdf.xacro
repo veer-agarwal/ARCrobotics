@@ -8,15 +8,28 @@
 
   The chassis is NOT modelled as a separate rotating body (its yaw is not tracked
   on the real robot). base_footprint/turret_link is the rigid body; it is moved by
-  four real swerve modules (steer joint + drive wheel at each corner), so gravity,
+  four real wheel modules at the corners (+/-wheel_x, +/-wheel_y), so gravity,
   ramps, walls and acceleration all come from physics.
+
+  Drivetrains (arg drive, CONTRACT.md v0.4 addendum):
+      swerve  (default) steer joint (Z) + drive wheel (Y) per corner: <m>_steer_joint, <m>_wheel_joint
+      mecanum           fixed wheel per corner, axle along body Y: <m>_wheel_joint only. Rollers at 45 deg,
+                        X pattern: free (roller) direction in the body frame fl,rr = (1,1,0)/sqrt2, fr,rl = (1,-1,0)/sqrt2.
+                        Anisotropic friction needs the free direction fixed in the BODY frame, which URDF cannot express,
+                        so the spawned model is an SDF produced by scripts/build_model.py (gz sdf -p, then
+                        fdir1 gz:expressed_in="base_footprint" per wheel). The fdir1 written here is a placeholder.
+      xdrive            fixed omni wheel per corner, axle pointing at the robot centre, rolling direction = CCW tangent:
+                        <m>_wheel_joint only. The free direction is the axle itself, which is invariant under wheel spin,
+                        so the plain URDF fdir1 is already correct (no build_model.py needed).
+      Wheel radius, motor limits, gz topics and the mu1/mu2 split are shared; only the wheel width differs
+      (wheel_width / mecanum_wheel_width / omni_wheel_width in sentry_dims.xacro).
 
   Control scheme (every joint is driven by a gz-sim system, commanded over gz transport
   and bridged from ROS by config/bridge.yaml):
-      /swerve/<m>/steer_vel   std_msgs/Float64, rad/s   JointController, velocity mode, <m>_steer_joint
+      /swerve/<m>/steer_vel   std_msgs/Float64, rad/s   JointController, velocity mode, <m>_steer_joint (swerve only)
                               (the steer angle loop lives in scripts/swerve_controller.py, which reads
                                /joint_states and publishes the rate; the plugin only tracks the rate)
-      /swerve/<m>/wheel       std_msgs/Float64, rad/s   JointController, velocity mode, <m>_wheel_joint
+      /swerve/<m>/wheel       std_msgs/Float64, rad/s   JointController, velocity mode, <m>_wheel_joint (all drives)
       /gimbal/pitch_cmd       std_msgs/Float64, rad     JointPositionController, force-mode PID, pitch_joint
                               (publishers clamp to the joint limits; the PID output is clamped to +/-pitch_effort)
       /joint_states           JointStatePublisher, 100 Hz
@@ -24,15 +37,18 @@
   /cmd_vel is consumed only by swerve_controller.py, nothing in Gazebo listens to it.
 
   Args:
+      drive        (swerve) swerve | mecanum | xdrive
       with_odin1   (true)   include the simulated Odin1
       with_camera  (false)  add a small RGB camera on the pitch link (gz topics camera/image, camera/image/camera_info)
       name         (sentry) model name in Gazebo
 -->
 <robot name="sentry" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <xacro:arg name="drive" default="swerve"/>
   <xacro:arg name="with_odin1" default="true"/>
   <xacro:arg name="with_camera" default="false"/>
   <xacro:arg name="name" default="sentry"/>
+  <xacro:property name="drive" value="$(arg drive)"/>
 
   <xacro:include filename="$(find sentry_sim)/urdf/sentry_dims.xacro"/>
   <xacro:include filename="$(find sentry_sim)/urdf/odin1.urdf.xacro"/>
@@ -128,6 +144,86 @@
     </gazebo>
   </xacro:macro>
 
+  <!-- fixed (non-steered) wheel for mecanum / xdrive: turret_link -> wheel_link, continuous about the
+       wheel-link Y axis (the axle). The joint is yawed by `yaw` about Z so that local Y = axle direction
+       and local X = rolling direction (0 for mecanum, atan2(x, -y) for xdrive, see below).
+         fdir  : fdir1 in the WHEEL COLLISION frame. The collision cylinder is rotated rpy="pi/2 0 0",
+                 so collision Z = axle (link -Y), collision Y = link Z (up), collision X = link X (rolling).
+                 mu1 (roller_mu, low) acts along fdir1, mu2 (wheel_mu) along normal x fdir1.
+         roller: mecanum visual hint only, +1 / -1 picks the 45 deg sense of the tread stripes, 0 = none. -->
+  <xacro:macro name="fixed_wheel" params="name x y width fdir yaw:=0 roller:=0">
+    <joint name="${name}_wheel_joint" type="continuous">
+      <parent link="turret_link"/>
+      <child link="${name}_wheel_link"/>
+      <origin xyz="${x} ${y} ${wheel_radius}" rpy="0 0 ${yaw}"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="${wheel_torque}" velocity="${wheel_max_rate}"/>
+      <dynamics damping="0.01" friction="${wheel_joint_friction}"/>
+    </joint>
+    <link name="${name}_wheel_link">
+      <inertial>
+        <mass value="${wheel_mass}"/>
+        <inertia ixx="${wheel_mass*(3*wheel_radius*wheel_radius+width*width)/12}" ixy="0" ixz="0"
+                 iyy="${wheel_mass*wheel_radius*wheel_radius/2}" iyz="0"
+                 izz="${wheel_mass*(3*wheel_radius*wheel_radius+width*width)/12}"/>
+      </inertial>
+      <visual>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${width}"/></geometry>
+        <material name="wheel_mat"><color rgba="0.2 0.2 0.2 1"/></material>
+      </visual>
+      <xacro:if value="${roller != 0}">
+        <!-- mecanum roller hint: thin dark stripes across the tread at +/-45 deg (top and bottom mirror each other) -->
+        <visual name="${name}_roller_top">
+          <origin xyz="0 0 ${wheel_radius}" rpy="0 0 ${-roller*pi/4}"/>
+          <geometry><box size="0.03 ${width*1.3} 0.004"/></geometry>
+          <material name="roller_mat"><color rgba="0.05 0.05 0.05 1"/></material>
+        </visual>
+        <visual name="${name}_roller_bottom">
+          <origin xyz="0 0 ${-wheel_radius}" rpy="0 0 ${roller*pi/4}"/>
+          <geometry><box size="0.03 ${width*1.3} 0.004"/></geometry>
+          <material name="roller_mat"><color rgba="0.05 0.05 0.05 1"/></material>
+        </visual>
+      </xacro:if>
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${width}"/></geometry>
+      </collision>
+    </link>
+    <!-- anisotropic tyre contact: low friction along fdir1 (free roller direction), full grip across it.
+         No slip1/slip2 here; the roller freedom is the friction split itself. -->
+    <gazebo reference="${name}_wheel_link">
+      <mu1>${roller_mu}</mu1>
+      <mu2>${wheel_mu}</mu2>
+      <fdir1>${fdir}</fdir1>
+      <selfCollide>false</selfCollide>
+    </gazebo>
+    <gazebo>
+      <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+        <joint_name>${name}_wheel_joint</joint_name>
+        <topic>swerve/${name}/wheel</topic>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- xdrive wheel yaw: local Y (axle) must point at the robot centre, -p/|p|, and local X must be the CCW
+       tangent d = (-py, px)/|p| (rolling direction). R(yaw)*(1,0) = (cos yaw, sin yaw) = d  =>  yaw = atan2(px, -py).
+       Check (local Y = R(yaw)*(0,1) = (-sin yaw, cos yaw) = (-px, -py)/|p| = toward centre, as required):
+         fl (+0.18,+0.18): yaw = atan2( 0.18,-0.18) = +135 deg = 3pi/4, d = (-1, 1)/sqrt2
+         fr (+0.18,-0.18): yaw = atan2( 0.18, 0.18) =  +45 deg =  pi/4, d = ( 1, 1)/sqrt2
+         rl (-0.18,+0.18): yaw = atan2(-0.18,-0.18) = -135 deg = -3pi/4, d = (-1,-1)/sqrt2
+         rr (-0.18,-0.18): yaw = atan2(-0.18, 0.18) =  -45 deg = -pi/4, d = ( 1,-1)/sqrt2 -->
+  <xacro:macro name="xdrive_wheel" params="name x y">
+    <xacro:fixed_wheel name="${name}" x="${x}" y="${y}" width="${omni_wheel_width}"
+                       yaw="${atan2(x, -y)}" fdir="0 0 1"/>
+  </xacro:macro>
+  <!-- mecanum: fdir1 placeholder in the collision frame. scripts/build_model.py rewrites it in the generated SDF to
+       the body-frame roller direction with gz:expressed_in="base_footprint": fl,rr -> 0.7071 0.7071 0 ; fr,rl -> 0.7071 -0.7071 0 -->
+  <xacro:macro name="mecanum_wheel" params="name x y roller">
+    <xacro:fixed_wheel name="${name}" x="${x}" y="${y}" width="${mecanum_wheel_width}"
+                       yaw="0" fdir="1 0 0" roller="${roller}"/>
+  </xacro:macro>
+
   <!-- ================= base_footprint (planar body, on the ground) ================= -->
   <link name="base_footprint">
       <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
@@ -202,11 +298,32 @@
                   zmin="${adapter_z_min}" zmax="${adapter_z_max}" rgba="0.55 0.75 0.95 1"/>
   </link>
 
-  <!-- ================= swerve drive modules ================= -->
-  <xacro:swerve_module name="fl" x="${ wheel_x}" y="${ wheel_y}"/>
-  <xacro:swerve_module name="fr" x="${ wheel_x}" y="${-wheel_y}"/>
-  <xacro:swerve_module name="rl" x="${-wheel_x}" y="${ wheel_y}"/>
-  <xacro:swerve_module name="rr" x="${-wheel_x}" y="${-wheel_y}"/>
+  <!-- ================= drive modules (arg drive) ================= -->
+  <xacro:if value="${drive == 'swerve'}">
+    <xacro:swerve_module name="fl" x="${ wheel_x}" y="${ wheel_y}"/>
+    <xacro:swerve_module name="fr" x="${ wheel_x}" y="${-wheel_y}"/>
+    <xacro:swerve_module name="rl" x="${-wheel_x}" y="${ wheel_y}"/>
+    <xacro:swerve_module name="rr" x="${-wheel_x}" y="${-wheel_y}"/>
+  </xacro:if>
+  <xacro:if value="${drive == 'mecanum'}">
+    <xacro:mecanum_wheel name="fl" x="${ wheel_x}" y="${ wheel_y}" roller="1"/>
+    <xacro:mecanum_wheel name="fr" x="${ wheel_x}" y="${-wheel_y}" roller="-1"/>
+    <xacro:mecanum_wheel name="rl" x="${-wheel_x}" y="${ wheel_y}" roller="-1"/>
+    <xacro:mecanum_wheel name="rr" x="${-wheel_x}" y="${-wheel_y}" roller="1"/>
+  </xacro:if>
+  <xacro:if value="${drive == 'xdrive'}">
+    <xacro:xdrive_wheel name="fl" x="${ wheel_x}" y="${ wheel_y}"/>
+    <xacro:xdrive_wheel name="fr" x="${ wheel_x}" y="${-wheel_y}"/>
+    <xacro:xdrive_wheel name="rl" x="${-wheel_x}" y="${ wheel_y}"/>
+    <xacro:xdrive_wheel name="rr" x="${-wheel_x}" y="${-wheel_y}"/>
+  </xacro:if>
+  <xacro:unless value="${drive in ('swerve', 'mecanum', 'xdrive')}">
+    <!-- unknown drive: emit a joint with a bogus parent so the URDF fails loudly instead of spawning a wheel-less robot -->
+    <joint name="INVALID_DRIVE_ARG_${drive}_use_swerve_mecanum_or_xdrive" type="fixed">
+      <parent link="turret_link"/>
+      <child link="INVALID_DRIVE_ARG"/>
+    </joint>
+  </xacro:unless>
 
   <!-- ================= pitch_link: shooter body ================= -->
   <joint name="pitch_joint" type="revolute">
