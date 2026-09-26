@@ -20,6 +20,9 @@ Forward kinematics (forward_kinematics): the same two equations per module,
         vy + wz*px = r*w*sin(a)
 give 8 equations in the 3 unknowns (vx, vy, wz); solved in the least-squares
 sense through the 3x3 normal equations.
+
+Fixed-wheel drivetrains (v0.4: mecanum / xdrive, no steer joints) use the
+drive-generic API wheel_dirs / fixed_wheel_targets / fixed_wheel_fk below.
 """
 import math
 
@@ -183,6 +186,171 @@ def forward_kinematics(steer, wheel_w, pos, r):
     return sol
 
 
+# --------------------------------------------------------------------------- fixed-wheel drives
+# (v0.4 addendum) mecanum and X-drive: no steer joints, 4 wheel joints only.
+#
+# Each wheel i gives ONE scalar equation in (vx, vy, wz):
+#       r * w_i = a_i*vx + b_i*vy + c_i*wz
+# Ground velocity of the contact point is  g_i = (vx - wz*py, vy + wz*px).
+#   xdrive : the omni wheel rolls along d_i (CCW tangent) and its rollers are free
+#            perpendicular to d_i, so  r*w_i = g_i . d_i
+#            -> (a, b, c) = (dx, dy, -py*dx + px*dy)
+#   mecanum: rolling direction (1, 0); the roller free direction f_i is fixed in
+#            the body frame (fl,rr: (1,1)/sqrt2 ; fr,rl: (1,-1)/sqrt2). Projecting
+#            g_i = r*w_i*(1,0) + s*f_i onto n_i (perpendicular to f_i) removes the
+#            free roller motion; with lx = |px|, ly = |py| this gives exactly
+#              w_fl = (vx - vy - (lx+ly)*wz)/r   w_fr = (vx + vy + (lx+ly)*wz)/r
+#              w_rl = (vx + vy - (lx+ly)*wz)/r   w_rr = (vx - vy + (lx+ly)*wz)/r
+FIXED_DRIVES = ('mecanum', 'xdrive')
+DRIVES = ('swerve',) + FIXED_DRIVES
+
+# mecanum row signs (a, b, sign of the (lx+ly) yaw term) per module
+_MECANUM_ROWS = {'fl': (1.0, -1.0, -1.0), 'fr': (1.0, 1.0, 1.0),
+                 'rl': (1.0, 1.0, -1.0), 'rr': (1.0, -1.0, 1.0)}
+# mecanum roller free direction (zero-friction direction) in the body frame
+MECANUM_ROLLER_FREE = {'fl': (1.0, 1.0), 'fr': (1.0, -1.0), 'rl': (1.0, -1.0), 'rr': (1.0, 1.0)}
+
+
+def _check_fixed_drive(drive):
+    if drive not in FIXED_DRIVES:
+        raise ValueError("drive must be one of %s, got %r" % (FIXED_DRIVES, drive))
+
+
+def wheel_dirs(drive, pos):
+    """Unit rolling direction (dx, dy) of each wheel in the body frame.
+
+    mecanum: (1, 0) for every wheel (axles along body Y).
+    xdrive : CCW tangent at the wheel position, (-py, px)/|p| (axle points at the
+             robot centre). A wheel at the origin gets (1, 0).
+    """
+    _check_fixed_drive(drive)
+    out = {}
+    for m, (px, py) in pos.items():
+        if drive == 'mecanum':
+            out[m] = (1.0, 0.0)
+        else:
+            n = math.hypot(px, py)
+            out[m] = (-py / n, px / n) if n > 1e-12 else (1.0, 0.0)
+    return out
+
+
+def _fixed_rows(drive, pos):
+    """{module: (a, b, c)} with r*w = a*vx + b*vy + c*wz for the given drive."""
+    _check_fixed_drive(drive)
+    rows = {}
+    if drive == 'mecanum':
+        for m, (px, py) in pos.items():
+            a, b, s = _MECANUM_ROWS.get(m, (1.0, 0.0, 0.0))
+            rows[m] = (a, b, s * (abs(px) + abs(py)))
+    else:
+        for m, (dx, dy) in wheel_dirs(drive, pos).items():
+            px, py = pos[m]
+            rows[m] = (dx, dy, -py * dx + px * dy)
+    return rows
+
+
+def fixed_wheel_targets(drive, vx, vy, wz, pos, r):
+    """Inverse kinematics for mecanum / xdrive: {module: wheel angular velocity rad/s}."""
+    rows = _fixed_rows(drive, pos)
+    return {m: (a * vx + b * vy + c * wz) / r for m, (a, b, c) in rows.items()}
+
+
+def fixed_wheel_fk(drive, wheel_w, pos, r):
+    """Least-squares body velocity (vx, vy, wz) from the 4 wheel angular velocities
+    of a mecanum / xdrive chassis (4 equations, 3 unknowns, normal equations).
+
+    Modules missing from wheel_w are skipped; with fewer than 3 equations, an
+    all-zero wheel set or a singular system returns (0.0, 0.0, 0.0).
+    """
+    rows = _fixed_rows(drive, pos)
+    n = 0
+    s00 = s01 = s02 = s11 = s12 = s22 = 0.0
+    t0 = t1 = t2 = 0.0
+    any_speed = False
+    for m, (a, b, c) in rows.items():
+        if m not in wheel_w:
+            continue
+        w = wheel_w[m]
+        if abs(w) > 1e-9:
+            any_speed = True
+        rhs = r * w
+        s00 += a * a
+        s01 += a * b
+        s02 += a * c
+        s11 += b * b
+        s12 += b * c
+        s22 += c * c
+        t0 += a * rhs
+        t1 += b * rhs
+        t2 += c * rhs
+        n += 1
+    if n < 3 or not any_speed:
+        return 0.0, 0.0, 0.0
+    ata = ((s00, s01, s02), (s01, s11, s12), (s02, s12, s22))
+    sol = _solve3(ata, (t0, t1, t2))
+    if sol is None:
+        return 0.0, 0.0, 0.0
+    return sol
+
+
+def _selfcheck_fixed():
+    import random
+    r = 0.065
+    pos = module_positions(0.18, 0.18)
+    tol = 1e-9
+    lx_ly = 0.36
+
+    # mecanum pure forward: all wheels v/r
+    w = fixed_wheel_targets('mecanum', 1.0, 0.0, 0.0, pos, r)
+    for m in MODULES:
+        assert abs(w[m] - 1.0 / r) < tol, ('mecanum forward', m, w[m])
+    # mecanum pure strafe left: fl, rr = -v/r ; fr, rl = +v/r
+    w = fixed_wheel_targets('mecanum', 0.0, 1.0, 0.0, pos, r)
+    assert abs(w['fl'] + 1.0 / r) < tol and abs(w['rr'] + 1.0 / r) < tol, ('mecanum strafe', w)
+    assert abs(w['fr'] - 1.0 / r) < tol and abs(w['rl'] - 1.0 / r) < tol, ('mecanum strafe', w)
+    # mecanum pure yaw: signs (-, +, -, +) * (lx+ly)*wz/r
+    wz = 2.0
+    w = fixed_wheel_targets('mecanum', 0.0, 0.0, wz, pos, r)
+    for m, s in zip(MODULES, (-1, 1, -1, 1)):
+        assert abs(w[m] - s * lx_ly * wz / r) < tol, ('mecanum yaw', m, w[m])
+    assert wheel_dirs('mecanum', pos) == {m: (1.0, 0.0) for m in MODULES}
+
+    # xdrive directions: CCW tangent (-py, px)/|p|
+    d = wheel_dirs('xdrive', pos)
+    s2 = 1.0 / math.sqrt(2.0)
+    want = {'fl': (-s2, s2), 'fr': (s2, s2), 'rl': (-s2, -s2), 'rr': (s2, -s2)}
+    for m in MODULES:
+        assert abs(d[m][0] - want[m][0]) < tol and abs(d[m][1] - want[m][1]) < tol, ('xdrive dir', m, d[m])
+    # xdrive pure forward: w_i = vx*dx_i/r -> fl, rl negative; fr, rr positive; |w| = v/(sqrt2 r)
+    w = fixed_wheel_targets('xdrive', 1.0, 0.0, 0.0, pos, r)
+    for m, s in zip(MODULES, (-1, 1, -1, 1)):
+        assert abs(w[m] - s * s2 / r) < tol, ('xdrive forward', m, w[m])
+    # xdrive pure strafe left: w_i = vy*dy_i/r -> fl, fr positive; rl, rr negative
+    w = fixed_wheel_targets('xdrive', 0.0, 1.0, 0.0, pos, r)
+    for m, s in zip(MODULES, (1, 1, -1, -1)):
+        assert abs(w[m] - s * s2 / r) < tol, ('xdrive strafe', m, w[m])
+    # xdrive pure yaw (CCW): every wheel rolls forward along its tangent at wz*|p|/r
+    w = fixed_wheel_targets('xdrive', 0.0, 0.0, wz, pos, r)
+    for m in MODULES:
+        assert abs(w[m] - wz * math.hypot(*pos[m]) / r) < tol, ('xdrive yaw', m, w[m])
+
+    # FK(IK(v)) round trip for both drives on random v
+    rng = random.Random(11)
+    for drive in FIXED_DRIVES:
+        for _ in range(50):
+            v = (rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-6, 6))
+            fk = fixed_wheel_fk(drive, fixed_wheel_targets(drive, *v, pos, r), pos, r)
+            for a, b in zip(fk, v):
+                assert abs(a - b) < tol, ('fixed roundtrip', drive, v, fk)
+        assert fixed_wheel_fk(drive, {m: 0.0 for m in MODULES}, pos, r) == (0.0, 0.0, 0.0)
+        assert fixed_wheel_fk(drive, {}, pos, r) == (0.0, 0.0, 0.0)
+    try:
+        fixed_wheel_targets('swerve', 1.0, 0.0, 0.0, pos, r)
+        raise AssertionError('swerve accepted by fixed_wheel_targets')
+    except ValueError:
+        pass
+
+
 def _selfcheck():
     r = 0.065
     pos = module_positions(0.18, 0.18)
@@ -240,6 +408,8 @@ def _selfcheck():
     assert steer_gain(0.1, 0.35) == 1.0
     assert abs(steer_gain(math.pi / 3, 0.35) - 0.5) < tol
     assert steer_gain(math.pi / 2 + 0.1, 0.35) == 0.0
+
+    _selfcheck_fixed()
     print('PASS')
 
 

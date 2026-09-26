@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Swerve-drive controller for the simulated Sentry (ROS 2 Humble, Gazebo Harmonic).
+"""Drive controller for the simulated Sentry (ROS 2 Humble, Gazebo Harmonic).
+
+Param `drive` (default swerve) selects the drivetrain: swerve | mecanum | xdrive.
+For mecanum / xdrive there are no steer joints: only /swerve/<m>/wheel is published
+(wheel speeds from sentry_sim.swerve_kinematics.fixed_wheel_targets) and the steer
+entries of /swerve/state are 0. Everything below describes swerve.
 
 Subscribes
     /cmd_vel        geometry_msgs/Twist   body frame: x forward, y left, angular.z yaw
@@ -28,11 +33,13 @@ from collections import deque
 
 try:
     from sentry_sim.swerve_kinematics import (MODULES, module_positions, module_targets,
-                                              choose_steer, wrap, steer_gain)
+                                              choose_steer, wrap, steer_gain,
+                                              FIXED_DRIVES, fixed_wheel_targets)
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from sentry_sim.swerve_kinematics import (MODULES, module_positions, module_targets,
-                                              choose_steer, wrap, steer_gain)
+                                              choose_steer, wrap, steer_gain,
+                                              FIXED_DRIVES, fixed_wheel_targets)
 
 try:
     import rclpy
@@ -62,7 +69,14 @@ class SwerveController(Node):
         }
         for k, v in defaults.items():
             self.declare_parameter(k, v)
+        self.declare_parameter('drive', 'swerve')
         g = lambda n: float(self.get_parameter(n).value)
+
+        self.drive = str(self.get_parameter('drive').value).strip().lower()
+        if self.drive not in ('swerve',) + tuple(FIXED_DRIVES):
+            self.get_logger().error("unknown drive '%s' (swerve|mecanum|xdrive); using swerve" % self.drive)
+            self.drive = 'swerve'
+        self.fixed = self.drive in FIXED_DRIVES
 
         self.pos = module_positions(g('wheel_x'), g('wheel_y'))
         self.r = g('wheel_radius')
@@ -92,20 +106,31 @@ class SwerveController(Node):
         self.flip = {m: 1 for m in MODULES}
         self.wheel_cmd = {m: 0.0 for m in MODULES}
 
-        self.pub_steer = {m: self.create_publisher(Float64, f'/swerve/{m}/steer_vel', 10) for m in MODULES}
+        # steer_vel is only published for swerve (mecanum / xdrive have no steer joints)
+        self.pub_steer = ({m: self.create_publisher(Float64, f'/swerve/{m}/steer_vel', 10) for m in MODULES}
+                          if not self.fixed else {})
         self.pub_wheel = {m: self.create_publisher(Float64, f'/swerve/{m}/wheel', 10) for m in MODULES}
         self.pub_state = self.create_publisher(Float64MultiArray, '/swerve/state', 10)
         self.create_subscription(Twist, '/cmd_vel', self.on_cmd, 10)
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_timer(self.dt, self.step)
-        self.get_logger().info(
-            'swerve_controller up @ %.0f Hz: max %.1f m/s, %.1f rad/s, accel %.1f m/s^2, %.1f rad/s^2; '
-            'steer kp %.1f, max %.1f rad/s, %.0f rad/s^2, tol %.2f rad; wheel max %.0f rad/s, deadband %.2f; '
-            'latency %.0f ms, timeout %.2f s; r=%.3f m modules +/-(%.2f, %.2f)'
-            % (self.rate, self.max_v, self.max_w, self.max_a, self.max_aw, self.steer_kp,
-               self.steer_max_rate, self.steer_max_accel, self.tol, self.wheel_max_rate,
-               self.wheel_deadband, self.latency * 1e3, self.timeout, self.r,
-               g('wheel_x'), g('wheel_y')))
+        if self.fixed:
+            self.get_logger().info(
+                'swerve_controller up @ %.0f Hz, drive=%s (fixed wheels, no steer): max %.1f m/s, %.1f rad/s, '
+                'accel %.1f m/s^2, %.1f rad/s^2; wheel max %.0f rad/s, deadband %.2f; '
+                'latency %.0f ms, timeout %.2f s; r=%.3f m wheels +/-(%.2f, %.2f)'
+                % (self.rate, self.drive, self.max_v, self.max_w, self.max_a, self.max_aw,
+                   self.wheel_max_rate, self.wheel_deadband, self.latency * 1e3, self.timeout,
+                   self.r, g('wheel_x'), g('wheel_y')))
+        else:
+            self.get_logger().info(
+                'swerve_controller up @ %.0f Hz, drive=swerve: max %.1f m/s, %.1f rad/s, accel %.1f m/s^2, %.1f rad/s^2; '
+                'steer kp %.1f, max %.1f rad/s, %.0f rad/s^2, tol %.2f rad; wheel max %.0f rad/s, deadband %.2f; '
+                'latency %.0f ms, timeout %.2f s; r=%.3f m modules +/-(%.2f, %.2f)'
+                % (self.rate, self.max_v, self.max_w, self.max_a, self.max_aw, self.steer_kp,
+                   self.steer_max_rate, self.steer_max_accel, self.tol, self.wheel_max_rate,
+                   self.wheel_deadband, self.latency * 1e3, self.timeout, self.r,
+                   g('wheel_x'), g('wheel_y')))
 
     # ------------------------------------------------------------------ callbacks
     def now_s(self):
@@ -157,9 +182,25 @@ class SwerveController(Node):
         self.cur[2] = self._ramp(self.cur[2], self.target[2], self.max_aw)
         vx, vy, wz = self.cur
 
-        raw = module_targets(vx, vy, wz, self.pos, self.r)
         state = Float64MultiArray()
         wheel_targets = []
+        if self.fixed:
+            # mecanum / xdrive: no steer loop, wheel speeds straight from the drive kinematics
+            ww = fixed_wheel_targets(self.drive, vx, vy, wz, self.pos, self.r)
+            for m in MODULES:
+                w = ww[m]
+                if abs(w) < self.wheel_deadband:
+                    w = 0.0
+                w = clamp(w, -self.wheel_max_rate, self.wheel_max_rate)
+                self.wheel_cmd[m] = w
+                self.pub_wheel[m].publish(Float64(data=float(w)))
+                wheel_targets.append(float(w))
+            state.data = ([0.0] * len(MODULES) + wheel_targets
+                          + [float(self.wheel_actual[m]) for m in MODULES])
+            self.pub_state.publish(state)
+            return
+
+        raw = module_targets(vx, vy, wz, self.pos, self.r)
         for m in MODULES:
             ang, wheel_w = raw[m]          # wheel_w already in rad/s (= ground speed / r)
             speed = wheel_w * self.r       # module ground speed, m/s
@@ -193,7 +234,8 @@ class SwerveController(Node):
 
     def publish_zeros(self):
         for m in MODULES:
-            self.pub_steer[m].publish(Float64(data=0.0))
+            if m in self.pub_steer:
+                self.pub_steer[m].publish(Float64(data=0.0))
             self.pub_wheel[m].publish(Float64(data=0.0))
 
 
