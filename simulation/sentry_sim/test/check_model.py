@@ -22,6 +22,11 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
   * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart
   * scripts/swerve_controller.py only references joint names that exist in the URDF
   * kinematics unit tests against sentry_sim/swerve_kinematics.py (IK / FK / choose_steer / steer_gain)
+  * v0.4 drivetrains: the xacro is also rendered with drive:=mecanum and drive:=xdrive (WARN + skip if the
+    xacro has no `drive` arg yet): exactly 4 continuous {m}_wheel_joint about Y, no steer joints, wheels at
+    (+/-0.18, +/-0.18, 0.065), 4 JointControllers on swerve/<m>/wheel, anisotropic tyre friction
+    (fdir1 present, mu1 < mu2); xdrive wheel yaw puts the rolling axis on the CCW tangent (-py, px)/|p|
+  * mecanum / xdrive kinematics unit tests (wheel_dirs / fixed_wheel_targets / fixed_wheel_fk)
   * if `gz` is on PATH: `gz sdf -p` on the URDF and both worlds
 """
 import argparse
@@ -58,9 +63,18 @@ def check(name, ok, detail=''):
     return bool(ok)
 
 
+def warn(name, detail=''):
+    """A skipped check: printed, not counted as a failure."""
+    print(f'[WARN] {name}' + (f'  -- {detail}' if detail else ''))
+
+
 def vlog(msg):
     if VERBOSE:
         print('       ' + msg)
+
+
+FIXED_DRIVES = ('mecanum', 'xdrive')
+ROLLER_MU_MAX = 0.2  # mu along fdir1 (roller free direction) must be well below the grip mu
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -403,6 +417,125 @@ def check_plugins(model, label):
     return plugins
 
 
+def check_fixed_drive(model, label, drive):
+    """Structure / plugin / friction checks for the mecanum and xdrive wheel sets."""
+    wheel_joints = [j for j in model.joints if j.endswith('_wheel_joint')]
+    steer_joints = [j for j in model.joints if j.endswith('_steer_joint')]
+    check(f'{label}: exactly 4 {{m}}_wheel_joint and no steer joints',
+          sorted(wheel_joints) == sorted(f'{m}_wheel_joint' for m in MODULES) and not steer_joints,
+          f'wheel joints {sorted(wheel_joints)}; steer joints {sorted(steer_joints)}')
+    steer_links = [l for l in model.links if l.endswith('_steer_link')]
+    check(f'{label}: no {{m}}_steer_link links', not steer_links, ', '.join(steer_links))
+
+    bad = []
+    for m in MODULES:
+        jn = f'{m}_wheel_joint'
+        j = model.joints.get(jn)
+        if j is None:
+            bad.append(f'{jn} missing')
+            continue
+        if j.get('type') != 'continuous':
+            bad.append(f'{jn} type {j.get("type")}')
+        ax = floats(j.find('axis').get('xyz')) if j.find('axis') is not None else [1, 0, 0]
+        if any(abs(a - b) > 1e-9 for a, b in zip(ax, [0, 1, 0])):
+            bad.append(f'{jn} axis {ax} expected [0, 1, 0]')
+    check(f'{label}: wheel joints continuous about local Y', not bad, '; '.join(bad))
+
+    bad = []
+    for m in MODULES:
+        jn = f'{m}_wheel_joint'
+        if jn not in model.joints:
+            continue
+        x, y, z = model.joint_world_pos(jn)
+        ex = WHEEL_X if m[0] == 'f' else -WHEEL_X
+        ey = WHEEL_Y if m[1] == 'l' else -WHEEL_Y
+        if abs(z - WHEEL_R) > 1e-6 or abs(x - ex) > 1e-6 or abs(y - ey) > 1e-6:
+            bad.append(f'{jn} at ({x:.4f},{y:.4f},{z:.4f}) expected ({ex},{ey},{WHEEL_R})')
+    check(f'{label}: wheel joints at (+/-0.18, +/-0.18, r=0.065)', not bad, '; '.join(bad))
+
+    if drive == 'xdrive':
+        # the wheel link's local X (rolling direction) must be the CCW tangent (-py, px)/|p| in the body frame
+        bad = []
+        for m in MODULES:
+            jn = f'{m}_wheel_joint'
+            if jn not in model.joints:
+                continue
+            child = model.joints[jn].find('child').get('link')
+            if child not in model.frames:
+                bad.append(f'{child} not in frame tree')
+                continue
+            (px, py, _), rot = model.frames[child]
+            dx, dy, dz = mat_vec(rot, [1.0, 0.0, 0.0])
+            n = math.hypot(px, py)
+            want = (-py / n, px / n) if n > 1e-9 else (1.0, 0.0)
+            if abs(dx - want[0]) > 1e-6 or abs(dy - want[1]) > 1e-6 or abs(dz) > 1e-6:
+                bad.append(f'{m}: local X -> ({dx:.4f},{dy:.4f},{dz:.4f}) expected CCW tangent ({want[0]:.4f},{want[1]:.4f},0)')
+            vlog(f'{jn}: rolling dir ({dx:.4f}, {dy:.4f}, {dz:.4f})')
+        check(f'{label}: xdrive wheel yaw puts local X (rolling dir) on the CCW tangent (-py, px)/|p|',
+              not bad, '; '.join(bad))
+    else:
+        bad = []
+        for m in MODULES:
+            jn = f'{m}_wheel_joint'
+            if jn not in model.joints:
+                continue
+            child = model.joints[jn].find('child').get('link')
+            if child not in model.frames:
+                continue
+            _, rot = model.frames[child]
+            ax = mat_vec(rot, [0.0, 1.0, 0.0])
+            if abs(ax[0]) > 1e-6 or abs(abs(ax[1]) - 1.0) > 1e-6 or abs(ax[2]) > 1e-6:
+                bad.append(f'{m}: axle -> ({ax[0]:.4f},{ax[1]:.4f},{ax[2]:.4f}) expected +/-Y')
+        check(f'{label}: mecanum wheel axles along body Y', not bad, '; '.join(bad))
+
+    # anisotropic tyre friction: fdir1 given, mu1 (along fdir1 = roller free direction) < mu2 (grip)
+    by_ref = {}
+    for g in model.gazebo_blocks():
+        ref = g.get('reference')
+        if ref:
+            by_ref.setdefault(ref, []).append(g)
+    bad = []
+    for m in MODULES:
+        jn = f'{m}_wheel_joint'
+        if jn not in model.joints:
+            continue
+        link = model.joints[jn].find('child').get('link')
+        blocks = by_ref.get(link, [])
+        fdir = next((g.findtext('fdir1') for g in blocks if g.find('fdir1') is not None), None)
+        mu1 = next((g.findtext('mu1') for g in blocks if g.find('mu1') is not None), None)
+        mu2 = next((g.findtext('mu2') for g in blocks if g.find('mu2') is not None), None)
+        if fdir is None or len(floats(fdir)) != 3:
+            bad.append(f'{link}: no <fdir1>')
+        try:
+            mu1f, mu2f = float(mu1), float(mu2)
+        except (TypeError, ValueError):
+            bad.append(f'{link}: mu1/mu2 missing ({mu1}, {mu2})')
+            continue
+        if not (mu1f < mu2f and mu1f <= ROLLER_MU_MAX):
+            bad.append(f'{link}: mu1={mu1f} mu2={mu2f} expected mu1 (roller free dir) < mu2 (grip), mu1 <= {ROLLER_MU_MAX}')
+        vlog(f'{link}: fdir1={fdir} mu1={mu1} mu2={mu2}')
+    check(f'{label}: wheel <gazebo> blocks have <fdir1> and mu1 < mu2 (anisotropic roller friction)', not bad, '; '.join(bad))
+
+    # plugins: 4 velocity JointControllers on swerve/<m>/wheel, none on steer
+    plugins = model.plugins()
+    jc = [p for p in plugins if p.get('name') == 'gz::sim::systems::JointController']
+    topics = {(p.findtext('joint_name') or '').strip(): norm_topic(p.findtext('topic')) for p in jc}
+    bad = []
+    if len(jc) != 4:
+        bad.append(f'{len(jc)} JointController plugins (expected 4)')
+    for m in MODULES:
+        if topics.get(f'{m}_wheel_joint') != f'/swerve/{m}/wheel':
+            bad.append(f'{m}_wheel_joint: topic {topics.get(f"{m}_wheel_joint")} expected /swerve/{m}/wheel')
+    for p in jc:
+        if (p.findtext('use_force_commands') or '').strip().lower() in ('1', 'true'):
+            bad.append(f'{p.findtext("joint_name")}: force mode (expected velocity)')
+    stale = [t for t in topics.values() if t and t.endswith('/steer_vel')]
+    if stale:
+        bad.append(f'steer_vel controllers present: {stale}')
+    check(f'{label}: 4 velocity JointControllers on swerve/<m>/wheel, none on steer', not bad, '; '.join(bad))
+    return plugins
+
+
 def check_sensors(model, label, bridge, with_camera):
     sensors = model.sensors()
     lidar = [(ref, s) for ref, s in sensors if s.get('type') == 'gpu_lidar']
@@ -679,6 +812,62 @@ def check_kinematics():
     check('kinematics: wrap -> (-pi, pi]', ok)
 
 
+def check_fixed_kinematics():
+    try:
+        from sentry_sim import swerve_kinematics as sk
+    except Exception as e:  # noqa: BLE001
+        check('kinematics(fixed): import sentry_sim.swerve_kinematics', False, repr(e))
+        return
+    for fn in ('wheel_dirs', 'fixed_wheel_targets', 'fixed_wheel_fk'):
+        if not hasattr(sk, fn):
+            check(f'kinematics(fixed): module exposes {fn}', False)
+            return
+    check('kinematics(fixed): module exposes wheel_dirs / fixed_wheel_targets / fixed_wheel_fk', True)
+    r = WHEEL_R
+    tol = 1e-9
+    pos = sk.module_positions(WHEEL_X, WHEEL_Y)
+    L = WHEEL_X + WHEEL_Y
+    s2 = 1.0 / math.sqrt(2.0)
+
+    w = sk.fixed_wheel_targets('mecanum', 1.0, 0.0, 0.0, pos, r)
+    check('kinematics(mecanum): pure forward -> all wheels v/r',
+          all(abs(w[m] - 1.0 / r) < tol for m in MODULES), str(w))
+    w = sk.fixed_wheel_targets('mecanum', 0.0, 1.0, 0.0, pos, r)
+    check('kinematics(mecanum): pure strafe left -> fl,rr = -v/r ; fr,rl = +v/r',
+          abs(w['fl'] + 1 / r) < tol and abs(w['rr'] + 1 / r) < tol and abs(w['fr'] - 1 / r) < tol and abs(w['rl'] - 1 / r) < tol,
+          str(w))
+    w = sk.fixed_wheel_targets('mecanum', 0.0, 0.0, 2.0, pos, r)
+    check('kinematics(mecanum): pure yaw -> (-,+,-,+) * (lx+ly)*wz/r',
+          all(abs(w[m] - sg * L * 2.0 / r) < tol for m, sg in zip(MODULES, (-1, 1, -1, 1))), str(w))
+    check('kinematics(mecanum): wheel_dirs all (1, 0)',
+          sk.wheel_dirs('mecanum', pos) == {m: (1.0, 0.0) for m in MODULES})
+
+    d = sk.wheel_dirs('xdrive', pos)
+    want = {'fl': (-s2, s2), 'fr': (s2, s2), 'rl': (-s2, -s2), 'rr': (s2, -s2)}
+    check('kinematics(xdrive): wheel_dirs = CCW tangent (-py, px)/|p|',
+          all(abs(d[m][0] - want[m][0]) < tol and abs(d[m][1] - want[m][1]) < tol for m in MODULES), str(d))
+    w = sk.fixed_wheel_targets('xdrive', 1.0, 0.0, 0.0, pos, r)
+    check('kinematics(xdrive): pure forward -> fl,rl = -v/(sqrt2 r) ; fr,rr = +v/(sqrt2 r)',
+          all(abs(w[m] - sg * s2 / r) < tol for m, sg in zip(MODULES, (-1, 1, -1, 1))), str(w))
+    w = sk.fixed_wheel_targets('xdrive', 0.0, 1.0, 0.0, pos, r)
+    check('kinematics(xdrive): pure strafe left -> fl,fr = +v/(sqrt2 r) ; rl,rr = -v/(sqrt2 r)',
+          all(abs(w[m] - sg * s2 / r) < tol for m, sg in zip(MODULES, (1, 1, -1, -1))), str(w))
+    w = sk.fixed_wheel_targets('xdrive', 0.0, 0.0, 2.0, pos, r)
+    check('kinematics(xdrive): pure CCW yaw -> all wheels +wz*|p|/r',
+          all(abs(w[m] - 2.0 * math.hypot(*pos[m]) / r) < tol for m in MODULES), str(w))
+
+    rng = random.Random(13)
+    for drive in FIXED_DRIVES:
+        worst = 0.0
+        for _ in range(50):
+            v = (rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-6, 6))
+            fk = sk.fixed_wheel_fk(drive, sk.fixed_wheel_targets(drive, *v, pos, r), pos, r)
+            worst = max(worst, max(abs(a - b) for a, b in zip(fk, v)))
+        check(f'kinematics({drive}): FK(IK(v)) round trip < 1e-9 for 50 random v', worst < 1e-9, f'worst error {worst:.2e}')
+        check(f'kinematics({drive}): FK of all-zero wheels -> (0, 0, 0)',
+              sk.fixed_wheel_fk(drive, {m: 0.0 for m in MODULES}, pos, r) == (0.0, 0.0, 0.0))
+
+
 def check_gz_sdf(urdf_path, worlds):
     gz = shutil.which('gz')
     if not gz:
@@ -739,10 +928,45 @@ def main():
                   not [s for _, s in sensors if s.get('type') in ('gpu_lidar', 'imu')])
         check_bridge_coverage(model, label, bridge, plugins, sensors)
 
+    # v0.4 drivetrains (xacro arg `drive`): WARN + skip when the xacro does not have the arg yet
+    for drive in FIXED_DRIVES:
+        label = f'drive={drive}'
+        try:
+            xml, path = render_urdf({'drive': drive})
+        except Exception as e:  # noqa: BLE001
+            warn(f'{label}: xacro renders', f'skipped (no `drive` xacro arg yet?): {e!r}')
+            continue
+        ok, detail = xml_wellformed(path)
+        check(f'{label}: URDF XML well-formed', ok, detail)
+        if not ok:
+            continue
+        model = Model(xml)
+        if default_model is not None and set(model.joints) == set(default_model.joints):
+            warn(f'{label}: xacro `drive` arg has no effect (joints identical to swerve); skipping {drive} checks')
+            continue
+        check(f'{label}: xacro renders', True, path)
+        # check_structure expects the swerve joint set; run only the drive-independent parts here
+        expected = ['base_footprint', 'turret_link', 'pitch_link', 'odin1_link', 'lidar', 'imu']
+        missing = [l for l in expected if l not in model.links]
+        check(f'{label}: chassis / turret / pitch / odin1 links exist', not missing,
+              ('missing ' + ', '.join(missing)) if missing else '')
+        check_fixed_drive(model, label, drive)
+        check_inertials(model, label)
+        plugins = model.plugins()
+        jpc = [p for p in plugins if p.get('name') == 'gz::sim::systems::JointPositionController']
+        check(f'{label}: pitch JointPositionController present', len(jpc) == 1
+              and (jpc[0].findtext('joint_name') or '').strip() == 'pitch_joint', f'{len(jpc)} plugins')
+        check(f'{label}: JointStatePublisher and OdometryPublisher present',
+              any(p.get('name') == 'gz::sim::systems::JointStatePublisher' for p in plugins)
+              and any(p.get('name') == 'gz::sim::systems::OdometryPublisher' for p in plugins))
+        sensors = check_sensors(model, label, bridge, False)
+        check_bridge_coverage(model, label, bridge, plugins, sensors)
+
     worlds = check_worlds()
     if default_model is not None:
         check_controller_joint_names(default_model)
     check_kinematics()
+    check_fixed_kinematics()
     if default_urdf_path:
         check_gz_sdf(default_urdf_path, worlds)
 
