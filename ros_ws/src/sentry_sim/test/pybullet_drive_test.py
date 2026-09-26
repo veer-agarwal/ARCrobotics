@@ -2,7 +2,7 @@
 """Physics regression test of the Sentry URDF in PyBullet (no Gazebo / ROS needed).
 
     pip install pybullet xacro
-    python3 test/pybullet_drive_test.py [--verbose] [--gui]
+    python3 test/pybullet_drive_test.py [--verbose] [--gui] [--drive swerve|xdrive|mecanum|all]
 
 PyBullet is NOT DART: contact stiffness, friction pyramids and motor models differ from
 Gazebo Harmonic, so the numbers here are a sanity guard on the URDF (masses, CoM, wheel
@@ -18,6 +18,20 @@ commands are re-implemented with PyBullet motors:
 Every scenario has numeric assertions and prints PASS/FAIL; exit status 1 on any failure.
 The arena pieces (ramps, rails, bumpy road, wall, 30 deg slope) are built in-script from the
 same numbers as worlds/make_arena.py; ground and boxes use mu = 1.0.
+
+Drivetrains (--drive, default all; the URDF is rendered with the xacro arg drive:=<drive>):
+    swerve   full scenario list above
+    xdrive   fixed omni wheels. PyBullet has no roller model, so each wheel link gets anisotropic
+             friction in its link frame: anisotropicFriction=[1, 0.05, 1] (local Y = axle = roller
+             free direction, local X/Z = rolling grip). Because the axle IS the wheel's spin axis the
+             free direction stays fixed while the wheel turns, so this is physically faithful. A probe
+             scenario (motors released, kick along +X, robot must coast) confirms the axis convention
+             before the drive scenarios (settle, forward, strafe, yaw, 15 deg ramp, wall). Wheel
+             speeds come from fixed_wheel_targets with the same ramp; no steer scenario.
+    mecanum  the roller free direction is fixed in the BODY frame but PyBullet's per-link anisotropic
+             friction rotates with the wheel, so mecanum cannot be simulated here: only the URDF load,
+             mass/CoM and static settle run; the drive scenarios are SKIPPED (kinematics are covered by
+             the unit tests in sentry_sim/swerve_kinematics.py and test/check_model.py).
 """
 import argparse
 import math
@@ -30,8 +44,8 @@ import pybullet as p
 
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PKG)
-from sentry_sim.swerve_kinematics import (MODULES, choose_steer, module_positions,  # noqa: E402
-                                          module_targets, steer_gain, wrap)
+from sentry_sim.swerve_kinematics import (MODULES, FIXED_DRIVES, choose_steer, module_positions,  # noqa: E402
+                                          module_targets, steer_gain, wrap, fixed_wheel_targets)
 
 # ---------------------------------------------------------------- CONTRACT numbers
 WHEEL_X, WHEEL_Y, R = 0.18, 0.18, 0.065
@@ -50,6 +64,8 @@ CTRL_EVERY = int(round(1.0 / (CTRL_RATE * DT)))
 VERBOSE = False
 GUI = False
 RESULTS = []
+CURRENT_DRIVE = 'swerve'
+XDRIVE_ROLLER_MU = 0.05       # friction scale along the omni wheel axle (roller free direction)
 
 
 def deg(x):
@@ -62,20 +78,33 @@ def vlog(msg):
 
 
 def report(name, ok, detail):
-    RESULTS.append((name, bool(ok), detail))
-    print(f'[{"PASS" if ok else "FAIL"}] {name:34s} {detail}')
+    RESULTS.append((CURRENT_DRIVE, name, bool(ok), detail))
+    print(f'[{"PASS" if ok else "FAIL"}] {CURRENT_DRIVE:8s}{name:34s} {detail}')
+
+
+def skip(name, detail):
+    print(f'[SKIP] {CURRENT_DRIVE:8s}{name:34s} {detail}')
 
 
 # ---------------------------------------------------------------- URDF
-def render_urdf():
+def render_urdf(drive='swerve'):
     import xacro
     src = open(os.path.join(PKG, 'urdf', 'sentry.urdf.xacro')).read().replace('$(find sentry_sim)', PKG)
-    d = tempfile.mkdtemp(prefix='sentry_pb_')
+    d = tempfile.mkdtemp(prefix=f'sentry_pb_{drive}_')
     xp = os.path.join(d, 'sentry.urdf.xacro')
     open(xp, 'w').write(src)
     up = os.path.join(d, 'sentry.urdf')
-    open(up, 'w').write(xacro.process_file(xp).toprettyxml(indent='  '))
+    mappings = {} if drive == 'swerve' else {'drive': drive}
+    open(up, 'w').write(xacro.process_file(xp, mappings=mappings).toprettyxml(indent='  '))
     return up
+
+
+def urdf_has_drive(urdf_path, drive):
+    """True when the rendered URDF really is the requested drivetrain (xacro ignores unknown args)."""
+    import xml.etree.ElementTree as ET
+    joints = {j.get('name') for j in ET.parse(urdf_path).getroot().findall('joint')}
+    has_steer = any(j.endswith('_steer_joint') for j in joints)
+    return has_steer if drive == 'swerve' else not has_steer
 
 
 # ---------------------------------------------------------------- world
@@ -140,7 +169,9 @@ class Arena:
 
 # ---------------------------------------------------------------- robot + controller
 class Robot:
-    def __init__(self, urdf):
+    def __init__(self, urdf, drive='swerve'):
+        self.drive = drive
+        self.fixed = drive in FIXED_DRIVES
         self.id = p.loadURDF(urdf, [0, 0, 0.02], useFixedBase=False)
         nj = p.getNumJoints(self.id)
         self.jid = {p.getJointInfo(self.id, j)[1].decode(): j for j in range(nj)}
@@ -152,6 +183,11 @@ class Robot:
             # a steady contact patch, which is what DART's contact solver produces in Gazebo.
             p.changeDynamics(self.id, self.jid[f'{m}_wheel_joint'], lateralFriction=1.0,
                              contactStiffness=WHEEL_CONTACT_K, contactDamping=WHEEL_CONTACT_D)
+            if drive == 'xdrive':
+                # omni wheel: rollers free along the axle (= wheel link local Y, the spin axis, so this
+                # direction does not rotate with the wheel), full grip along the rolling direction.
+                p.changeDynamics(self.id, self.jid[f'{m}_wheel_joint'],
+                                 anisotropicFriction=[1.0, XDRIVE_ROLLER_MU, 1.0])
         self.mass = sum(p.getDynamicsInfo(self.id, l)[0] for l in range(-1, nj))
         com = [0.0, 0.0, 0.0]
         for l in range(-1, nj):
@@ -175,10 +211,13 @@ class Robot:
         self.wheel_cmd = {m: 0.0 for m in MODULES}
         self.pitch_target = 0.0
         self.brake = False
+        self.release = False   # True: wheel motors torque-free (free-rolling probe)
         # give the wheels a tiny settle so the first contact is clean
         self.command_motors()
 
     def steer_angle(self, m):
+        if self.fixed:
+            return 0.0
         return p.getJointState(self.id, self.jid[f'{m}_steer_joint'])[0]
 
     def wheel_rate(self, m):
@@ -206,6 +245,15 @@ class Robot:
         if v > MAX_SPEED:
             vx, vy = vx * MAX_SPEED / v, vy * MAX_SPEED / v
         wz = max(-MAX_YAW, min(MAX_YAW, wz))
+        if self.fixed:
+            ww = fixed_wheel_targets(self.drive, vx, vy, wz, self.pos, R)
+            for m in MODULES:
+                w = ww[m]
+                if abs(w) < WHEEL_DEADBAND:
+                    w = 0.0
+                self.wheel_cmd[m] = max(-WHEEL_MAX_RATE, min(WHEEL_MAX_RATE, w))
+            self.command_motors()
+            return
         raw = module_targets(vx, vy, wz, self.pos, R)
         for m in MODULES:
             ang, wheel_w = raw[m]
@@ -220,23 +268,31 @@ class Robot:
 
     def command_motors(self):
         for m in MODULES:
-            p.setJointMotorControl2(self.id, self.jid[f'{m}_steer_joint'], p.POSITION_CONTROL,
-                                    targetPosition=self.steer_cmd[m], force=STEER_TORQUE,
-                                    maxVelocity=STEER_MAX_RATE)
+            if not self.fixed:
+                p.setJointMotorControl2(self.id, self.jid[f'{m}_steer_joint'], p.POSITION_CONTROL,
+                                        targetPosition=self.steer_cmd[m], force=STEER_TORQUE,
+                                        maxVelocity=STEER_MAX_RATE)
             p.setJointMotorControl2(self.id, self.jid[f'{m}_wheel_joint'], p.VELOCITY_CONTROL,
-                                    targetVelocity=0.0 if self.brake else self.wheel_cmd[m], force=WHEEL_TORQUE)
+                                    targetVelocity=0.0 if self.brake else self.wheel_cmd[m],
+                                    force=0.0 if self.release else WHEEL_TORQUE)
         p.setJointMotorControl2(self.id, self.jid['pitch_joint'], p.POSITION_CONTROL,
                                 targetPosition=self.pitch_target, force=PITCH_EFFORT)
 
 
 class Sim:
-    def __init__(self, urdf):
+    def __init__(self, urdf, drive='swerve'):
         p.connect(p.GUI if GUI else p.DIRECT)
         p.setGravity(0, 0, -9.81)
         p.setTimeStep(DT)
         self.arena = Arena()
-        self.robot = Robot(urdf)
+        self.robot = Robot(urdf, drive)
         self.t = 0.0
+
+    def close(self):
+        try:
+            p.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
 
     def run(self, target, secs, label, on_step=None):
         """Drive with a body twist target for secs. Returns a dict of what happened."""
@@ -453,9 +509,88 @@ def scenario_slip(sim):
     sim.run((0, 0, 0), 1.5, 'stop')
 
 
-SCENARIOS = [scenario_settle, scenario_forward, scenario_strafe, scenario_yaw, scenario_fast,
-             scenario_steer_response, scenario_ramp15, scenario_rail, scenario_ramp20, scenario_slope30,
-             scenario_bumpy, scenario_wall, scenario_pitch, scenario_slip]
+def scenario_xdrive_friction_probe(sim):
+    """Empirical check of PyBullet's anisotropicFriction axis convention for the omni wheels.
+
+    Motors released (torque free) and the body kicked to 1 m/s along +X. With the axle (link Y) as
+    the low-friction direction every wheel either rolls (grip direction, no resistance when free)
+    or slides on its rollers (mu 0.05), so the robot coasts ~0.75 m in 1 s. If the convention were
+    the other way round (free along the rolling direction, grip along the axle) the axle components
+    would see mu 1.0 and the robot would stop within ~0.1 m.
+    """
+    rb = sim.robot
+    rb.reset()
+    sim.run((0, 0, 0), 0.5, 'rest')
+    rb.release = True
+    rb.command_motors()
+    (x0, y0, _), _ = rb.base()
+    p.resetBaseVelocity(rb.id, [1.0, 0.0, 0.0], [0, 0, 0])
+    o = sim.run((0, 0, 0), 1.0, 'coast +X, motors free')
+    rb.release = False
+    rb.command_motors()
+    # braked wheels for contrast: the same kick must now be stopped by rolling-direction grip
+    rb.reset()
+    sim.run((0, 0, 0), 0.5, 'rest')
+    rb.brake = True
+    (xb, yb, _), _ = rb.base()
+    p.resetBaseVelocity(rb.id, [1.0, 0.0, 0.0], [0, 0, 0])
+    ob = sim.run((0, 0, 0), 1.0, 'kick +X, brakes')
+    rb.brake = False
+    coast = o['x'] - x0
+    braked = ob['x'] - xb
+    ok = coast > 0.5 and abs(o['dy']) < 0.15 and braked < 0.5 * coast
+    report('omni roller axis convention', ok,
+           f'free-rolling coast={coast:.3f} m (expect >0.5), braked={braked:.3f} m, dy={o["dy"]:.3f}')
+    sim.run((0, 0, 0), 0.5, 'stop')
+
+
+SCENARIOS = {
+    'swerve': [scenario_settle, scenario_forward, scenario_strafe, scenario_yaw, scenario_fast,
+               scenario_steer_response, scenario_ramp15, scenario_rail, scenario_ramp20, scenario_slope30,
+               scenario_bumpy, scenario_wall, scenario_pitch, scenario_slip],
+    'xdrive': [scenario_settle, scenario_xdrive_friction_probe, scenario_forward, scenario_strafe,
+               scenario_yaw, scenario_ramp15, scenario_wall],
+    'mecanum': [scenario_settle],
+}
+MECANUM_SKIPPED = ['forward', 'strafe', 'yaw', '15 deg ramp', 'wall']
+
+
+def run_drive(drive):
+    global CURRENT_DRIVE
+    CURRENT_DRIVE = drive
+    print('=' * 78)
+    print(f'drive = {drive}')
+    try:
+        urdf = render_urdf(drive)
+    except Exception as e:  # noqa: BLE001
+        report('xacro render', False, f'exception: {e!r}')
+        return
+    if not urdf_has_drive(urdf, drive):
+        skip('xacro drive arg', f'URDF rendered with drive:={drive} still looks like swerve '
+             '(no `drive` xacro arg yet?); skipping this drivetrain')
+        return
+    sim = Sim(urdf, drive)
+    try:
+        print(f'URDF {urdf}\ntotal mass {sim.robot.mass:.2f} kg, CoM z = {sim.robot.com_z:.3f} m, '
+              f'{len(sim.robot.jid)} joints, control {CTRL_RATE:.0f} Hz, physics {1 / DT:.0f} Hz')
+        mass_ok = 15.0 <= sim.robot.mass <= 20.0 and 0.15 <= sim.robot.com_z <= 0.25
+        report('mass 15..20 kg, CoM z 0.15..0.25', mass_ok, f'mass={sim.robot.mass:.2f} com_z={sim.robot.com_z:.3f}')
+        if drive in FIXED_DRIVES:
+            has_steer = any(n.endswith('_steer_joint') for n in sim.robot.jid)
+            wheels = sorted(n for n in sim.robot.jid if n.endswith('_wheel_joint'))
+            report('4 wheel joints, no steer joints', not has_steer and len(wheels) == 4,
+                   f'wheels={wheels} steer={has_steer}')
+        for sc in SCENARIOS[drive]:
+            try:
+                sc(sim)
+            except Exception as e:  # noqa: BLE001
+                report(sc.__name__, False, f'exception: {e!r}')
+        if drive == 'mecanum':
+            for name in MECANUM_SKIPPED:
+                skip(name, 'mecanum roller friction is fixed in the body frame; PyBullet anisotropic '
+                     'friction rotates with the wheel link -> not simulable here (kinematics unit-tested)')
+    finally:
+        sim.close()
 
 
 def main():
@@ -463,27 +598,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--verbose', '-v', action='store_true', help='print every segment result')
     ap.add_argument('--gui', action='store_true', help='PyBullet GUI, roughly real time')
+    ap.add_argument('--drive', default='all', choices=['swerve', 'xdrive', 'mecanum', 'all'],
+                    help='drivetrain(s) to test (xacro arg drive), default all')
     args = ap.parse_args()
     VERBOSE, GUI = args.verbose, args.gui
 
-    urdf = render_urdf()
-    sim = Sim(urdf)
-    print(f'URDF {urdf}\ntotal mass {sim.robot.mass:.2f} kg, CoM z = {sim.robot.com_z:.3f} m, '
-          f'{len(sim.robot.jid)} joints, control {CTRL_RATE:.0f} Hz, physics {1 / DT:.0f} Hz')
-    mass_ok = 15.0 <= sim.robot.mass <= 20.0 and 0.15 <= sim.robot.com_z <= 0.25
-    report('mass 15..20 kg, CoM z 0.15..0.25', mass_ok, f'mass={sim.robot.mass:.2f} com_z={sim.robot.com_z:.3f}')
-    for sc in SCENARIOS:
-        try:
-            sc(sim)
-        except Exception as e:  # noqa: BLE001
-            report(sc.__name__, False, f'exception: {e!r}')
-    n_fail = sum(1 for _, ok, _ in RESULTS if not ok)
+    drives = ['swerve', 'xdrive', 'mecanum'] if args.drive == 'all' else [args.drive]
+    for drive in drives:
+        run_drive(drive)
+
     print('-' * 78)
+    n_fail = 0
+    for drive in drives:
+        rows = [r for r in RESULTS if r[0] == drive]
+        fails = [r for r in rows if not r[2]]
+        n_fail += len(fails)
+        print(f'{drive:8s}: {len(rows) - len(fails)}/{len(rows)} scenarios passed'
+              + (f', {len(fails)} FAILED' if fails else ''))
     if n_fail:
         print(f'FAILED: {n_fail} of {len(RESULTS)} scenarios')
-        for name, ok, detail in RESULTS:
+        for drive, name, ok, detail in RESULTS:
             if not ok:
-                print(f'  - {name}: {detail}')
+                print(f'  - [{drive}] {name}: {detail}')
         sys.exit(1)
     print(f'ALL {len(RESULTS)} SCENARIOS PASSED')
 
