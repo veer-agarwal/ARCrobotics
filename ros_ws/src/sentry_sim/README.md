@@ -1,0 +1,68 @@
+# sentry_sim
+
+Gazebo sim of our Sentry robot with the Odin1 lidar. Made this so we can test the nav code without the real robot.
+
+What's in it
+- the arena (12x8m field with ramps, high ground, bumpy road)
+- the sentry (real dimensions from the CAD, drives with 4 swerve wheels, gimbal pitch works)
+- a fake Odin1 lidar + IMU on the turret in the right spot
+- keyboard controls
+
+## Setup (Ubuntu 22.04, ROS2 Humble, Gazebo Harmonic)
+
+```bash
+sudo apt install ros-humble-ros-gzharmonic ros-humble-xacro ros-humble-robot-state-publisher ros-humble-rviz2 ros-humble-tf2-tools
+mkdir -p ~/sentry_ws/src && cd ~/sentry_ws/src
+git clone <this repo> sentry_sim
+cd ~/sentry_ws && colcon build --symlink-install
+source install/setup.bash
+```
+
+## Run it
+
+```bash
+ros2 launch sentry_sim sim.launch.py
+```
+
+Gazebo and RViz open with the robot in the red start zone.
+
+Drive it (new terminal):
+
+```bash
+source ~/sentry_ws/install/setup.bash
+ros2 run sentry_sim wasd_teleop.py
+```
+
+| key | does |
+|---|---|
+| W / S | forward / back |
+| A / D | strafe left / right |
+| Q / E | turn left / right |
+| R / F | gimbal up / down |
+| Shift | go faster |
+| Space | stop |
+| Esc | quit |
+
+## Useful stuff
+
+```bash
+ros2 launch sentry_sim sim.launch.py world:=test_arena start:=custom x:=0 y:=0   # simpler test room
+ros2 launch sentry_sim sim.launch.py headless:=true rviz:=false                    # no window (for the AGX)
+ros2 launch sentry_sim sim.launch.py with_odin1:=false                             # robot only, no lidar
+ros2 run sentry_sim demo_drive.py                                                  # scripted drive for the video
+ros2 run sentry_sim diagnose.sh                                                    # if something looks broken
+```
+
+Lidar comes out on `/odin1/points` (frame `lidar`), odom on `/odom`, drive commands go in on `/cmd_vel`. Frame names match `shanghai_sentry.yaml` in controls_odin1_nav.
+
+The Odin1 sensor is its own file, `urdf/odin1.urdf.xacro`, so you can change its specs or swap it out without touching the robot.
+
+## If it acts weird
+
+Robot floating or looks like the old version: an old gazebo is probably still running.
+```bash
+pkill -f "gz sim"
+```
+then launch again.
+
+More detail (physics, all the topics, tests, dimensions): `docs/DETAILS.md`

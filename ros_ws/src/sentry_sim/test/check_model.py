@@ -1,0 +1,762 @@
+#!/usr/bin/env python3
+"""Static model / config consistency check for sentry_sim (no ROS, no Gazebo needed).
+
+Needs only python3 + the `xacro` pip package (+ xmllint if installed, `gz` optional).
+
+    python3 test/check_model.py [--verbose]
+
+What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
+  * URDF renders with xacro for the default args, with_odin1:=false and with_camera:=true
+  * XML well-formedness of the rendered URDF and of worlds/*.sdf
+  * every link has an <inertial> with mass > 0, a positive inertia diagonal that
+    satisfies the triangle inequalities; total mass 15..20 kg; combined CoM height 0.15..0.25 m
+  * wheel joints sit at (+/-0.18, +/-0.18, 0.065) in the base_footprint frame; unit joint axes;
+    pitch joint limits match CONTRACT.md (lower < 0 < upper, effort > 0)
+  * expected links / joints / frame ids exist (with and without the Odin1)
+  * Gazebo systems in the URDF: 8 velocity JointControllers on swerve/<m>/steer_vel and
+    swerve/<m>/wheel, 1 force-mode JointPositionController on pitch_joint (gimbal/pitch_cmd),
+    JointStatePublisher, OdometryPublisher
+  * Odin1 sensors: gpu_lidar 240x180 @ 15 Hz, range 0.2..30 m, frame `lidar`, topic consistent
+    with config/bridge.yaml; imu topic consistent with bridge.yaml
+  * every plugin / sensor topic in the URDF is bridged in the right direction, /cmd_vel is NOT bridged
+  * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart
+  * scripts/swerve_controller.py only references joint names that exist in the URDF
+  * kinematics unit tests against sentry_sim/swerve_kinematics.py (IK / FK / choose_steer / steer_gain)
+  * if `gz` is on PATH: `gz sdf -p` on the URDF and both worlds
+"""
+import argparse
+import glob
+import math
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PKG)
+
+MODULES = ['fl', 'fr', 'rl', 'rr']
+WHEEL_R = 0.065
+WHEEL_X = WHEEL_Y = 0.18
+PITCH_LOWER, PITCH_UPPER = -0.5236, 0.3491
+
+VERBOSE = False
+RESULTS = []  # (name, ok, detail)
+
+
+def check(name, ok, detail=''):
+    RESULTS.append((name, bool(ok), detail))
+    tag = 'PASS' if ok else 'FAIL'
+    if VERBOSE or not ok:
+        print(f'[{tag}] {name}' + (f'  -- {detail}' if detail else ''))
+    else:
+        print(f'[{tag}] {name}')
+    return bool(ok)
+
+
+def vlog(msg):
+    if VERBOSE:
+        print('       ' + msg)
+
+
+# ----------------------------------------------------------------------------- helpers
+def rpy_to_mat(r, p, y):
+    cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
+    # URDF: R = Rz(yaw) * Ry(pitch) * Rx(roll)
+    return [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ]
+
+
+def mat_mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def mat_vec(a, v):
+    return [sum(a[i][k] * v[k] for k in range(3)) for i in range(3)]
+
+
+def vec_add(a, b):
+    return [x + y for x, y in zip(a, b)]
+
+
+def floats(s, n=3, default=0.0):
+    if s is None:
+        return [default] * n
+    vals = [float(t) for t in s.replace(',', ' ').split()]
+    return vals if len(vals) == n else [default] * n
+
+
+def origin_of(el):
+    o = el.find('origin') if el is not None else None
+    if o is None:
+        return [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+    return floats(o.get('xyz')), floats(o.get('rpy'))
+
+
+def render_urdf(mappings=None):
+    """Render urdf/sentry.urdf.xacro with $(find sentry_sim) replaced by the package root."""
+    import xacro
+    src_path = os.path.join(PKG, 'urdf', 'sentry.urdf.xacro')
+    with open(src_path) as f:
+        src = f.read().replace('$(find sentry_sim)', PKG)
+    tmpdir = tempfile.mkdtemp(prefix='sentry_check_')
+    tmp_xacro = os.path.join(tmpdir, 'sentry.urdf.xacro')
+    with open(tmp_xacro, 'w') as f:
+        f.write(src)
+    doc = xacro.process_file(tmp_xacro, mappings=mappings or {})
+    xml = doc.toprettyxml(indent='  ')
+    out = os.path.join(tmpdir, 'sentry.urdf')
+    with open(out, 'w') as f:
+        f.write(xml)
+    return xml, out
+
+
+def load_yaml_list(path):
+    """config/bridge.yaml is a flat list of flat dicts; use PyYAML if present, else a tiny parser."""
+    with open(path) as f:
+        text = f.read()
+    try:
+        import yaml
+        data = yaml.safe_load(text)
+        return data or []
+    except ImportError:
+        pass
+    items, cur = [], None
+    for raw in text.splitlines():
+        line = raw.split('#', 1)[0].rstrip()
+        if not line.strip():
+            continue
+        m = re.match(r'^\s*-\s+(\w+):\s*(.*)$', line)
+        if m:
+            cur = {m.group(1): m.group(2).strip().strip('"\'')}
+            items.append(cur)
+            continue
+        m = re.match(r'^\s+(\w+):\s*(.*)$', line)
+        if m and cur is not None:
+            cur[m.group(1)] = m.group(2).strip().strip('"\'')
+    return items
+
+
+def norm_topic(t):
+    return '/' + t.strip().lstrip('/') if t is not None else None
+
+
+def xml_wellformed(path):
+    if shutil.which('xmllint'):
+        r = subprocess.run(['xmllint', '--noout', path], capture_output=True, text=True)
+        return r.returncode == 0, (r.stderr.strip().splitlines() or [''])[0]
+    try:
+        ET.parse(path)
+        return True, 'ElementTree'
+    except ET.ParseError as e:
+        return False, str(e)
+
+
+# ----------------------------------------------------------------------------- URDF model
+class Model:
+    def __init__(self, xml):
+        self.root = ET.fromstring(xml)
+        self.links = {l.get('name'): l for l in self.root.findall('link')}
+        self.joints = {j.get('name'): j for j in self.root.findall('joint')}
+        self.children = {}  # parent -> [joint]
+        for j in self.joints.values():
+            self.children.setdefault(j.find('parent').get('link'), []).append(j)
+        self.frames = self._frames()
+
+    def _frames(self):
+        """World (base_footprint) pose of every link frame at rest (all joint values 0)."""
+        frames = {}
+        if 'base_footprint' not in self.links:
+            return frames
+        eye = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        stack = [('base_footprint', [0.0, 0.0, 0.0], eye)]
+        while stack:
+            name, pos, rot = stack.pop()
+            frames[name] = (pos, rot)
+            for j in self.children.get(name, []):
+                xyz, rpy = origin_of(j)
+                cpos = vec_add(pos, mat_vec(rot, xyz))
+                crot = mat_mul(rot, rpy_to_mat(*rpy))
+                stack.append((j.find('child').get('link'), cpos, crot))
+        return frames
+
+    def joint_world_pos(self, jname):
+        j = self.joints[jname]
+        parent = j.find('parent').get('link')
+        pos, rot = self.frames[parent]
+        xyz, _ = origin_of(j)
+        return vec_add(pos, mat_vec(rot, xyz))
+
+    def gazebo_blocks(self):
+        return self.root.findall('gazebo')
+
+    def plugins(self):
+        out = []
+        for g in self.gazebo_blocks():
+            for p in g.findall('plugin'):
+                out.append(p)
+        return out
+
+    def sensors(self):
+        out = []
+        for g in self.gazebo_blocks():
+            for s in g.findall('sensor'):
+                out.append((g.get('reference'), s))
+        return out
+
+
+def check_inertials(model, label):
+    bad = []
+    total = 0.0
+    com = [0.0, 0.0, 0.0]
+    for name, link in model.links.items():
+        inertial = link.find('inertial')
+        if inertial is None:
+            bad.append(f'{name}: no <inertial>')
+            continue
+        mass_el = inertial.find('mass')
+        inertia = inertial.find('inertia')
+        if mass_el is None or inertia is None:
+            bad.append(f'{name}: inertial missing mass or inertia')
+            continue
+        m = float(mass_el.get('value'))
+        if not m > 0:
+            bad.append(f'{name}: mass {m} <= 0')
+        try:
+            ixx, iyy, izz = (float(inertia.get(k)) for k in ('ixx', 'iyy', 'izz'))
+        except (TypeError, ValueError):
+            bad.append(f'{name}: inertia diagonal not numeric')
+            continue
+        if not (ixx > 0 and iyy > 0 and izz > 0):
+            bad.append(f'{name}: inertia diagonal not positive ({ixx:.3g},{iyy:.3g},{izz:.3g})')
+        eps = 1e-12
+        if not (ixx + iyy >= izz - eps and ixx + izz >= iyy - eps and iyy + izz >= ixx - eps):
+            bad.append(f'{name}: inertia triangle inequality violated ({ixx:.3g},{iyy:.3g},{izz:.3g})')
+        total += m
+        if name in model.frames:
+            pos, rot = model.frames[name]
+            xyz, _ = origin_of(inertial)
+            c = vec_add(pos, mat_vec(rot, xyz))
+            com = vec_add(com, [m * x for x in c])
+        else:
+            bad.append(f'{name}: not reachable from base_footprint')
+    check(f'{label}: all links have valid <inertial>', not bad, '; '.join(bad[:6]))
+    check(f'{label}: total mass in [15, 20] kg', 15.0 <= total <= 20.0, f'total = {total:.3f} kg')
+    if total > 0:
+        cz = com[2] / total
+        check(f'{label}: combined CoM z in [0.15, 0.25] m', 0.15 <= cz <= 0.25,
+              f'CoM = ({com[0] / total:.3f}, {com[1] / total:.3f}, {cz:.3f}) m')
+
+
+def check_structure(model, label, with_odin1, with_camera):
+    expected_links = ['base_footprint', 'turret_link', 'pitch_link']
+    expected_joints = ['pitch_joint']
+    for m in MODULES:
+        expected_links += [f'{m}_steer_link', f'{m}_wheel_link']
+        expected_joints += [f'{m}_steer_joint', f'{m}_wheel_joint']
+    if with_odin1:
+        expected_links += ['odin1_link', 'lidar', 'imu']
+    if with_camera:
+        expected_links += ['camera_link', 'camera_optical']
+    missing = [l for l in expected_links if l not in model.links]
+    check(f'{label}: expected links exist', not missing, 'missing ' + ', '.join(missing))
+    missing = [j for j in expected_joints if j not in model.joints]
+    check(f'{label}: expected joints exist', not missing, 'missing ' + ', '.join(missing))
+    if with_odin1:
+        unexpected = [l for l in ('odin1_link', 'lidar', 'imu') if l not in model.links]
+        check(f'{label}: frame ids lidar/imu/base_footprint/turret_link exist',
+              not unexpected and 'base_footprint' in model.links and 'turret_link' in model.links,
+              'missing ' + ', '.join(unexpected))
+    else:
+        present = [l for l in ('odin1_link', 'lidar', 'imu') if l in model.links]
+        check(f'{label}: no Odin1 links when with_odin1:=false', not present, 'found ' + ', '.join(present))
+
+    # frame chain
+    chain_ok = True
+    detail = []
+    for child, parent in (('turret_link', 'base_footprint'), ('pitch_link', 'turret_link')):
+        j = next((j for j in model.joints.values() if j.find('child').get('link') == child), None)
+        if j is None or j.find('parent').get('link') != parent:
+            chain_ok = False
+            detail.append(f'{parent} -> {child} not found')
+    if with_odin1:
+        for child, parent in (('odin1_link', 'turret_link'), ('lidar', 'odin1_link'), ('imu', 'odin1_link')):
+            j = next((j for j in model.joints.values() if j.find('child').get('link') == child), None)
+            if j is None or j.find('parent').get('link') != parent:
+                chain_ok = False
+                detail.append(f'{parent} -> {child} not found')
+    check(f'{label}: frame tree odom->base_footprint->turret_link->pitch_link (+odin1_link->lidar,imu)',
+          chain_ok, '; '.join(detail))
+
+    # wheel joint positions
+    bad = []
+    for m in MODULES:
+        jn = f'{m}_wheel_joint'
+        if jn not in model.joints:
+            continue
+        x, y, z = model.joint_world_pos(jn)
+        ex = WHEEL_X if m[0] == 'f' else -WHEEL_X
+        ey = WHEEL_Y if m[1] == 'l' else -WHEEL_Y
+        if abs(z - WHEEL_R) > 1e-6 or abs(x - ex) > 1e-6 or abs(y - ey) > 1e-6:
+            bad.append(f'{jn} at ({x:.4f},{y:.4f},{z:.4f}) expected ({ex},{ey},{WHEEL_R})')
+        vlog(f'{jn}: ({x:.4f}, {y:.4f}, {z:.4f})')
+    check(f'{label}: wheel joints at (+/-0.18, +/-0.18, r=0.065)', not bad, '; '.join(bad))
+
+    # joint types and axes
+    bad = []
+    for jn, j in model.joints.items():
+        t = j.get('type')
+        if t in ('fixed', 'floating'):
+            continue
+        ax = j.find('axis')
+        v = floats(ax.get('xyz') if ax is not None else '1 0 0')
+        n = math.sqrt(sum(c * c for c in v))
+        if abs(n - 1.0) > 1e-6:
+            bad.append(f'{jn} axis {v} |axis|={n:.4f}')
+    check(f'{label}: all joint axes unit length', not bad, '; '.join(bad))
+    bad = []
+    for m in MODULES:
+        for kind, axis in (('steer', [0, 0, 1]), ('wheel', [0, 1, 0])):
+            jn = f'{m}_{kind}_joint'
+            j = model.joints.get(jn)
+            if j is None:
+                continue
+            if j.get('type') != 'continuous':
+                bad.append(f'{jn} type {j.get("type")}')
+            ax = floats(j.find('axis').get('xyz')) if j.find('axis') is not None else [1, 0, 0]
+            if any(abs(a - b) > 1e-9 for a, b in zip(ax, axis)):
+                bad.append(f'{jn} axis {ax} expected {axis}')
+    check(f'{label}: swerve joints continuous, steer about Z, wheel about Y', not bad, '; '.join(bad))
+
+    # pitch joint
+    pj = model.joints.get('pitch_joint')
+    if pj is not None:
+        lim = pj.find('limit')
+        ok = pj.get('type') == 'revolute' and lim is not None
+        detail = ''
+        if ok:
+            lo, up, eff = float(lim.get('lower', 'nan')), float(lim.get('upper', 'nan')), float(lim.get('effort', '0'))
+            ax = floats(pj.find('axis').get('xyz')) if pj.find('axis') is not None else [1, 0, 0]
+            ok = lo < 0 < up and eff > 0 and abs(lo - PITCH_LOWER) < 1e-3 and abs(up - PITCH_UPPER) < 1e-3 \
+                and all(abs(a - b) < 1e-9 for a, b in zip(ax, [0, 1, 0]))
+            detail = f'lower={lo:.4f} upper={up:.4f} effort={eff} axis={ax} (contract: {PITCH_LOWER}, {PITCH_UPPER}, axis Y)'
+        check(f'{label}: pitch_joint revolute about Y, lower<0<upper matching CONTRACT, effort>0', ok, detail)
+
+
+def check_plugins(model, label):
+    plugins = model.plugins()
+    by_name = {}
+    for p in plugins:
+        by_name.setdefault(p.get('name', ''), []).append(p)
+    jc = by_name.get('gz::sim::systems::JointController', [])
+    topics = {}
+    for p in jc:
+        jn = (p.findtext('joint_name') or '').strip()
+        topics[jn] = norm_topic(p.findtext('topic'))
+    bad = []
+    if len(jc) != 8:
+        bad.append(f'{len(jc)} JointController plugins (expected 8)')
+    for m in MODULES:
+        want = {f'{m}_steer_joint': f'/swerve/{m}/steer_vel', f'{m}_wheel_joint': f'/swerve/{m}/wheel'}
+        for jn, t in want.items():
+            if topics.get(jn) != t:
+                bad.append(f'{jn}: topic {topics.get(jn)} expected {t}')
+    for p in jc:
+        if p.find('use_force_commands') is not None and (p.findtext('use_force_commands') or '').strip().lower() in ('1', 'true'):
+            bad.append(f'{p.findtext("joint_name")}: JointController in force mode (expected velocity mode)')
+    check(f'{label}: 8 velocity JointControllers on swerve/<m>/steer_vel and swerve/<m>/wheel', not bad, '; '.join(bad))
+
+    jpc = by_name.get('gz::sim::systems::JointPositionController', [])
+    bad = []
+    if len(jpc) != 1:
+        bad.append(f'{len(jpc)} JointPositionController plugins (expected 1)')
+    for p in jpc:
+        if (p.findtext('joint_name') or '').strip() != 'pitch_joint':
+            bad.append(f'joint_name {p.findtext("joint_name")} expected pitch_joint')
+        if norm_topic(p.findtext('topic')) != '/gimbal/pitch_cmd':
+            bad.append(f'topic {p.findtext("topic")} expected gimbal/pitch_cmd')
+        if p.find('use_velocity_commands') is not None:
+            bad.append('has <use_velocity_commands> (must be force-mode PID)')
+        for tag in ('p_gain', 'cmd_max', 'cmd_min'):
+            if p.find(tag) is None:
+                bad.append(f'missing <{tag}>')
+    check(f'{label}: 1 force-mode JointPositionController on pitch_joint / gimbal/pitch_cmd', not bad, '; '.join(bad))
+
+    check(f'{label}: JointStatePublisher present', 'gz::sim::systems::JointStatePublisher' in by_name)
+    odom = by_name.get('gz::sim::systems::OdometryPublisher', [])
+    bad = []
+    if len(odom) != 1:
+        bad.append(f'{len(odom)} OdometryPublisher plugins')
+    for p in odom:
+        if (p.findtext('odom_frame') or 'odom').strip() != 'odom':
+            bad.append(f'odom_frame {p.findtext("odom_frame")}')
+        if (p.findtext('robot_base_frame') or '').strip() != 'base_footprint':
+            bad.append(f'robot_base_frame {p.findtext("robot_base_frame")} expected base_footprint')
+    check(f'{label}: OdometryPublisher odom -> base_footprint', not bad, '; '.join(bad))
+    return plugins
+
+
+def check_sensors(model, label, bridge, with_camera):
+    sensors = model.sensors()
+    lidar = [(ref, s) for ref, s in sensors if s.get('type') == 'gpu_lidar']
+    imu = [(ref, s) for ref, s in sensors if s.get('type') == 'imu']
+    bridge_by_ros = {norm_topic(e.get('ros_topic_name')): e for e in bridge}
+
+    bad = []
+    if len(lidar) != 1:
+        bad.append(f'{len(lidar)} gpu_lidar sensors (expected 1)')
+    for ref, s in lidar:
+        if ref != 'lidar':
+            bad.append(f'lidar sensor attached to {ref} (expected link lidar)')
+        if (s.findtext('gz_frame_id') or '').strip() != 'lidar':
+            bad.append(f'gz_frame_id {s.findtext("gz_frame_id")} expected lidar')
+        try:
+            ur = float(s.findtext('update_rate'))
+            hs = int(float(s.findtext('lidar/scan/horizontal/samples')))
+            vs = int(float(s.findtext('lidar/scan/vertical/samples')))
+            rmin = float(s.findtext('lidar/range/min'))
+            rmax = float(s.findtext('lidar/range/max'))
+        except (TypeError, ValueError) as e:
+            bad.append(f'lidar spec unreadable: {e}')
+            continue
+        if abs(ur - 15) > 1e-9:
+            bad.append(f'update_rate {ur} expected 15')
+        if (hs, vs) != (240, 180):
+            bad.append(f'samples {hs}x{vs} expected 240x180')
+        if abs(rmin - 0.2) > 1e-9 or abs(rmax - 30.0) > 1e-9:
+            bad.append(f'range {rmin}..{rmax} expected 0.2..30')
+        topic = norm_topic(s.findtext('topic'))
+        entry = bridge_by_ros.get('/odin1/points')
+        if entry is None:
+            bad.append('bridge.yaml has no entry for ROS /odin1/points')
+        elif norm_topic(entry.get('gz_topic_name')) != topic + '/points':
+            bad.append(f'sensor topic {topic} + /points != bridge gz topic {entry.get("gz_topic_name")}')
+        elif entry.get('direction') != 'GZ_TO_ROS':
+            bad.append(f'/odin1/points direction {entry.get("direction")}')
+        vlog(f'lidar: topic {topic}, {hs}x{vs} @ {ur} Hz, range {rmin}..{rmax}')
+    check(f'{label}: Odin1 gpu_lidar spec + topic consistent with bridge.yaml', not bad, '; '.join(bad))
+
+    bad = []
+    if len(imu) != 1:
+        bad.append(f'{len(imu)} imu sensors (expected 1)')
+    for ref, s in imu:
+        if ref != 'imu' or (s.findtext('gz_frame_id') or '').strip() != 'imu':
+            bad.append(f'imu sensor on {ref} / gz_frame_id {s.findtext("gz_frame_id")} (expected imu)')
+        topic = norm_topic(s.findtext('topic'))
+        entry = bridge_by_ros.get('/odin1/imu')
+        if entry is None:
+            bad.append('bridge.yaml has no entry for ROS /odin1/imu')
+        elif norm_topic(entry.get('gz_topic_name')) != topic:
+            bad.append(f'imu topic {topic} != bridge gz topic {entry.get("gz_topic_name")}')
+        elif entry.get('direction') != 'GZ_TO_ROS':
+            bad.append(f'/odin1/imu direction {entry.get("direction")}')
+    check(f'{label}: Odin1 imu sensor topic consistent with bridge.yaml', not bad, '; '.join(bad))
+
+    if with_camera:
+        cam = [(ref, s) for ref, s in sensors if s.get('type') == 'camera']
+        bad = []
+        if len(cam) != 1:
+            bad.append(f'{len(cam)} camera sensors (expected 1)')
+        for ref, s in cam:
+            topic = norm_topic(s.findtext('topic'))
+            img = bridge_by_ros.get('/camera/image')
+            info = bridge_by_ros.get('/camera/camera_info')
+            if img is None or norm_topic(img.get('gz_topic_name')) != topic or img.get('direction') != 'GZ_TO_ROS':
+                bad.append(f'/camera/image bridge entry missing or gz topic != {topic}')
+            # gz-sensors derives camera_info from <topic> with a trailing "/image" stripped
+            stripped = re.sub(r'/image$', '', topic)
+            accept = {stripped + '/camera_info', topic + '/camera_info'}
+            if info is None or norm_topic(info.get('gz_topic_name')) not in accept or info.get('direction') != 'GZ_TO_ROS':
+                bad.append(f'/camera/camera_info bridge gz topic must be one of {sorted(accept)}')
+        check(f'{label}: camera sensor topics consistent with bridge.yaml', not bad, '; '.join(bad))
+    return sensors
+
+
+def check_bridge_coverage(model, label, bridge, plugins, sensors):
+    by_gz = {}
+    for e in bridge:
+        by_gz.setdefault(norm_topic(e.get('gz_topic_name')), []).append(e)
+    bad = []
+    # command topics from plugins
+    for p in plugins:
+        t = p.findtext('topic')
+        if t is None:
+            continue
+        t = norm_topic(t)
+        name = p.get('name', '')
+        want_dir = 'GZ_TO_ROS' if name.endswith(('JointStatePublisher', 'OdometryPublisher')) else 'ROS_TO_GZ'
+        entries = by_gz.get(t, [])
+        if not entries:
+            bad.append(f'plugin topic {t} not bridged')
+        elif not any(e.get('direction') == want_dir for e in entries):
+            bad.append(f'{t} direction {[e.get("direction") for e in entries]} expected {want_dir}')
+    for p in plugins:
+        if p.get('name', '').endswith('OdometryPublisher'):
+            for tag, want in (('odom_topic', '/odom'), ('tf_topic', '/tf')):
+                t = norm_topic(p.findtext(tag) or want.lstrip('/'))
+                entries = by_gz.get(t, [])
+                if not entries or not any(e.get('direction') == 'GZ_TO_ROS' for e in entries):
+                    bad.append(f'{tag} {t} not bridged GZ_TO_ROS')
+    # sensor topics
+    for ref, s in sensors:
+        t = s.findtext('topic')
+        if t is None:
+            continue
+        t = norm_topic(t)
+        if s.get('type') == 'gpu_lidar':
+            t = t + '/points'
+        entries = by_gz.get(t, [])
+        if not entries:
+            bad.append(f'sensor topic {t} not bridged')
+        elif not any(e.get('direction') == 'GZ_TO_ROS' for e in entries):
+            bad.append(f'{t} direction {[e.get("direction") for e in entries]} expected GZ_TO_ROS')
+    check(f'{label}: every URDF plugin/sensor topic is bridged in the right direction', not bad, '; '.join(bad))
+
+
+def check_bridge_static(bridge):
+    ros_topics = [norm_topic(e.get('ros_topic_name')) for e in bridge]
+    check('bridge.yaml: /cmd_vel is NOT bridged (ROS only, consumed by swerve_controller)',
+          '/cmd_vel' not in ros_topics and '/cmd_vel' not in [norm_topic(e.get('gz_topic_name')) for e in bridge])
+    bad = []
+    for e in bridge:
+        for k in ('ros_topic_name', 'gz_topic_name', 'ros_type_name', 'gz_type_name', 'direction'):
+            if k not in e:
+                bad.append(f'{e.get("ros_topic_name")}: missing {k}')
+        if e.get('direction') not in ('GZ_TO_ROS', 'ROS_TO_GZ', 'BIDIRECTIONAL'):
+            bad.append(f'{e.get("ros_topic_name")}: bad direction {e.get("direction")}')
+    check('bridge.yaml: every entry complete with a valid direction', not bad, '; '.join(bad[:5]))
+    by_ros = {norm_topic(e.get('ros_topic_name')): e for e in bridge}
+    expect = {
+        '/clock': ('GZ_TO_ROS', 'rosgraph_msgs/msg/Clock', 'gz.msgs.Clock'),
+        '/odom': ('GZ_TO_ROS', 'nav_msgs/msg/Odometry', 'gz.msgs.Odometry'),
+        '/tf': ('GZ_TO_ROS', 'tf2_msgs/msg/TFMessage', 'gz.msgs.Pose_V'),
+        '/joint_states': ('GZ_TO_ROS', 'sensor_msgs/msg/JointState', 'gz.msgs.Model'),
+        '/gimbal/pitch_cmd': ('ROS_TO_GZ', 'std_msgs/msg/Float64', 'gz.msgs.Double'),
+        '/odin1/points': ('GZ_TO_ROS', 'sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked'),
+        '/odin1/imu': ('GZ_TO_ROS', 'sensor_msgs/msg/Imu', 'gz.msgs.IMU'),
+    }
+    for m in MODULES:
+        expect[f'/swerve/{m}/steer_vel'] = ('ROS_TO_GZ', 'std_msgs/msg/Float64', 'gz.msgs.Double')
+        expect[f'/swerve/{m}/wheel'] = ('ROS_TO_GZ', 'std_msgs/msg/Float64', 'gz.msgs.Double')
+    bad = []
+    for t, (d, rt, gt) in expect.items():
+        e = by_ros.get(t)
+        if e is None:
+            bad.append(f'{t} missing')
+        elif (e.get('direction'), e.get('ros_type_name'), e.get('gz_type_name')) != (d, rt, gt):
+            bad.append(f'{t}: {e.get("direction")}/{e.get("ros_type_name")}/{e.get("gz_type_name")}')
+    check('bridge.yaml: CONTRACT topics present with the right types and directions', not bad, '; '.join(bad[:6]))
+    stale = [t for t in by_ros if re.match(r'^/swerve/\w+/steer$', t)]
+    check('bridge.yaml: no stale /swerve/<m>/steer (angle) topics', not stale, ', '.join(stale))
+
+
+def check_worlds():
+    worlds = sorted(glob.glob(os.path.join(PKG, 'worlds', '*.sdf')))
+    check('worlds: arc_arena.sdf and test_arena.sdf exist',
+          {os.path.basename(w) for w in worlds} >= {'arc_arena.sdf', 'test_arena.sdf'},
+          ', '.join(os.path.basename(w) for w in worlds))
+    need = {'Physics', 'UserCommands', 'SceneBroadcaster', 'Contact', 'Sensors', 'Imu'}
+    for w in worlds:
+        base = os.path.basename(w)
+        ok, detail = xml_wellformed(w)
+        check(f'worlds/{base}: XML well-formed', ok, detail)
+        if not ok:
+            continue
+        root = ET.parse(w).getroot()
+        world = root.find('world')
+        if world is None:
+            check(f'worlds/{base}: has <world>', False)
+            continue
+        names = {p.get('name', '').split('::')[-1] for p in world.findall('plugin')}
+        missing = need - names
+        sensors = [p for p in world.findall('plugin') if p.get('name', '').endswith('Sensors')]
+        engine = sensors[0].findtext('render_engine') if sensors else None
+        check(f'worlds/{base}: systems {sorted(need)} loaded, Sensors render_engine ogre2',
+              not missing and (engine or '').strip() == 'ogre2',
+              (f'missing {sorted(missing)}; ' if missing else '') + f'render_engine={engine}')
+        phys = world.find('physics')
+        check(f'worlds/{base}: physics type dart', phys is not None and phys.get('type') == 'dart',
+              f'type={phys.get("type") if phys is not None else None}')
+    return worlds
+
+
+def check_controller_joint_names(model):
+    path = os.path.join(PKG, 'scripts', 'swerve_controller.py')
+    if not os.path.exists(path):
+        check('scripts/swerve_controller.py exists', False)
+        return
+    src = open(path).read()
+    refs = set()
+    # literal fl_steer_joint, f-string {m}_steer_joint, or suffix matching ('_steer_joint', <m>_steer_joint):
+    # anything that is not a concrete module name expands to all four modules.
+    for m in re.finditer(r"(\{[^}]*\}|<\w+>|[a-z]{2}|)_(steer|wheel)_joint", src):
+        prefix, kind = m.group(1), m.group(2)
+        if prefix not in MODULES:
+            for mod in MODULES:
+                refs.add(f'{mod}_{kind}_joint')
+        else:
+            refs.add(f'{prefix}_{kind}_joint')
+    if 'pitch_joint' in src:
+        refs.add('pitch_joint')
+    missing = sorted(r for r in refs if r not in model.joints)
+    check('scripts/swerve_controller.py references only joint names that exist in the URDF',
+          refs and not missing, ('missing ' + ', '.join(missing)) if missing else f'{len(refs)} joint names referenced')
+    check('scripts/swerve_controller.py publishes swerve/<m>/steer_vel and swerve/<m>/wheel',
+          'steer_vel' in src and re.search(r"swerve/\{?\w+\}?/wheel", src) is not None,
+          'steer_vel not found' if 'steer_vel' not in src else '')
+    check('scripts/swerve_controller.py imports sentry_sim.swerve_kinematics',
+          'swerve_kinematics' in src)
+
+
+def check_kinematics():
+    try:
+        from sentry_sim import swerve_kinematics as sk
+    except Exception as e:  # noqa: BLE001
+        check('kinematics: import sentry_sim.swerve_kinematics', False, repr(e))
+        return
+    check('kinematics: import sentry_sim.swerve_kinematics', True)
+    r = WHEEL_R
+    tol = 1e-9
+    for fn in ('MODULES', 'module_positions', 'module_targets', 'choose_steer', 'wrap', 'steer_gain', 'forward_kinematics'):
+        if not hasattr(sk, fn):
+            check(f'kinematics: module exposes {fn}', False)
+            return
+    check('kinematics: MODULES == [fl, fr, rl, rr]', list(sk.MODULES) == MODULES, str(sk.MODULES))
+    pos = sk.module_positions(WHEEL_X, WHEEL_Y)
+    check('kinematics: module_positions layout fl=(+,+) fr=(+,-) rl=(-,+) rr=(-,-)',
+          pos == {'fl': (WHEEL_X, WHEEL_Y), 'fr': (WHEEL_X, -WHEEL_Y), 'rl': (-WHEEL_X, WHEEL_Y), 'rr': (-WHEEL_X, -WHEEL_Y)},
+          str(pos))
+
+    t = sk.module_targets(1.0, 0.0, 0.0, pos, r)
+    bad = [m for m in MODULES if abs(t[m][0]) > tol or abs(t[m][1] - 1.0 / r) > tol]
+    check('kinematics: pure forward -> all steer 0, wheel v/r', not bad, str(t) if bad else '')
+
+    t = sk.module_targets(0.0, 0.0, 2.0, pos, r)
+    bad = []
+    for m in MODULES:
+        px, py = pos[m]
+        want = math.atan2(px, -py)
+        if abs(sk.wrap(t[m][0] - want)) > tol or abs(t[m][1] - 2.0 * math.hypot(px, py) / r) > tol:
+            bad.append(f'{m}: {t[m]} expected ({want:.4f}, {2.0 * math.hypot(px, py) / r:.4f})')
+    check('kinematics: pure yaw -> tangential steer angles, equal wheel speeds', not bad, '; '.join(bad))
+
+    rng = random.Random(7)
+    worst = 0.0
+    for _ in range(50):
+        v = (rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-6, 6))
+        tg = sk.module_targets(*v, pos, r)
+        steer = {m: tg[m][0] for m in MODULES}
+        ww = {m: tg[m][1] for m in MODULES}
+        # flip half the modules to exercise sign handling
+        for m in ('fr', 'rl'):
+            steer[m] = sk.wrap(steer[m] + math.pi)
+            ww[m] = -ww[m]
+        fk = sk.forward_kinematics(steer, ww, pos, r)
+        worst = max(worst, max(abs(a - b) for a, b in zip(fk, v)))
+    check('kinematics: FK(IK(v)) round trip < 1e-9 for 50 random v', worst < 1e-9, f'worst error {worst:.2e}')
+
+    cmd, flip = sk.choose_steer(math.radians(170), 0.0, 0.0)
+    ok1 = flip == -1 and abs(cmd - math.radians(-10)) < 1e-9
+    cmd2, flip2 = sk.choose_steer(math.radians(80), 0.0, 0.0)
+    ok2 = flip2 == 1 and abs(cmd2 - math.radians(80)) < 1e-9
+    cur = 4 * math.pi + 0.2
+    cmd3, flip3 = sk.choose_steer(math.pi - 0.1, cur, cur)
+    ok3 = flip3 == -1 and abs(cmd3 - (cur - 0.3)) < 1e-9
+    check('kinematics: choose_steer picks the <90 deg option, flips sign, stays unwrapped',
+          ok1 and ok2 and ok3, f'170->({cmd:.4f},{flip}) 80->({cmd2:.4f},{flip2}) multiturn->({cmd3:.4f},{flip3})')
+
+    ok = sk.steer_gain(0.0, 0.35) == 1.0 and abs(sk.steer_gain(math.pi / 2, 0.35)) < 1e-12 \
+        and abs(sk.steer_gain(math.pi / 3, 0.35) - 0.5) < 1e-9 and sk.steer_gain(math.pi, 0.35) == 0.0
+    check('kinematics: steer_gain(0)=1, steer_gain(pi/2)=0, cos in between, clamped at 0', ok)
+    ok = abs(sk.wrap(3 * math.pi) - math.pi) < 1e-9 and abs(sk.wrap(-math.pi) - math.pi) < 1e-9 and abs(sk.wrap(0.3) - 0.3) < 1e-12
+    check('kinematics: wrap -> (-pi, pi]', ok)
+
+
+def check_gz_sdf(urdf_path, worlds):
+    gz = shutil.which('gz')
+    if not gz:
+        print('       (gz not on PATH: skipping `gz sdf -p` checks)')
+        return
+    for f in [urdf_path] + list(worlds):
+        r = subprocess.run([gz, 'sdf', '-p', f], capture_output=True, text=True)
+        err = (r.stderr.strip().splitlines() or [''])[-1]
+        check(f'gz sdf -p {os.path.basename(f)}', r.returncode == 0, err if r.returncode else '')
+
+
+# ----------------------------------------------------------------------------- main
+def main():
+    global VERBOSE
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--verbose', '-v', action='store_true')
+    args = ap.parse_args()
+    VERBOSE = args.verbose
+
+    print(f'sentry_sim model check   package root: {PKG}')
+    bridge_path = os.path.join(PKG, 'config', 'bridge.yaml')
+    try:
+        bridge = load_yaml_list(bridge_path)
+        check('bridge.yaml: loads as a list of topic entries', isinstance(bridge, list) and bridge, f'{len(bridge)} entries')
+    except Exception as e:  # noqa: BLE001
+        check('bridge.yaml: loads as a list of topic entries', False, repr(e))
+        bridge = []
+    if bridge:
+        check_bridge_static(bridge)
+
+    renders = [('default', {}, True, False),
+               ('with_odin1=false', {'with_odin1': 'false'}, False, False),
+               ('with_camera=true', {'with_camera': 'true'}, True, True)]
+    default_urdf_path = None
+    default_model = None
+    for label, mapping, with_odin1, with_camera in renders:
+        try:
+            xml, path = render_urdf(mapping)
+            check(f'{label}: xacro renders', True, path)
+        except Exception as e:  # noqa: BLE001
+            check(f'{label}: xacro renders', False, repr(e))
+            continue
+        ok, detail = xml_wellformed(path)
+        check(f'{label}: URDF XML well-formed', ok, detail)
+        if not ok:
+            continue
+        model = Model(xml)
+        if label == 'default':
+            default_urdf_path, default_model = path, model
+        check_structure(model, label, with_odin1, with_camera)
+        check_inertials(model, label)
+        plugins = check_plugins(model, label)
+        sensors = model.sensors()
+        if with_odin1:
+            sensors = check_sensors(model, label, bridge, with_camera)
+        else:
+            check(f'{label}: no lidar/imu sensors without the Odin1',
+                  not [s for _, s in sensors if s.get('type') in ('gpu_lidar', 'imu')])
+        check_bridge_coverage(model, label, bridge, plugins, sensors)
+
+    worlds = check_worlds()
+    if default_model is not None:
+        check_controller_joint_names(default_model)
+    check_kinematics()
+    if default_urdf_path:
+        check_gz_sdf(default_urdf_path, worlds)
+
+    n_fail = sum(1 for _, ok, _ in RESULTS if not ok)
+    n = len(RESULTS)
+    print('-' * 78)
+    if n_fail:
+        print(f'FAILED: {n_fail} of {n} checks failed')
+        for name, ok, detail in RESULTS:
+            if not ok:
+                print(f'  - {name}' + (f': {detail}' if detail else ''))
+        sys.exit(1)
+    print(f'ALL {n} CHECKS PASSED')
+
+
+if __name__ == '__main__':
+    main()

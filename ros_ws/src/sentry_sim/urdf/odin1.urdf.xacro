@@ -1,0 +1,151 @@
+<?xml version="1.0"?>
+<!--
+  Simulated Manifold Odin1 (LiDAR + IMU) for Gazebo Harmonic.
+
+  Usage from any robot xacro:
+      <xacro:include filename="$(find sentry_sim)/urdf/odin1.urdf.xacro"/>
+      <xacro:odin1 parent="turret_link" xyz="0.0123 0.1636 0.5099" rpy="0 0 0"/>
+
+  The macro creates:
+      [<parent>] => odin1_link (sensor body, box 100 x 62 x 43 mm)
+                    => lidar   (point-cloud frame, matches frames.lidar in shanghai_sentry.yaml)
+                    => imu     (IMU frame,         matches frames.imu)
+  and two Gazebo sensors:
+      gpu_lidar with <topic>[gz_topic_prefix]/lidar   gz publishes the point cloud on [gz_topic_prefix]/lidar/points
+                                                      (and a LaserScan on [gz_topic_prefix]/lidar), 15 Hz
+      imu       with <topic>[gz_topic_prefix]/imu     200 Hz, gaussian noise + bias on gyro and accelerometer
+  Defaults: gz /odin1/lidar/points and /odin1/imu, bridged in config/bridge.yaml to ROS
+  /odin1/points (sensor_msgs/PointCloud2, frame_id lidar) and /odin1/imu (sensor_msgs/Imu, frame_id imu).
+
+  Specs from https://www.3dmanifold.com/products/odin1/ :
+      FOV 120 deg H x 90 deg V, angular resolution 0.5 x 0.5 deg
+      range 0.2 m .. 30 m (10 % reflectivity), 70 m (90 %)
+      up to 700k pts/s, up to 15 fps       => 240 x 180 = 43,200 pts/frame x 15 Hz = 648k pts/s
+      depth accuracy +/-3 cm (1 sigma)
+  IMU noise defaults are typical of a consumer MEMS IMU (BMI088/ICM class): gyro 2e-4 rad/s noise, 1e-3 rad/s bias,
+  accel 7e-3 m/s^2 noise, 2e-2 m/s^2 bias, 200 Hz.
+  Override any spec via the macro parameters.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="odin1" params="parent xyz rpy
+                                    name:=odin1
+                                    lidar_frame:=lidar
+                                    imu_frame:=imu
+                                    gz_topic_prefix:=odin1
+                                    hfov_deg:=120
+                                    vfov_deg:=90
+                                    ang_res_deg:=0.5
+                                    min_range:=0.20
+                                    max_range:=30.0
+                                    update_rate:=15
+                                    range_noise_stddev:=0.03
+                                    imu_rate:=200
+                                    gyro_noise:=2e-4
+                                    gyro_bias:=1e-3
+                                    accel_noise:=7e-3
+                                    accel_bias:=2e-2
+                                    lidar_xyz:='0 0 0'
+                                    lidar_rpy:='0 0 0'
+                                    visualize:=false">
+
+    <!-- ===== sensor body ===== -->
+    <link name="${name}_link">
+      <visual>
+        <geometry><box size="0.100 0.062 0.043"/></geometry>
+        <material name="${name}_black"><color rgba="0.1 0.1 0.1 1"/></material>
+      </visual>
+      <collision>
+        <geometry><box size="0.100 0.062 0.043"/></geometry>
+      </collision>
+      <inertial>
+        <mass value="0.28"/>
+        <inertia ixx="0.00013" ixy="0" ixz="0" iyy="0.00028" iyz="0" izz="0.00033"/>
+      </inertial>
+    </link>
+    <joint name="${parent}_to_${name}" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${name}_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+
+    <!-- ===== optical / point-cloud frame ===== -->
+    <link name="${lidar_frame}">
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+    </link>
+    <joint name="${name}_to_${lidar_frame}" type="fixed">
+      <parent link="${name}_link"/>
+      <child link="${lidar_frame}"/>
+      <origin xyz="${lidar_xyz}" rpy="${lidar_rpy}"/>
+    </joint>
+
+    <!-- ===== IMU frame (the datum used in shanghai_sentry.yaml body_to_imu) ===== -->
+    <link name="${imu_frame}">
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+    </link>
+    <joint name="${name}_to_${imu_frame}" type="fixed">
+      <parent link="${name}_link"/>
+      <child link="${imu_frame}"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ===== Gazebo sensors ===== -->
+    <gazebo reference="${lidar_frame}">
+      <sensor name="${name}_lidar" type="gpu_lidar">
+        <topic>${gz_topic_prefix}/lidar</topic>
+        <gz_frame_id>${lidar_frame}</gz_frame_id>
+        <update_rate>${update_rate}</update_rate>
+        <always_on>true</always_on>
+        <visualize>${visualize}</visualize>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>${int(hfov_deg / ang_res_deg)}</samples>
+              <resolution>1</resolution>
+              <min_angle>${-radians(hfov_deg / 2)}</min_angle>
+              <max_angle>${ radians(hfov_deg / 2)}</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>${int(vfov_deg / ang_res_deg)}</samples>
+              <resolution>1</resolution>
+              <min_angle>${-radians(vfov_deg / 2)}</min_angle>
+              <max_angle>${ radians(vfov_deg / 2)}</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>${min_range}</min>
+            <max>${max_range}</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>${range_noise_stddev}</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+
+    <gazebo reference="${imu_frame}">
+      <sensor name="${name}_imu" type="imu">
+        <topic>${gz_topic_prefix}/imu</topic>
+        <gz_frame_id>${imu_frame}</gz_frame_id>
+        <update_rate>${imu_rate}</update_rate>
+        <always_on>true</always_on>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><mean>0</mean><stddev>${gyro_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${gyro_bias}</bias_stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>${gyro_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${gyro_bias}</bias_stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>${gyro_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${gyro_bias}</bias_stddev></noise></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><mean>0</mean><stddev>${accel_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${accel_bias}</bias_stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>${accel_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${accel_bias}</bias_stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>${accel_noise}</stddev><bias_mean>0</bias_mean><bias_stddev>${accel_bias}</bias_stddev></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+    </gazebo>
+
+  </xacro:macro>
+</robot>
