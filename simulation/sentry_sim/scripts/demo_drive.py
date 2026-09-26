@@ -32,8 +32,8 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Float64
 
-PITCH_MIN = -0.5236   # 30 deg nose up (URDF: positive = nose down)
-PITCH_MAX = 0.3491    # 20 deg nose down
+PITCH_MIN = -0.4363   # 25 deg nose up (URDF: positive = nose down); Type C PITCH_MAX_ANGLE
+PITCH_MAX = 0.4887    # 28 deg nose down; Type C PITCH_MIN_ANGLE
 PITCH_RAMP = 0.5      # rad/s
 RATE = 20.0
 

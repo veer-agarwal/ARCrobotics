@@ -47,7 +47,7 @@ sys.path.insert(0, PKG)
 MODULES = ['fl', 'fr', 'rl', 'rr']
 WHEEL_R = 0.065
 WHEEL_X = WHEEL_Y = 0.18
-PITCH_LOWER, PITCH_UPPER = -0.5236, 0.3491
+PITCH_LOWER, PITCH_UPPER = -0.4363, 0.4887
 
 VERBOSE = False
 RESULTS = []  # (name, ok, detail)

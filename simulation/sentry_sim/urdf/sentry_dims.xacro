@@ -90,8 +90,8 @@
   <!-- ===== Pitch stage (shooter body). Axis is along Y through (pitch_x, *, pitch_z) ===== -->
   <xacro:property name="pitch_x"          value="0.0"/>
   <xacro:property name="pitch_z"          value="0.482"/>
-  <xacro:property name="pitch_min_deg"    value="-20"/>   <!-- TODO confirm on real robot (down) -->
-  <xacro:property name="pitch_max_deg"    value="30"/>    <!-- TODO confirm on real robot (up) -->
+  <xacro:property name="pitch_min_deg"    value="-28"/>   <!-- down; PITCH_MIN_ANGLE in Controls_TypeC application/robot_configs/robot_sentry.h -->
+  <xacro:property name="pitch_max_deg"    value="25"/>    <!-- up;   PITCH_MAX_ANGLE in Controls_TypeC application/robot_configs/robot_sentry.h -->
   <xacro:property name="pitchbody_x_min"  value="-0.06"/> <!-- relative to pitch axis -->
   <xacro:property name="pitchbody_x_max"  value="0.20"/>
   <xacro:property name="pitchbody_y"      value="0.06"/>  <!-- half width -->
