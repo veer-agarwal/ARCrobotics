@@ -1,0 +1,335 @@
+<?xml version="1.0"?>
+<!--
+  NYU ARC Sentry, simplified box model for Gazebo Harmonic (gz-sim 8, DART).
+
+  Frames (match controls_odin1_nav/config/deployments/shanghai_sentry.yaml):
+      odom => base_footprint => turret_link => pitch_link (=> camera_link => camera_optical, with_camera)
+                                            => odin1_link => lidar, imu   (from odin1.urdf.xacro)
+
+  The chassis is NOT modelled as a separate rotating body (its yaw is not tracked
+  on the real robot). base_footprint/turret_link is the rigid body; it is moved by
+  four real swerve modules (steer joint + drive wheel at each corner), so gravity,
+  ramps, walls and acceleration all come from physics.
+
+  Control scheme (every joint is driven by a gz-sim system, commanded over gz transport
+  and bridged from ROS by config/bridge.yaml):
+      /swerve/<m>/steer_vel   std_msgs/Float64, rad/s   JointController, velocity mode, <m>_steer_joint
+                              (the steer angle loop lives in scripts/swerve_controller.py, which reads
+                               /joint_states and publishes the rate; the plugin only tracks the rate)
+      /swerve/<m>/wheel       std_msgs/Float64, rad/s   JointController, velocity mode, <m>_wheel_joint
+      /gimbal/pitch_cmd       std_msgs/Float64, rad     JointPositionController, force-mode PID, pitch_joint
+                              (publishers clamp to the joint limits; the PID output is clamped to +/-pitch_effort)
+      /joint_states           JointStatePublisher, 100 Hz
+      /odom, /tf              OdometryPublisher, ground truth odom => base_footprint, 50 Hz
+  /cmd_vel is consumed only by swerve_controller.py, nothing in Gazebo listens to it.
+
+  Args:
+      with_odin1   (true)   include the simulated Odin1
+      with_camera  (false)  add a small RGB camera on the pitch link (gz topics camera/image, camera/image/camera_info)
+      name         (sentry) model name in Gazebo
+-->
+<robot name="sentry" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:arg name="with_odin1" default="true"/>
+  <xacro:arg name="with_camera" default="false"/>
+  <xacro:arg name="name" default="sentry"/>
+
+  <xacro:include filename="$(find sentry_sim)/urdf/sentry_dims.xacro"/>
+  <xacro:include filename="$(find sentry_sim)/urdf/odin1.urdf.xacro"/>
+
+  <!-- ===== helpers ===== -->
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertia ixx="${m*(y*y+z*z)/12}" ixy="0" ixz="0"
+             iyy="${m*(x*x+z*z)/12}" iyz="0"
+             izz="${m*(x*x+y*y)/12}"/>
+  </xacro:macro>
+  <!-- axis-aligned box given by min/max extents in the link frame -->
+  <xacro:macro name="vc_box" params="name xmin xmax ymin ymax zmin zmax rgba">
+    <visual name="${name}">
+      <origin xyz="${(xmin+xmax)/2} ${(ymin+ymax)/2} ${(zmin+zmax)/2}"/>
+      <geometry><box size="${xmax-xmin} ${ymax-ymin} ${zmax-zmin}"/></geometry>
+      <material name="${name}_mat"><color rgba="${rgba}"/></material>
+    </visual>
+    <collision name="${name}_col">
+      <origin xyz="${(xmin+xmax)/2} ${(ymin+ymax)/2} ${(zmin+zmax)/2}"/>
+      <geometry><box size="${xmax-xmin} ${ymax-ymin} ${zmax-zmin}"/></geometry>
+    </collision>
+  </xacro:macro>
+  <!-- swerve module: steer_link (continuous about Z) -> wheel_link (continuous about Y) -->
+  <xacro:macro name="swerve_module" params="name x y">
+    <joint name="${name}_steer_joint" type="continuous">
+      <parent link="turret_link"/>
+      <child link="${name}_steer_link"/>
+      <origin xyz="${x} ${y} ${wheel_radius}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit effort="${steer_torque}" velocity="${steer_max_rate}"/>
+      <dynamics damping="0.05" friction="0.01"/>
+    </joint>
+    <link name="${name}_steer_link">
+      <inertial>
+        <mass value="${steer_mass}"/>
+        <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0003"/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 ${wheel_radius*0.6}"/>
+        <geometry><box size="0.06 0.03 0.05"/></geometry>
+        <material name="steer_mat"><color rgba="0.35 0.35 0.4 1"/></material>
+      </visual>
+    </link>
+    <joint name="${name}_wheel_joint" type="continuous">
+      <parent link="${name}_steer_link"/>
+      <child link="${name}_wheel_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="${wheel_torque}" velocity="${wheel_max_rate}"/>
+      <dynamics damping="0.01" friction="${wheel_joint_friction}"/>
+    </joint>
+    <link name="${name}_wheel_link">
+      <inertial>
+        <mass value="${wheel_mass}"/>
+        <inertia ixx="${wheel_mass*(3*wheel_radius*wheel_radius+wheel_width*wheel_width)/12}" ixy="0" ixz="0"
+                 iyy="${wheel_mass*wheel_radius*wheel_radius/2}" iyz="0"
+                 izz="${wheel_mass*(3*wheel_radius*wheel_radius+wheel_width*wheel_width)/12}"/>
+      </inertial>
+      <visual>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <material name="wheel_mat"><color rgba="0.2 0.2 0.2 1"/></material>
+      </visual>
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+      </collision>
+    </link>
+    <!-- tyre contact. The collision cylinder is rotated rpy="pi/2 0 0", so collision-frame Z is the
+         axle: fdir1 = axle => slip1 is lateral (along axle) compliance, slip2 is longitudinal (rolling). -->
+    <gazebo reference="${name}_wheel_link">
+      <mu1>${wheel_mu}</mu1>
+      <mu2>${wheel_mu}</mu2>
+      <fdir1>0 0 1</fdir1>
+      <slip1>${wheel_slip_lat}</slip1>
+      <slip2>${wheel_slip_long}</slip2>
+      <selfCollide>false</selfCollide>
+    </gazebo>
+    <gazebo reference="${name}_steer_link">
+      <selfCollide>false</selfCollide>
+    </gazebo>
+    <gazebo>
+      <!-- steer: velocity-mode JointController; the angle loop runs in swerve_controller.py -->
+      <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+        <joint_name>${name}_steer_joint</joint_name>
+        <topic>swerve/${name}/steer_vel</topic>
+      </plugin>
+      <!-- drive wheel: velocity-mode JointController -->
+      <plugin filename="gz-sim-joint-controller-system" name="gz::sim::systems::JointController">
+        <joint_name>${name}_wheel_joint</joint_name>
+        <topic>swerve/${name}/wheel</topic>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- ================= base_footprint (planar body, on the ground) ================= -->
+  <link name="base_footprint">
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+  </link>
+
+  <joint name="base_footprint_to_turret" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="turret_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ================= turret_link: chassis block + yaw ring + turret frame ================= -->
+  <!-- One rigid body. Its origin is on the ground under the yaw axis. -->
+  <link name="turret_link">
+    <!-- combined chassis + turret inertia. CoM ~0.19 m up: the real robot is bottom-heavy
+         (battery, 4 drive modules, frame) with a light gimbal on top. -->
+    <xacro:property name="body_mass" value="${chassis_mass + turret_mass}"/>
+    <xacro:property name="body_com_z" value="${(chassis_mass*chassis_com_z + turret_mass*turret_com_z)/body_mass}"/>
+    <inertial>
+      <origin xyz="0 0 ${body_com_z}"/>
+      <mass value="${body_mass}"/>
+      <inertia
+        ixx="${chassis_mass*(chassis_wid**2 + 0.17**2)/12 + chassis_mass*(chassis_com_z-body_com_z)**2
+             + turret_mass*(0.15**2 + 0.35**2)/12 + turret_mass*(turret_com_z-body_com_z)**2}"
+        iyy="${chassis_mass*(chassis_len**2 + 0.17**2)/12 + chassis_mass*(chassis_com_z-body_com_z)**2
+             + turret_mass*(0.25**2 + 0.35**2)/12 + turret_mass*(turret_com_z-body_com_z)**2}"
+        izz="${chassis_mass*(chassis_len**2 + chassis_wid**2)/12 + turret_mass*(0.25**2 + 0.15**2)/12}"
+        ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+
+    <!-- chassis frame -->
+    <xacro:vc_box name="chassis" xmin="${-chassis_len/2}" xmax="${chassis_len/2}"
+                  ymin="${-chassis_wid/2}" ymax="${chassis_wid/2}"
+                  zmin="${chassis_z_bot}" zmax="${chassis_z_top}" rgba="0.55 0.55 0.6 1"/>
+    <!-- armor / bumper envelope -->
+    <xacro:vc_box name="armor" xmin="${-armor_len/2}" xmax="${armor_len/2}"
+                  ymin="${-armor_wid/2}" ymax="${armor_wid/2}"
+                  zmin="${armor_z_bot}" zmax="${armor_z_top}" rgba="0.15 0.15 0.15 1"/>
+
+    <!-- yaw ring / magazine drum -->
+    <visual name="ring">
+      <origin xyz="0 0 ${(ring_z_bot+ring_z_top)/2}"/>
+      <geometry><cylinder radius="${ring_radius}" length="${ring_z_top-ring_z_bot}"/></geometry>
+      <material name="ring_mat"><color rgba="0.75 0.75 0.75 1"/></material>
+    </visual>
+    <collision name="ring_col">
+      <origin xyz="0 0 ${(ring_z_bot+ring_z_top)/2}"/>
+      <geometry><cylinder radius="${ring_radius}" length="${ring_z_top-ring_z_bot}"/></geometry>
+    </collision>
+
+    <!-- turret side posts -->
+    <xacro:vc_box name="post_left"  xmin="${post_x_min}" xmax="${post_x_max}"
+                  ymin="${post_y-post_thick/2}" ymax="${post_y+post_thick/2}"
+                  zmin="${post_z_bot}" zmax="${post_z_top}" rgba="0.8 0.8 0.85 1"/>
+    <xacro:vc_box name="post_right" xmin="${post_x_min}" xmax="${post_x_max}"
+                  ymin="${-post_y-post_thick/2}" ymax="${-post_y+post_thick/2}"
+                  zmin="${post_z_bot}" zmax="${post_z_top}" rgba="0.8 0.8 0.85 1"/>
+    <!-- top plates (computer protection plates) -->
+    <xacro:vc_box name="topplate_left"  xmin="${topplate_x_min}" xmax="${topplate_x_max}"
+                  ymin="${post_y-0.003}" ymax="${post_y+0.003}"
+                  zmin="${topplate_z_bot}" zmax="${topplate_z_top}" rgba="0.8 0.8 0.85 1"/>
+    <xacro:vc_box name="topplate_right" xmin="${topplate_x_min}" xmax="${topplate_x_max}"
+                  ymin="${-post_y-0.003}" ymax="${-post_y+0.003}"
+                  zmin="${topplate_z_bot}" zmax="${topplate_z_top}" rgba="0.8 0.8 0.85 1"/>
+    <!-- localization bracket (tallest point of the robot, 0.60 m) -->
+    <xacro:vc_box name="loc_bracket" xmin="${locbr_x_min}" xmax="${locbr_x_max}"
+                  ymin="${locbr_y_min}" ymax="${locbr_y_max}"
+                  zmin="${locbr_z_bot}" zmax="${locbr_z_top}" rgba="0.8 0.8 0.85 1"/>
+    <!-- Odin1 adapter bracket -->
+    <xacro:vc_box name="odin1_adapter" xmin="${adapter_x_min}" xmax="${adapter_x_max}"
+                  ymin="${adapter_y_min}" ymax="${adapter_y_max}"
+                  zmin="${adapter_z_min}" zmax="${adapter_z_max}" rgba="0.55 0.75 0.95 1"/>
+  </link>
+
+  <!-- ================= swerve drive modules ================= -->
+  <xacro:swerve_module name="fl" x="${ wheel_x}" y="${ wheel_y}"/>
+  <xacro:swerve_module name="fr" x="${ wheel_x}" y="${-wheel_y}"/>
+  <xacro:swerve_module name="rl" x="${-wheel_x}" y="${ wheel_y}"/>
+  <xacro:swerve_module name="rr" x="${-wheel_x}" y="${-wheel_y}"/>
+
+  <!-- ================= pitch_link: shooter body ================= -->
+  <joint name="pitch_joint" type="revolute">
+    <parent link="turret_link"/>
+    <child link="pitch_link"/>
+    <origin xyz="${pitch_x} 0 ${pitch_z}" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <!-- URDF/ROS convention: positive pitch = nose DOWN. lower = max up-tilt, upper = max down-tilt -->
+    <limit lower="${-radians(pitch_max_deg)}" upper="${-radians(pitch_min_deg)}" effort="${pitch_effort}" velocity="6"/>
+    <dynamics damping="0.2" friction="0.05"/>
+  </joint>
+
+  <link name="pitch_link">
+    <inertial>
+      <origin xyz="${(pitchbody_x_min+pitchbody_x_max)/2} 0 0"/>
+      <mass value="${pitch_mass}"/>
+      <xacro:box_inertia m="${pitch_mass}" x="${pitchbody_x_max-pitchbody_x_min}"
+                         y="${2*pitchbody_y}" z="${pitchbody_z_max-pitchbody_z_min}"/>
+    </inertial>
+    <xacro:vc_box name="shooter" xmin="${pitchbody_x_min}" xmax="${pitchbody_x_max}"
+                  ymin="${-pitchbody_y}" ymax="${pitchbody_y}"
+                  zmin="${pitchbody_z_min}" zmax="${pitchbody_z_max}" rgba="0.9 0.75 0.1 1"/>
+    <!-- barrel, to make the pointing direction obvious -->
+    <visual name="barrel">
+      <origin xyz="${pitchbody_x_max+0.05} 0 0" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.012" length="0.10"/></geometry>
+      <material name="barrel_mat"><color rgba="0.8 0.1 0.1 1"/></material>
+    </visual>
+  </link>
+
+  <!-- ================= optional gimbal camera (on the pitch link) ================= -->
+  <xacro:if value="$(arg with_camera)">
+    <joint name="pitch_to_camera" type="fixed">
+      <parent link="pitch_link"/>
+      <child link="camera_link"/>
+      <origin xyz="0.05 0 0.06" rpy="0 0 0"/>
+    </joint>
+    <link name="camera_link">
+      <inertial>
+        <mass value="0.05"/>
+        <xacro:box_inertia m="0.05" x="0.02" y="0.03" z="0.02"/>
+      </inertial>
+      <visual name="camera_body">
+        <geometry><box size="0.02 0.03 0.02"/></geometry>
+        <material name="camera_mat"><color rgba="0.1 0.1 0.1 1"/></material>
+      </visual>
+    </link>
+    <!-- ROS optical frame: Z forward, X right, Y down -->
+    <joint name="camera_to_optical" type="fixed">
+      <parent link="camera_link"/>
+      <child link="camera_optical"/>
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+    </joint>
+    <link name="camera_optical">
+      <inertial><mass value="0.001"/><inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/></inertial>
+    </link>
+    <!-- The gz camera looks along +X of the link it is attached to, so the sensor sits on camera_link
+         (X forward) and gz_frame_id stamps the messages with the ROS optical frame.
+         gz publishes the image on <topic> and CameraInfo on <topic>/camera_info,
+         i.e. /camera/image and /camera/image/camera_info (see config/bridge.yaml). -->
+    <gazebo reference="camera_link">
+      <sensor type="camera" name="gimbal_camera">
+        <topic>camera/image</topic>
+        <gz_frame_id>camera_optical</gz_frame_id>
+        <update_rate>30</update_rate>
+        <always_on>true</always_on>
+        <visualize>false</visualize>
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>0.05</near>
+            <far>30</far>
+          </clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:if>
+
+  <!-- ================= Odin1 (on the turret/yaw frame, does not pitch) ================= -->
+  <xacro:if value="$(arg with_odin1)">
+    <xacro:odin1 parent="turret_link"
+                 xyz="${odin1_x} ${odin1_y} ${odin1_z}"
+                 rpy="${odin1_roll} ${odin1_pitch} ${odin1_yaw}"/>
+  </xacro:if>
+
+  <!-- ================= Gazebo systems ================= -->
+  <gazebo>
+    <!-- gimbal pitch: force-mode PID position controller (gains in sentry_dims.xacro) -->
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>pitch_joint</joint_name>
+      <topic>gimbal/pitch_cmd</topic>
+      <p_gain>${pitch_kp}</p_gain>
+      <i_gain>${pitch_ki}</i_gain>
+      <d_gain>${pitch_kd}</d_gain>
+      <i_max>${pitch_imax}</i_max>
+      <i_min>${-pitch_imax}</i_min>
+      <cmd_max>${pitch_effort}</cmd_max>
+      <cmd_min>${-pitch_effort}</cmd_min>
+      <initial_position>0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+      <update_rate>100</update_rate>
+    </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <odom_topic>odom</odom_topic>
+      <tf_topic>tf</tf_topic>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+
+  <gazebo reference="turret_link">
+    <mu1>0.2</mu1>
+    <mu2>0.2</mu2>
+    <selfCollide>false</selfCollide>
+  </gazebo>
+
+</robot>
