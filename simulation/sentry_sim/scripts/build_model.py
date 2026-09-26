@@ -4,7 +4,7 @@
     build_model.py --drive mecanum --with-odin1 true --with-camera false --out-dir /tmp/sentry_model
 
 Steps
-  1. xacro urdf/sentry.urdf.xacro drive:=.. with_odin1:=.. with_camera:=..   ->  <out-dir>/sentry.urdf
+  1. xacro urdf/sentry.urdf.xacro drive:=.. with_odin1:=.. with_camera:=.. cad_visuals:=..  ->  <out-dir>/sentry.urdf
   2. if `gz` is on PATH:  gz sdf -p sentry.urdf                              ->  <out-dir>/sentry.sdf
   3. drive == mecanum: post-process the SDF so every <m>_wheel_link collision gets
          <fdir1 gz:expressed_in="base_footprint">x y z</fdir1>
@@ -20,6 +20,7 @@ Options
   --drive        swerve | mecanum | xdrive            (swerve)
   --with-odin1   true | false                        (true)
   --with-camera  true | false                        (false)
+  --cad-visuals  true | false                        (false)  CAD mesh visuals (meshes/cad), forwarded to the xacro
   --out-dir      output directory                    (/tmp/sentry_model)
   --xacro        path to sentry.urdf.xacro           (auto: share dir, then source tree)
   --print-frames list the link names found in the generated SDF (or URDF if no SDF)
@@ -66,10 +67,11 @@ def find_xacro_file(explicit=None):
     raise FileNotFoundError('sentry.urdf.xacro not found; tried: ' + ', '.join(candidates))
 
 
-def run_xacro(xacro_file, drive, with_odin1, with_camera, out_urdf):
+def run_xacro(xacro_file, drive, with_odin1, with_camera, out_urdf, cad_visuals='false'):
     xacro_exe = shutil.which('xacro')
     cmd = [xacro_exe] if xacro_exe else [sys.executable, '-m', 'xacro']
-    cmd += [xacro_file, f'drive:={drive}', f'with_odin1:={with_odin1}', f'with_camera:={with_camera}']
+    cmd += [xacro_file, f'drive:={drive}', f'with_odin1:={with_odin1}', f'with_camera:={with_camera}',
+            f'cad_visuals:={cad_visuals}']
     if not xacro_exe:
         try:
             import xacro  # noqa: F401
@@ -189,6 +191,7 @@ def main(argv=None):
     ap.add_argument('--drive', default='swerve', choices=['swerve', 'mecanum', 'xdrive'])
     ap.add_argument('--with-odin1', default='true')
     ap.add_argument('--with-camera', default='false')
+    ap.add_argument('--cad-visuals', default='false', help='true | false (CAD mesh visuals from meshes/cad)')
     ap.add_argument('--out-dir', default='/tmp/sentry_model')
     ap.add_argument('--xacro', default=None, help='path to sentry.urdf.xacro')
     ap.add_argument('--print-frames', action='store_true', help='list link names found')
@@ -202,7 +205,8 @@ def main(argv=None):
     out_urdf = os.path.join(args.out_dir, 'sentry.urdf')
     out_sdf = os.path.join(args.out_dir, 'sentry.sdf')
 
-    run_xacro(xacro_file, args.drive, _bool_str(args.with_odin1), _bool_str(args.with_camera), out_urdf)
+    run_xacro(xacro_file, args.drive, _bool_str(args.with_odin1), _bool_str(args.with_camera), out_urdf,
+              _bool_str(args.cad_visuals))
     print(f'URDF: {out_urdf}')
 
     sdf = run_gz_sdf(out_urdf, out_sdf)

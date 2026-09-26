@@ -58,7 +58,7 @@
   <xacro:property name="pitch_imax"       value="1.0"/>   <!-- integrator clamp, N*m -->
   <xacro:property name="pitch_effort"     value="3.0"/>   <!-- N*m command clamp and joint effort limit (GM6020-class pitch motor) -->
   <!-- limits applied by scripts/swerve_controller.py -->
-  <xacro:property name="max_speed"        value="3.0"/>   <!-- m/s   TODO confirm -->
+  <xacro:property name="max_speed"        value="3.0"/>   <!-- m/s (CONTRACT.md; launch passes it to swerve_controller.py) -->
   <xacro:property name="max_yaw_rate"     value="6.0"/>   <!-- rad/s -->
   <xacro:property name="max_accel"        value="4.0"/>   <!-- m/s^2 -->
 
