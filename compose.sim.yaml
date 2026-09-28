@@ -1,0 +1,23 @@
+# Simulation service. Use it together with compose.yaml:
+#   docker compose -f compose.yaml -f compose.sim.yaml ...
+# It has no USB access and never opens the Odin1 or the MCU.
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.sim
+    image: robomaster-nav:humble-sim
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      # gpu_lidar renders with OpenGL, so the container needs graphics access
+      # in addition to compute.
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics,display
+      QT_X11_NO_MITSHM: "1"
+      # Hardware modes use the default domain 0 on the same Docker network.
+      # A separate domain keeps simulated /odin1 topics away from a real driver.
+      ROS_DOMAIN_ID: ${ODIN1_SIM_ROS_DOMAIN_ID:-42}
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/workspace

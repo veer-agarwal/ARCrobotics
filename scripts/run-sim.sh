@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage:
+  ./scripts/run-sim.sh build
+  ./scripts/run-sim.sh test
+  ./scripts/run-sim.sh sim [LAUNCH_ARGUMENTS...]
+  ./scripts/run-sim.sh teleop
+  ./scripts/run-sim.sh pitch RADIANS
+  ./scripts/run-sim.sh check [CHECK_ARGUMENTS...]
+  ./scripts/run-sim.sh shell
+
+Commands:
+  build   Build the sentry_sim package in the Gazebo Harmonic sim image
+  test    Run the Odin1 mount test and the sentry_sim model check
+  sim     Start ros2 launch sentry_sim sim.launch.py with the given arguments,
+          for example: world:=test_arena start:=custom x:=0 y:=0
+  teleop  Drive the running Sentry from the keyboard (see sentry_sim README)
+  pitch   Command the gimbal pitch in radians (positive is nose down)
+  check   Check the live Odin1 cloud (see check_odin1_cloud.py --help)
+  shell   Open a shell in the running simulation container
+
+Use "sim headless:=true" without a desktop, for example over SSH on the AGX.
+The simulation opens no USB device and uses ROS_DOMAIN_ID 42 by default
+(ODIN1_SIM_ROS_DOMAIN_ID) so it stays separate from hardware modes.
+EOF
+}
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+docker_command=(docker)
+compose_files=(-f "${repo_root}/compose.yaml" -f "${repo_root}/compose.sim.yaml")
+container_name="ultraviolet-sentry-sim"
+# /opt/ros_gz exists only in the arm64 image, where ros_gz is built from source.
+ros_setup="source /opt/ros/humble/setup.bash \
+    && if [[ -f /opt/ros_gz/install/setup.bash ]]; then source /opt/ros_gz/install/setup.bash; fi"
+workspace_setup="${ros_setup} && source /workspace/ros_ws/install/setup.bash"
+# An image built before ADR 0031 has Gazebo Fortress, which cannot load the
+# sentry_sim Harmonic world and hangs without an error.
+require_harmonic="if ! command -v gz >/dev/null 2>&1; then \
+    echo 'The sim image does not have Gazebo Harmonic. Rebuild it on the host:'; \
+    echo 'docker compose -f compose.yaml -f compose.sim.yaml build --build-arg USER_UID=\$(id -u) --build-arg USER_GID=\$(id -g) sim'; \
+    exit 1; fi"
+display_access_added=0
+host_user="$(id -un)"
+
+cleanup() {
+    if [[ "${display_access_added}" -eq 1 ]]; then
+        xhost -SI:localuser:"${host_user}" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo "Docker is not installed or is not available on PATH."
+    exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+    docker_command=(sudo docker)
+fi
+
+compose() {
+    "${docker_command[@]}" compose "${compose_files[@]}" "$@"
+}
+
+require_running_sim() {
+    if [[ -z "$("${docker_command[@]}" ps --quiet --filter "name=^${container_name}$")" ]]; then
+        echo "The simulation is not running. Start ./scripts/run-sim.sh sim first."
+        exit 1
+    fi
+}
+
+add_display_access() {
+    if [[ -z "${DISPLAY:-}" ]]; then
+        echo "No graphical DISPLAY is available."
+        echo "Use: ./scripts/run-sim.sh sim headless:=true"
+        exit 1
+    fi
+    if ! command -v xhost >/dev/null 2>&1; then
+        echo "The host xhost command is required for Gazebo and RViz windows."
+        exit 1
+    fi
+    xhost +SI:localuser:"${host_user}" >/dev/null
+    display_access_added=1
+}
+
+if [[ $# -lt 1 ]]; then
+    usage
+    exit 2
+fi
+command_name="$1"
+shift
+
+case "${command_name}" in
+    build)
+        compose run --rm sim bash -lc \
+            "${require_harmonic} \
+            && cd /workspace/ros_ws \
+            && ${ros_setup} \
+            && colcon build --packages-select sentry_sim --symlink-install"
+        ;;
+    test)
+        compose run --rm sim bash -lc \
+            "${require_harmonic} \
+            && cd /workspace/ros_ws/src/sentry_sim \
+            && ${ros_setup} \
+            && python3 -m pytest -q -p no:cacheprovider test/test_odin1_mount.py \
+            && python3 test/check_model.py"
+        ;;
+    sim)
+        headless=false
+        for argument in "$@"; do
+            if [[ ! "${argument}" =~ ^[A-Za-z_]+:=[A-Za-z0-9_.+-]+$ ]]; then
+                echo "Unsupported launch argument: ${argument}"
+                echo "Use NAME:=VALUE, for example world:=test_arena."
+                exit 2
+            fi
+            if [[ "${argument}" == "headless:=true" ]]; then
+                headless=true
+            fi
+        done
+
+        run_arguments=(run --rm --name "${container_name}")
+        if [[ "${headless}" == false ]]; then
+            add_display_access
+            run_arguments+=(
+                --env "DISPLAY=${DISPLAY}"
+                --volume "/tmp/.X11-unix:/tmp/.X11-unix:rw"
+            )
+        fi
+        compose "${run_arguments[@]}" sim bash -lc \
+            "${require_harmonic} && ${workspace_setup} && ros2 launch sentry_sim sim.launch.py $*"
+        ;;
+    teleop)
+        require_running_sim
+        "${docker_command[@]}" exec -it "${container_name}" bash -lc \
+            "${workspace_setup} && ros2 run sentry_sim wasd_teleop.py"
+        ;;
+    pitch)
+        if [[ $# -ne 1 || ! "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "pitch needs one angle in radians, for example 0.3."
+            exit 2
+        fi
+        require_running_sim
+        "${docker_command[@]}" exec "${container_name}" bash -lc \
+            "${workspace_setup} && ros2 topic pub --rate 5 --times 10 /gimbal/pitch_cmd \
+                std_msgs/msg/Float64 '{data: $1}'"
+        ;;
+    check)
+        require_running_sim
+        quoted_arguments=""
+        if [[ $# -gt 0 ]]; then
+            quoted_arguments="$(printf ' %q' "$@")"
+        fi
+        "${docker_command[@]}" exec "${container_name}" bash -lc \
+            "${workspace_setup} && ros2 run sentry_sim check_odin1_cloud.py${quoted_arguments}"
+        ;;
+    shell)
+        require_running_sim
+        "${docker_command[@]}" exec -it "${container_name}" bash -lc \
+            "${workspace_setup} && exec bash"
+        ;;
+    -h|--help)
+        usage
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac
