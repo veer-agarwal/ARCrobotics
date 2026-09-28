@@ -1,0 +1,184 @@
+# Simulate the Sentry and Odin1
+
+The simulation is the `sentry_sim` package: the Sentry, the arena, and the
+simulated Odin1 in Gazebo Harmonic. Its
+[README](../../ros_ws/src/sentry_sim/README.md) lists the controls and launch
+arguments. This guide runs it in the project Docker image. See
+[ADR 0031](../decisions/0031-use-a-gazebo-harmonic-simulation-image.md).
+
+The simulation does not start Nav2, the Odin driver, or the MCU bridge.
+
+## Sensor model
+
+`ros_ws/src/sentry_sim/urdf/odin1.urdf.xacro` uses these values from the
+Manifold [technical specifications][odin-specifications]:
+
+| Property | Specification | Model |
+|---|---|---|
+| FOV | 120° H × 90° V | ±60° H, ±45° V |
+| Angular resolution | 0.5° × 0.5° | 240 × 180 samples |
+| Points per frame | 240 × 180 | up to 43,200 |
+| Minimum range | 0.2 m | 0.20 m |
+| Maximum range | 30 m at 10 %, 70 m at 90 % reflectivity | 30 m |
+| Frame rate | 10 FPS default, 15 FPS maximum | 15 Hz |
+| Depth accuracy | ±3 cm at 1σ | Gaussian noise, σ = 0.03 m |
+
+The model also has an IMU at 200 Hz. It does not simulate the self-return
+lobes, the driver confidence threshold, device-uptime stamps, or Odin SLAM.
+Returns outside the range limits are non-finite points, as in the raw real
+cloud. Robot parts inside 0.20 m of the lens can leave an empty patch.
+
+## Frames and topics
+
+The Odin1 is on the yaw turret. It does not pitch.
+
+```text
+odom -> base_footprint -> turret_link -> pitch_link
+                          turret_link -> odin1_link -> lidar
+                                         odin1_link -> imu
+```
+
+`turret_link -> odin1_link` must equal `odin1.body_to_imu` in
+[`shanghai_sentry.yaml`](../../config/deployments/shanghai_sentry.yaml).
+`odin1_link` is the IMU origin. `imu -> lidar` is identity because the factory
+extrinsic is not in Git. On a Jetson with a running Odin driver, read it with
+`ros2 run tf2_ros tf2_echo imu lidar`.
+
+| Topic | Type | Frame | Rate |
+|---|---|---|---|
+| `/odin1/points` | `sensor_msgs/msg/PointCloud2` | `lidar` | 15 Hz |
+| `/odin1/imu` | `sensor_msgs/msg/Imu` | `imu` | 200 Hz |
+| `/odom` | `nav_msgs/msg/Odometry` | `odom` -> `base_footprint` | 50 Hz |
+
+These differ from the real robot, which matters for Nav2 later:
+
+- The real driver publishes the raw cloud on `/odin1/cloud_raw`. Against the
+  simulation, start the project cloud filters with `input_topic:=/odin1/points`.
+  The simulation does not need a change.
+- The real driver owns `odom -> imu -> lidar`. The project adds
+  `imu -> turret_link` and a yaw-only `odom -> base_footprint`.
+- The simulated `base_footprint` is Gazebo ground truth and tilts on ramps.
+
+## Build
+
+Run these commands on the **host** from the repository root. The x86_64
+workstation and the Jetson AGX Orin each build their own image. On arm64 the
+first build compiles `ros_gz` and takes longer.
+
+Build the simulation image:
+
+```bash
+docker compose -f compose.yaml -f compose.sim.yaml build \
+  --build-arg USER_UID="$(id -u)" \
+  --build-arg USER_GID="$(id -g)" \
+  sim
+```
+
+Build the package:
+
+```bash
+./scripts/run-sim.sh build
+```
+
+Run the static checks:
+
+```bash
+./scripts/run-sim.sh test
+```
+
+Expected result: the Odin1 mount test passes and `check_model.py` prints
+`ALL ... CHECKS PASSED`.
+
+`ros_ws/build` and `ros_ws/install` are shared through the repository bind
+mount. Do not copy them between the workstation and a Jetson.
+
+## Run
+
+On a desktop session:
+
+```bash
+./scripts/run-sim.sh sim world:=test_arena start:=custom x:=0 y:=0 chase:=false
+```
+
+`chase:=false` is necessary until `chase_cam.py` accepts the ROS arguments that
+launch adds; without it, the chase camera exits with an error.
+
+The log must show `gz sim` and `OK creation of entity`. If it shows
+`ign gazebo`, the image is the old Fortress image; rebuild it.
+
+Expected result:
+
+- Gazebo shows the test arena with the Sentry at the center. The Odin1 is the
+  small black box on the left side of the turret.
+- RViz shows the robot model and a point cloud of the walls and ramps in a
+  120 by 90 degree wedge ahead of the robot. A small empty patch near the
+  robot is expected: robot parts inside 0.20 m of the lens block it.
+
+Without a display, for example over SSH on the AGX:
+
+```bash
+./scripts/run-sim.sh sim headless:=true
+```
+
+Press `Ctrl+C` to stop.
+
+## Validate the Odin1
+
+Keep the simulation running. Run each command from a second **host** terminal.
+
+1. Check the live cloud:
+
+   ```bash
+   ./scripts/run-sim.sh check
+   ```
+
+   Expected result: `PASS`. The check confirms the frame, rate, point count,
+   range, and FOV.
+
+2. Open a shell in the simulation container:
+
+   ```bash
+   ./scripts/run-sim.sh shell
+   ```
+
+3. In that shell, check the mount:
+
+   ```bash
+   ros2 run tf2_ros tf2_echo turret_link lidar
+   ```
+
+   Expected result: translation `0.012, 0.164, 0.510` and rotation of about
+   `-1.9°, -0.5°, 1.3°` roll, pitch, yaw.
+
+4. From the host, pitch the gimbal:
+
+   ```bash
+   ./scripts/run-sim.sh pitch 0.3
+   ```
+
+   Expected result: the barrel tilts. `turret_link -> lidar` does not change.
+
+5. Drive the robot:
+
+   ```bash
+   ./scripts/run-sim.sh teleop
+   ```
+
+   Use `W`/`S`, `Q`/`E`, and `A`/`D`. In RViz with fixed frame `odom`, the
+   walls stay in place while the robot and the `lidar` axes move and turn.
+
+6. Confirm that the Sentry files did not change:
+
+   ```bash
+   git diff --stat origin/sentry-sim -- ros_ws/src/sentry_sim
+   ```
+
+   Expected result: only `urdf/odin1.urdf.xacro`, `CMakeLists.txt`,
+   `scripts/check_odin1_cloud.py`, and `test/test_odin1_mount.py`.
+
+The simulation uses ROS domain 42, so it does not mix topics with a hardware
+mode on domain 0. Set `ODIN1_SIM_ROS_DOMAIN_ID` on the host to select another
+domain. Do not run the simulation during a hardware test; it adds CPU and GPU
+load.
+
+[odin-specifications]: https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html

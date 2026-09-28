@@ -114,7 +114,19 @@ path; robot movement remains unverified.
   `run.sh`,
   `save-map.sh`, `plan-path.sh`, `run-referee-sim.sh`,
   `set-mission-goal.sh`, `check-referee-sim.sh`, `set-game-state.sh`,
-  `set-robot-state.sh`, `run-mission-sim.sh`, and `check-mission-sim.sh`.
+  `set-robot-state.sh`, `run-mission-sim.sh`, `check-mission-sim.sh`, and
+  `run-sim.sh`.
+- The `sentry_sim` package simulates the Sentry, the arena, and the Odin1 in
+  Gazebo Harmonic. Proposed ADR 0031 runs it in a separate
+  `robomaster-nav:humble-sim` image; the hardware image is unchanged. On arm64
+  the image builds `ros_gz` from source because OSRF publishes no arm64
+  `ros-humble-ros-gzharmonic` packages. The simulated Odin1 is on the yaw
+  turret at the `shanghai_sentry.yaml` mount. It is a 240 by 180 GPU lidar
+  with a 120 by 90 degree FOV, 0.20 m to 30 m range, and 15 Hz rate. It
+  publishes `/odin1/points` in `lidar` on ROS domain 42; the real driver uses
+  `/odin1/cloud_raw`, so the filters need `input_topic:=/odin1/points`. A test checks the mount against the profile. The static
+  checks pass; the Harmonic image and a live Gazebo run are not yet verified.
+  See [Sentry and Odin1 simulation](../simulation/ODIN1_SIM.md).
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can
   start local RViz.
