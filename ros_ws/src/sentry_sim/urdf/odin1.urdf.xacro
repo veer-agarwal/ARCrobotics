@@ -17,11 +17,21 @@
   Defaults: gz /odin1/lidar/points and /odin1/imu, bridged in config/bridge.yaml to ROS
   /odin1/points (sensor_msgs/PointCloud2, frame_id lidar) and /odin1/imu (sensor_msgs/Imu, frame_id imu).
 
-  Specs from https://www.3dmanifold.com/products/odin1/ :
+  Specs from https://www.3dmanifold.com/products/odin1/ and the Manifold technical specifications
+  (https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html):
       FOV 120 deg H x 90 deg V, angular resolution 0.5 x 0.5 deg
       range 0.2 m .. 30 m (10 % reflectivity), 70 m (90 %)
-      up to 700k pts/s, up to 15 fps       => 240 x 180 = 43,200 pts/frame x 15 Hz = 648k pts/s
+      up to 700k pts/s, 10 fps default, 15 fps max  => 240 x 180 = 43,200 pts/frame x 15 Hz = 648k pts/s
       depth accuracy +/-3 cm (1 sigma)
+
+  Mount: xyz / rpy must equal odin1.body_to_imu in controls_odin1_nav/config/deployments/shanghai_sentry.yaml,
+  the calibration source for the real robot. odin1_link is the IMU origin. test/test_odin1_mount.py fails
+  if the two drift apart.
+  lidar_xyz / lidar_rpy default to identity. The real imu -> lidar extrinsic is device factory calibration
+  and is not in Git; read it from a running driver on the Jetson (ros2 run tf2_ros tf2_echo imu lidar).
+  Geometry closer than min_range returns no point and can block the rays behind it (seen with Gazebo
+  Fortress gpu_lidar), so robot parts inside 0.20 m of the lens can leave an empty patch in the cloud.
+  Live check: ros2 run sentry_sim check_odin1_cloud.py
   IMU noise defaults are typical of a consumer MEMS IMU (BMI088/ICM class): gyro 2e-4 rad/s noise, 1e-3 rad/s bias,
   accel 7e-3 m/s^2 noise, 2e-2 m/s^2 bias, 200 Hz.
   Override any spec via the macro parameters.

@@ -23,6 +23,7 @@ install(PROGRAMS
   scripts/import_cad_meshes.py
   scripts/gen_visuals.py
   scripts/gen_wheel_meshes.py
+  scripts/check_odin1_cloud.py
   DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
