@@ -6,6 +6,11 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.sim
+      # The image user must own the bind-mounted workspace. run-sim.sh sets
+      # these to the host user's id -u and id -g.
+      args:
+        USER_UID: "${ODIN1_SIM_UID:?Use ./scripts/run-sim.sh or set ODIN1_SIM_UID to your id -u}"
+        USER_GID: "${ODIN1_SIM_GID:?Use ./scripts/run-sim.sh or set ODIN1_SIM_GID to your id -g}"
     image: robomaster-nav:humble-sim
     runtime: nvidia
     environment:

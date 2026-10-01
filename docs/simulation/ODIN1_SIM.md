@@ -68,11 +68,12 @@ first build compiles `ros_gz` and takes longer.
 Build the simulation image:
 
 ```bash
-docker compose -f compose.yaml -f compose.sim.yaml build \
-  --build-arg USER_UID="$(id -u)" \
-  --build-arg USER_GID="$(id -g)" \
-  sim
+./scripts/run-sim.sh image
 ```
+
+The image user gets your `id -u` and `id -g`, so it can write the
+bind-mounted workspace. If the image does not exist, `build` creates it
+first. Run `image` again after `docker/Dockerfile.sim` changes.
 
 Build the package:
 

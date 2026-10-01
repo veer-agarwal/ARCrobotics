@@ -5,6 +5,7 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage:
+  ./scripts/run-sim.sh image
   ./scripts/run-sim.sh build
   ./scripts/run-sim.sh test
   ./scripts/run-sim.sh sim [LAUNCH_ARGUMENTS...]
@@ -14,7 +15,9 @@ Usage:
   ./scripts/run-sim.sh shell
 
 Commands:
+  image   Build or rebuild the sim image for the current host user
   build   Build the sentry_sim package in the Gazebo Harmonic sim image
+          (creates the image first if it does not exist)
   test    Run the Odin1 mount test and the sentry_sim model check
   sim     Start ros2 launch sentry_sim sim.launch.py with the given arguments,
           for example: world:=test_arena start:=custom x:=0 y:=0
@@ -30,7 +33,6 @@ EOF
 }
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-docker_command=(docker)
 compose_files=(-f "${repo_root}/compose.yaml" -f "${repo_root}/compose.sim.yaml")
 container_name="ultraviolet-sentry-sim"
 # /opt/ros_gz exists only in the arm64 image, where ros_gz is built from source.
@@ -41,7 +43,7 @@ workspace_setup="${ros_setup} && source /workspace/ros_ws/install/setup.bash"
 # sentry_sim Harmonic world and hangs without an error.
 require_harmonic="if ! command -v gz >/dev/null 2>&1; then \
     echo 'The sim image does not have Gazebo Harmonic. Rebuild it on the host:'; \
-    echo 'docker compose -f compose.yaml -f compose.sim.yaml build --build-arg USER_UID=\$(id -u) --build-arg USER_GID=\$(id -g) sim'; \
+    echo './scripts/run-sim.sh image'; \
     exit 1; fi"
 display_access_added=0
 host_user="$(id -un)"
@@ -57,8 +59,12 @@ if ! command -v docker >/dev/null 2>&1; then
     echo "Docker is not installed or is not available on PATH."
     exit 1
 fi
+# compose.sim.yaml builds the image user with these IDs. env passes them
+# through sudo, which would otherwise reset the environment.
+sim_user_ids=("ODIN1_SIM_UID=$(id -u)" "ODIN1_SIM_GID=$(id -g)")
+docker_command=(env "${sim_user_ids[@]}" docker)
 if ! docker info >/dev/null 2>&1; then
-    docker_command=(sudo docker)
+    docker_command=(sudo env "${sim_user_ids[@]}" docker)
 fi
 
 compose() {
@@ -94,6 +100,9 @@ command_name="$1"
 shift
 
 case "${command_name}" in
+    image)
+        compose build sim
+        ;;
     build)
         compose run --rm sim bash -lc \
             "${require_harmonic} \
