@@ -1,0 +1,11 @@
+# Unicast DDS discovery for split-host runs. bootstrap.sh adds this file when
+# SIM_DDS_PEERS is set, after scripts/dds_peers.sh has written the profile.
+x-dds-peers: &dds-peers
+  environment:
+    FASTRTPS_DEFAULT_PROFILES_FILE: /etc/sentry_sim/fastdds_peers.xml
+  volumes:
+    - ${SIM_DDS_PROFILE:?set by bootstrap.sh}:/etc/sentry_sim/fastdds_peers.xml:ro
+
+services:
+  sim-desktop: *dds-peers
+  sim-jetson: *dds-peers
