@@ -332,3 +332,4 @@ RGB mapping diagnostic; do not use it for the mapping-quality run.
 - [Sentry and Odin1 Gazebo simulation](docs/simulation/ODIN1_SIM.md) — Part 2
   bridge interfaces and `run-sim.sh check-interfaces` validation
 - [Bootstrap the simulation on a PC or Jetson](docs/simulation/BOOTSTRAP.md)
+- [Auto-aim simulation](ros_ws/src/sentry_autoaim_sim/README.md)
