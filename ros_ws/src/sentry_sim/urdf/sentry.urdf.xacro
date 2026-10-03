@@ -55,10 +55,16 @@
   <xacro:arg name="with_camera" default="false"/>
   <xacro:arg name="name" default="sentry"/>
   <xacro:arg name="cad_visuals" default="auto"/>
+  <!-- aim_gimbal (false): auto-aim simulation mode. Adds a continuous gimbal yaw joint between turret_link and
+       pitch_link, and drives yaw and pitch kinematically (velocity commands that reach the commanded angle each
+       step) from gimbal/yaw_cmd and gimbal/pitch_cmd, so the gimbal dynamics come from the Type C emulator in
+       sentry_autoaim_sim, not from Gazebo's PID. Off: the model is unchanged. -->
+  <xacro:arg name="aim_gimbal" default="false"/>
   <xacro:property name="drive" value="$(arg drive)"/>
   <xacro:property name="cad_visuals" value="$(arg cad_visuals)"/>
   <!-- xacro turns 'true'/'false' strings into booleans when they are evaluated, hence the str().lower() -->
   <xacro:property name="cad_on" value="${str(cad_visuals).lower() == 'true'}"/>
+  <xacro:property name="aim_on" value="${str('$(arg aim_gimbal)').lower() == 'true'}"/>
 
   <xacro:include filename="$(find sentry_sim)/urdf/sentry_dims.xacro"/>
   <xacro:include filename="$(find sentry_sim)/urdf/odin1.urdf.xacro"/>
@@ -346,9 +352,27 @@
     </joint>
   </xacro:unless>
 
+  <!-- ================= gimbal_yaw_link: yaw stage (aim_gimbal only) ================= -->
+  <xacro:if value="${aim_on}">
+    <joint name="yaw_joint" type="continuous">
+      <parent link="turret_link"/>
+      <child link="gimbal_yaw_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit effort="10" velocity="30"/>
+    </joint>
+    <link name="gimbal_yaw_link">
+      <inertial>
+        <origin xyz="0 0 ${pitch_z}"/>
+        <mass value="0.1"/>
+        <inertia ixx="1e-4" ixy="0" ixz="0" iyy="1e-4" iyz="0" izz="1e-4"/>
+      </inertial>
+    </link>
+  </xacro:if>
+
   <!-- ================= pitch_link: shooter body ================= -->
   <joint name="pitch_joint" type="revolute">
-    <parent link="turret_link"/>
+    <parent link="${'gimbal_yaw_link' if aim_on else 'turret_link'}"/>
     <child link="pitch_link"/>
     <origin xyz="${pitch_x} 0 ${pitch_z}" rpy="0 0 0"/>
     <axis xyz="0 1 0"/>
@@ -443,6 +467,7 @@
 
   <!-- ================= Gazebo systems ================= -->
   <gazebo>
+    <xacro:unless value="${aim_on}">
     <!-- gimbal pitch: force-mode PID position controller (gains in sentry_dims.xacro) -->
     <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
       <joint_name>pitch_joint</joint_name>
@@ -456,6 +481,27 @@
       <cmd_min>${-pitch_effort}</cmd_min>
       <initial_position>0</initial_position>
     </plugin>
+    </xacro:unless>
+    <xacro:if value="${aim_on}">
+    <!-- aim_gimbal: kinematic yaw and pitch. Each step the joint velocity is set to reach the commanded angle;
+         the Type C emulator (sentry_autoaim_sim) supplies a smooth, rate-limited angle reference. -->
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>yaw_joint</joint_name>
+      <topic>gimbal/yaw_cmd</topic>
+      <use_velocity_commands>true</use_velocity_commands>
+      <cmd_max>30</cmd_max>
+      <cmd_min>-30</cmd_min>
+      <initial_position>0</initial_position>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>pitch_joint</joint_name>
+      <topic>gimbal/pitch_cmd</topic>
+      <use_velocity_commands>true</use_velocity_commands>
+      <cmd_max>30</cmd_max>
+      <cmd_min>-30</cmd_min>
+      <initial_position>0</initial_position>
+    </plugin>
+    </xacro:if>
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
       <topic>joint_states</topic>
       <update_rate>100</update_rate>
