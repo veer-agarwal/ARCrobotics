@@ -180,7 +180,8 @@ def main():
     ap.add_argument('--gz-track', action='store_true',
                     help='first mode: try the gz-sim 8 /gui/track service (gz.msgs.CameraTrack) before rqt_image_view')
     ap.add_argument('--retries', type=int, default=20, help='attempts while waiting for the GUI (third mode)')
-    a = ap.parse_args()
+    # launch_ros appends --ros-args ...; ignore it like wasd_teleop.py and demo_drive.py do.
+    a, _ros_args = ap.parse_known_args()
 
     current, _ = read_state()
     if a.cycle:
