@@ -1,7 +1,19 @@
 # Simulation image for ros_ws/src/sentry_sim: ROS 2 Humble with Gazebo Harmonic.
 # It is independent of docker/Dockerfile, so the simulator never changes, or
 # depends on, the hardware image and its pinned packages. See ADR 0031.
-FROM ros:humble-ros-base-jammy
+#
+# Stages:
+#   dev      Tools only. run-sim.sh bind-mounts the repository and builds the
+#            workspace at run time (target used by the "sim" compose service).
+#   runtime  dev plus sentry_sim built into /opt/sim_ws. This is the image that
+#            scripts/build_image.sh publishes and bootstrap.sh pulls, so a
+#            Jetson runs the simulation without compiling anything.
+#
+# Base image and ros_gz release come from config/targets.env; run-sim.sh,
+# bootstrap.sh and build_image.sh pass them in. There are no defaults here.
+# Build with BuildKit (docker buildx / docker compose), which sets TARGETARCH.
+ARG SIM_BASE_IMAGE
+FROM ${SIM_BASE_IMAGE} AS dev
 
 ARG USERNAME=ros
 ARG USER_UID
@@ -9,9 +21,16 @@ ARG USER_GID
 # Set by BuildKit to amd64 or arm64.
 ARG TARGETARCH
 # Same ros_gz release as the amd64 ros-humble-ros-gzharmonic binary.
-ARG ROS_GZ_VERSION=0.244.12
+ARG ROS_GZ_VERSION
 
 SHELL ["/bin/bash", "-c"]
+
+RUN if [[ -z "${TARGETARCH}" || -z "${ROS_GZ_VERSION}" || -z "${USER_UID}" || -z "${USER_GID}" ]]; then \
+        echo "TARGETARCH, ROS_GZ_VERSION, USER_UID and USER_GID must be set." \
+            "Build with BuildKit through run-sim.sh, bootstrap.sh or build_image.sh," \
+            "which read config/targets.env."; \
+        exit 1; \
+    fi
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -19,7 +38,7 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
     && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
         -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable jammy main" \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable $(. /etc/os-release && echo "${VERSION_CODENAME}") main" \
         > /etc/apt/sources.list.d/gazebo-stable.list \
     && rm -rf /var/lib/apt/lists/*
 
@@ -34,7 +53,9 @@ RUN apt-get update \
         python3-numpy \
         python3-pytest \
         python3-yaml \
+        procps \
         ros-humble-ament-cmake-pytest \
+        ros-humble-foxglove-bridge \
         ros-humble-robot-state-publisher \
         ros-humble-rqt-image-view \
         ros-humble-rviz2 \
@@ -47,7 +68,8 @@ RUN apt-get update \
 # AGX Orin), build the same ros_gz release from source against Harmonic.
 RUN if [[ "${TARGETARCH}" == "amd64" ]]; then \
         apt-get update \
-        && apt-get install --yes --no-install-recommends ros-humble-ros-gzharmonic \
+        && apt-get install --yes --no-install-recommends \
+            "ros-humble-ros-gzharmonic=${ROS_GZ_VERSION}-*" \
         && rm -rf /var/lib/apt/lists/*; \
     else \
         export GZ_VERSION=harmonic \
@@ -80,4 +102,28 @@ RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
 USER ${USERNAME}
 WORKDIR /workspace
 
+CMD ["bash"]
+
+FROM dev AS runtime
+
+ARG USERNAME=ros
+USER root
+COPY ros_ws/src/sentry_sim /opt/sim_ws/src/sentry_sim
+COPY docker/sim-entrypoint.sh /usr/local/bin/sim-entrypoint.sh
+RUN source /opt/ros/humble/setup.bash \
+    && if [[ -f /opt/ros_gz/install/setup.bash ]]; then source /opt/ros_gz/install/setup.bash; fi \
+    && cd /opt/sim_ws \
+    && colcon build --packages-select sentry_sim --cmake-args -DBUILD_TESTING=OFF \
+    && rm -rf /opt/sim_ws/build /opt/sim_ws/log \
+    && chmod -R a+rX /opt/sim_ws \
+    && chmod 0755 /usr/local/bin/sim-entrypoint.sh
+
+# compose.sim.yaml runs this image as the host user (any UID), so HOME and the
+# ROS log directory must be writable by everyone.
+ENV HOME=/tmp/sim-home \
+    ROS_LOG_DIR=/tmp/sim-home/ros_log
+
+USER ${USERNAME}
+WORKDIR /opt/sim_ws
+ENTRYPOINT ["/usr/local/bin/sim-entrypoint.sh"]
 CMD ["bash"]

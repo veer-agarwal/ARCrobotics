@@ -1,0 +1,6 @@
+# Build context filter for docker/Dockerfile.sim (BuildKit reads
+# <Dockerfile>.dockerignore). Only the files the runtime stage copies are sent.
+*
+!ros_ws/src/sentry_sim
+!docker/sim-entrypoint.sh
+ros_ws/src/sentry_sim/**/__pycache__

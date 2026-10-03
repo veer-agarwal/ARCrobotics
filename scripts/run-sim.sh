@@ -35,6 +35,10 @@ EOF
 }
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# Base image, ros_gz release and arena come from config/targets.env.
+# shellcheck source=lib/targets.sh
+source "${repo_root}/scripts/lib/targets.sh"
+targets_load
 compose_files=(-f "${repo_root}/compose.yaml" -f "${repo_root}/compose.sim.yaml")
 container_name="ultraviolet-sentry-sim"
 # /opt/ros_gz exists only in the arm64 image, where ros_gz is built from source.
@@ -63,7 +67,8 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 # compose.sim.yaml builds the image user with these IDs. env passes them
 # through sudo, which would otherwise reset the environment.
-sim_user_ids=("ODIN1_SIM_UID=$(id -u)" "ODIN1_SIM_GID=$(id -g)")
+sim_user_ids=("ODIN1_SIM_UID=$(id -u)" "ODIN1_SIM_GID=$(id -g)"
+    "SIM_BASE_IMAGE=${SIM_BASE_IMAGE}" "ROS_GZ_VERSION=${ROS_GZ_VERSION}")
 docker_command=(env "${sim_user_ids[@]}" docker)
 if ! docker info >/dev/null 2>&1; then
     docker_command=(sudo env "${sim_user_ids[@]}" docker)
@@ -134,7 +139,7 @@ case "${command_name}" in
             fi
         done
 
-        run_arguments=(run --rm --name "${container_name}")
+        run_arguments=(run --rm --name "${container_name}" --env "ARENA_VARIANT=${ARENA_VARIANT}")
         if [[ "${headless}" == false ]]; then
             add_display_access
             run_arguments+=(
