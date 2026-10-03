@@ -1,0 +1,12 @@
+# Overrides for firmware_variant:=rate_limited: controls_typec main (557596a), ROBOT_TYPE=sentry.
+# Loaded after typec_sentry.yaml; only the firmware values differ.
+typec_gimbal_emulator:
+  ros__parameters:
+    firmware.variant: rate_limited
+    firmware.yaw_max_slew_deg_s: 700.0       # application/cmd/robot_cmd.c:28 VISION_YAW_MAX_SLEW_DEG_S (no sentry override)
+    firmware.pitch_max_slew_deg_s: 360.0     # application/cmd/robot_cmd.c:31 VISION_PITCH_MAX_SLEW_DEG_S
+    firmware.target_filter_alpha: 0.55       # application/robot_configs/robot_sentry.h:50
+    firmware.target_vel_filter_alpha: 0.55   # application/robot_configs/robot_sentry.h:51
+    firmware.vel_lead_time_s: 0.020          # application/robot_configs/robot_sentry.h:52 (velocity is 0 from the Jetson)
+    firmware.use_accel_lead: false           # application/robot_configs/robot_sentry.h:53
+    firmware.tracking_keep_s: 0.2            # application/robot_configs/robot_sentry.h:54
