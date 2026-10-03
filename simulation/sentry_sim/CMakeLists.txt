@@ -25,6 +25,18 @@ install(PROGRAMS
   scripts/gen_wheel_meshes.py
   scripts/check_part2_interfaces.py
   scripts/check_odin1_cloud.py
+  scripts/smoke_check.py
   DESTINATION lib/${PROJECT_NAME})
+
+# The model checks run without Gazebo or a ROS graph; ./scripts/run-sim.sh test runs the same two.
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)
+  ament_add_test(check_model
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/check_model.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 300)
+endif()
 
 ament_package()
