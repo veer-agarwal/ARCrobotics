@@ -1,0 +1,289 @@
+"""Frames, target geometry, trajectories and ballistics shared by the auto-aim simulation nodes.
+
+Frames
+  world           Gazebo world = the sentry_sim "odom" frame (ROS axes: x forward, y left, z up).
+  gimbal_inertial CV_Detection's tracking frame (yolo_cpp/include/yolo_cpp/aim_geometry.hpp): camera
+                  optical axes (x right, y down, z forward) at controller attitude zero, origin at the
+                  gimbal pivot, rotation only. Here attitude zero looks along world +x, so a world vector
+                  v maps to M @ v with M = WORLD_TO_INERTIAL.
+  camera optical  x right, y down, z along the barrel. On the robot the camera mount parameters are zero
+                  (camera at the pivot, aligned with the barrel); the simulation does the same by default.
+
+Attitude convention (cv_auto_aim_interfaces/msg/GimbalAttitude.msg): radians, +yaw right, +pitch up,
++roll clockwise, R_inertial_from_camera = Ry(yaw) @ Rx(pitch) @ Rz(roll) as in camera_to_inertial_rotation()
+(yolo_cpp/src/aim_geometry.cpp).
+
+Armor plate object frame (PnP model points in yolo_cpp/src/pnp_solver.cpp): corners at (+-w/2, +-h/2, 0),
+x right and y down as seen by a camera facing the plate, +z pointing into the robot.
+"""
+import math
+
+import numpy as np
+
+GRAVITY = 9.80665
+
+# v_inertial = WORLD_TO_INERTIAL @ v_world: x_i = -y_w, y_i = -z_w, z_i = x_w.
+WORLD_TO_INERTIAL = np.array([[0.0, -1.0, 0.0],
+                              [0.0, 0.0, -1.0],
+                              [1.0, 0.0, 0.0]])
+# A link frame (x forward, y left, z up) maps to optical axes the same way.
+LINK_TO_OPTICAL = WORLD_TO_INERTIAL
+
+
+def rot_x(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+
+
+def rot_y(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+
+
+def rot_z(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def camera_to_inertial_rotation(yaw, pitch, roll=0.0):
+    """Same matrix as yolo_cpp camera_to_inertial_rotation()."""
+    return rot_y(yaw) @ rot_x(pitch) @ rot_z(roll)
+
+
+def attitude_from_rotation(r_inertial_from_camera):
+    """Inverse of camera_to_inertial_rotation: (yaw, pitch, roll) with yaw in (-pi, pi]."""
+    r = r_inertial_from_camera
+    pitch = math.asin(max(-1.0, min(1.0, -r[1, 2])))
+    yaw = math.atan2(r[0, 2], r[2, 2])
+    roll = math.atan2(r[1, 0], r[1, 1])
+    return yaw, pitch, roll
+
+
+def camera_rotation_in_world(r_world_from_link):
+    """R_world_from_optical for a camera aligned with a link (x forward along the barrel)."""
+    return r_world_from_link @ LINK_TO_OPTICAL.T
+
+
+def attitude_of_link(r_world_from_link):
+    """Gimbal attitude (yaw, pitch, roll) that the IMU on this link reports, in gimbal_inertial terms."""
+    r_inertial_from_camera = WORLD_TO_INERTIAL @ camera_rotation_in_world(r_world_from_link)
+    return attitude_from_rotation(r_inertial_from_camera)
+
+
+def quaternion_to_matrix(x, y, z, w):
+    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+    x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def matrix_to_quaternion(m):
+    """(x, y, z, w) of a rotation matrix."""
+    trace = m[0, 0] + m[1, 1] + m[2, 2]
+    if trace > 0:
+        s = 0.5 / math.sqrt(trace + 1.0)
+        return ((m[2, 1] - m[1, 2]) * s, (m[0, 2] - m[2, 0]) * s, (m[1, 0] - m[0, 1]) * s, 0.25 / s)
+    i = int(np.argmax([m[0, 0], m[1, 1], m[2, 2]]))
+    j, k = (i + 1) % 3, (i + 2) % 3
+    s = 2.0 * math.sqrt(1.0 + m[i, i] - m[j, j] - m[k, k])
+    q = [0.0, 0.0, 0.0, 0.0]
+    q[i] = 0.25 * s
+    q[j] = (m[j, i] + m[i, j]) / s
+    q[k] = (m[k, i] + m[i, k]) / s
+    q[3] = (m[k, j] - m[j, k]) / s
+    return tuple(q)
+
+
+def wrap_angle(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+class Plate:
+    """One armor plate in world coordinates."""
+
+    __slots__ = ('index', 'center', 'normal', 'rotation', 'width', 'height')
+
+    def __init__(self, index, center, normal, rotation, width, height):
+        self.index = index
+        self.center = center          # (3,) world position of the plate centre
+        self.normal = normal          # (3,) outward unit normal
+        self.rotation = rotation      # (3, 3) R_world_from_object (object +z into the robot)
+        self.width = width
+        self.height = height
+
+    def corners(self):
+        """World positions of the PnP model corners, in yolo_cpp make_armor_points() order."""
+        hw, hh = self.width / 2.0, self.height / 2.0
+        local = np.array([[-hw, hh, 0.0], [-hw, -hh, 0.0], [hw, -hh, 0.0], [hw, hh, 0.0]])
+        return (self.rotation @ local.T).T + self.center
+
+
+class TargetGeometry:
+    """A robot with `count` armor plates around a vertical axis, like the real targets.
+
+    Plates alternate between radius_a / radius_b and height 0 / height_offset_b (most robots are not
+    perfectly round), and lean back by `tilt` so they face slightly upward.
+    """
+
+    def __init__(self, count=4, radius_a=0.26, radius_b=0.26, height_offset_b=0.0,
+                 tilt=math.radians(15.0), width=0.135, height=0.055):
+        self.count = int(count)
+        self.radius_a = radius_a
+        self.radius_b = radius_b
+        self.height_offset_b = height_offset_b
+        self.tilt = tilt
+        self.width = width
+        self.height = height
+
+    def plates(self, x, y, z, yaw):
+        """Plates of a target whose centre is (x, y, z) and whose body yaw is `yaw` (world, rad)."""
+        result = []
+        for i in range(self.count):
+            angle = yaw + 2.0 * math.pi * i / self.count
+            radius = self.radius_b if i % 2 else self.radius_a
+            dz = self.height_offset_b if i % 2 else 0.0
+            ca, sa = math.cos(angle), math.sin(angle)
+            ct, st = math.cos(self.tilt), math.sin(self.tilt)
+            normal = np.array([ca * ct, sa * ct, st])
+            center = np.array([x + radius * ca, y + radius * sa, z + dz])
+            z_obj = -normal
+            down = np.array([0.0, 0.0, -1.0])
+            y_obj = down - np.dot(down, z_obj) * z_obj
+            y_obj /= np.linalg.norm(y_obj)
+            x_obj = np.cross(y_obj, z_obj)
+            rotation = np.column_stack([x_obj, y_obj, z_obj])
+            result.append(Plate(i, center, normal, rotation, self.width, self.height))
+        return result
+
+
+class Trajectory:
+    """Target centre and body yaw as a function of time, in the world frame.
+
+    The target starts `distance` metres in front of the sentry (along the sentry's heading) at
+    height `z`. "Lateral" is perpendicular to that line of sight.
+
+    kinds
+      static    stays put
+      constant  constant lateral speed `speed`, reversing at +-`amplitude` (triangle wave)
+      strafe    lateral sinusoid: amplitude `amplitude`, frequency `frequency` Hz
+      circle    circle of radius `amplitude` through the start point, `frequency` revolutions/s
+      spin      static centre, spinning at `spin_rate` (the spinning top)
+    `spin_rate` (rad/s) adds body rotation to any kind.
+    """
+
+    KINDS = ('static', 'constant', 'strafe', 'circle', 'spin')
+
+    def __init__(self, kind, origin_x, origin_y, heading, distance=3.0, z=0.35, speed=1.0,
+                 amplitude=1.0, frequency=0.5, spin_rate=0.0, yaw0=None):
+        if kind not in self.KINDS:
+            raise ValueError(f'trajectory must be one of {", ".join(self.KINDS)}, not {kind!r}')
+        self.kind = kind
+        self.speed = speed
+        self.amplitude = amplitude
+        self.frequency = frequency
+        self.spin_rate = spin_rate
+        self.z = z
+        ch, sh = math.cos(heading), math.sin(heading)
+        self.center0 = np.array([origin_x + distance * ch, origin_y + distance * sh])
+        self.lateral = np.array([-sh, ch])
+        # By default the target faces the sentry with plate 0.
+        self.yaw0 = wrap_angle(heading + math.pi) if yaw0 is None else yaw0
+
+    def state(self, t):
+        """(x, y, z, yaw) at time t seconds after the start."""
+        offset = np.zeros(2)
+        if self.kind == 'constant' and self.amplitude > 0 and self.speed > 0:
+            period = 4.0 * self.amplitude / self.speed
+            phase = (t % period) / period
+            s = 4.0 * phase if phase < 0.25 else (2.0 - 4.0 * phase if phase < 0.75 else 4.0 * phase - 4.0)
+            offset = self.lateral * self.amplitude * s
+        elif self.kind == 'strafe':
+            offset = self.lateral * self.amplitude * math.sin(2.0 * math.pi * self.frequency * t)
+        elif self.kind == 'circle':
+            w = 2.0 * math.pi * self.frequency
+            radial = -np.array([self.lateral[1], -self.lateral[0]])
+            offset = self.amplitude * (math.cos(w * t) * radial + math.sin(w * t) * self.lateral) \
+                - self.amplitude * radial
+        x, y = self.center0 + offset
+        return float(x), float(y), self.z, self.yaw0 + self.spin_rate * t
+
+
+def visible(plate, camera_position, max_view_angle=math.radians(75.0)):
+    """A plate is visible when its face points at the camera within max_view_angle."""
+    to_camera = camera_position - plate.center
+    distance = np.linalg.norm(to_camera)
+    if distance < 1e-6:
+        return False
+    return float(np.dot(plate.normal, to_camera / distance)) > math.cos(max_view_angle)
+
+
+def project(points_camera, fx, fy, cx, cy):
+    """Pinhole projection of (N, 3) optical-frame points; None if any point is behind the camera."""
+    z = points_camera[:, 2]
+    if np.any(z <= 1e-3):
+        return None
+    return np.column_stack([fx * points_camera[:, 0] / z + cx, fy * points_camera[:, 1] / z + cy])
+
+
+def direction_from_attitude(yaw, pitch):
+    """World unit vector of the barrel for a gimbal_inertial attitude."""
+    d_inertial = camera_to_inertial_rotation(yaw, pitch) @ np.array([0.0, 0.0, 1.0])
+    return WORLD_TO_INERTIAL.T @ d_inertial
+
+
+def ideal_aim(pivot, plate_at, bullet_speed, gravity=GRAVITY, iterations=8):
+    """Yaw/pitch (gimbal_inertial) that hits a moving point, given plate_at(dt) -> world centre after dt.
+
+    Exact target motion, no latency: the reference the real predictor is trying to reach.
+    Returns (yaw, pitch, flight_time).
+    """
+    flight = 0.0
+    aim_point = plate_at(0.0)
+    for _ in range(iterations):
+        target = plate_at(flight)
+        rel = target - pivot
+        flight = float(np.linalg.norm(rel)) / bullet_speed
+        aim_point = target + np.array([0.0, 0.0, 0.5 * gravity * flight * flight])
+    v_inertial = WORLD_TO_INERTIAL @ (aim_point - pivot)
+    yaw = math.atan2(v_inertial[0], v_inertial[2])
+    pitch = math.atan2(-v_inertial[1], math.hypot(v_inertial[0], v_inertial[2]))
+    return yaw, pitch, flight
+
+
+def angle_between(a, b):
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if na < 1e-9 or nb < 1e-9:
+        return math.pi
+    return math.acos(max(-1.0, min(1.0, float(np.dot(a, b) / (na * nb)))))
+
+
+def projectile_hits(pivot, direction, bullet_speed, plates_at, gravity=GRAVITY, max_time=1.0, step=0.002):
+    """Fly a projectile from pivot along direction; return the index of the first plate it passes
+    through (inside the plate rectangle), or None. plates_at(dt) -> list of Plate after dt seconds."""
+    direction = direction / np.linalg.norm(direction)
+    g = np.array([0.0, 0.0, -gravity])
+
+    def position(t):
+        return pivot + bullet_speed * t * direction + 0.5 * g * t * t
+
+    # Only search around the flight time to the plates: (range +- 0.6 m) / speed.
+    ranges = [float(np.linalg.norm(pl.center - pivot)) for pl in plates_at(0.0)]
+    t = max(0.0, (min(ranges) - 0.6) / bullet_speed)
+    end = min(max_time, (max(ranges) + 0.6) / bullet_speed)
+    previous = None
+    while t <= end:
+        plates = plates_at(t)
+        p = position(t)
+        signs = [float(np.dot(pl.normal, p - pl.center)) for pl in plates]
+        if previous is not None:
+            for i, (s0, s1) in enumerate(zip(previous, signs)):
+                if s0 > 0.0 >= s1:
+                    plate = plates[i]
+                    local = plate.rotation.T @ (p - plate.center)
+                    if abs(local[0]) <= plate.width / 2.0 and abs(local[1]) <= plate.height / 2.0:
+                        return plate.index
+        previous = signs
+        t += step
+    return None
