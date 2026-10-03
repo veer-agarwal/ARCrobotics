@@ -5,6 +5,8 @@ simulated Odin1 in Gazebo Harmonic. Its
 [README](../../ros_ws/src/sentry_sim/README.md) lists the controls and launch
 arguments. This guide runs it in the project Docker image. See
 [ADR 0031](../decisions/0031-use-a-gazebo-harmonic-simulation-image.md).
+For a one-command start and acceptance test on a PC or a Jetson, see
+[Bootstrap the simulation](BOOTSTRAP.md).
 
 The simulation does not start Nav2, the Odin driver, or the MCU bridge.
 
@@ -97,11 +99,10 @@ mount. Do not copy them between the workstation and a Jetson.
 On a desktop session:
 
 ```bash
-./scripts/run-sim.sh sim world:=test_arena start:=custom x:=0 y:=0 chase:=false
+./scripts/run-sim.sh sim world:=test_arena start:=custom x:=0 y:=0
 ```
 
-`chase:=false` is necessary until `chase_cam.py` accepts the ROS arguments that
-launch adds; without it, the chase camera exits with an error.
+The default world is `ARENA_VARIANT` in `config/targets.env`; `world:=` overrides it.
 
 The log must show `gz sim` and `OK creation of entity`. If it shows
 `ign gazebo`, the image is the old Fortress image; rebuild it.
