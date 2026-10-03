@@ -15,7 +15,7 @@ Examples
   ros2 launch sentry_sim sim.launch.py drive:=xdrive                     # 4 omni wheels, axles toward the centre
 
 Launch arguments
-  world       arc_arena | test_arena                       (arc_arena)
+  world       a world file in worlds/, without .sdf        ($ARENA_VARIANT from config/targets.env, else arc_arena)
   drive       swerve | mecanum | xdrive                    (swerve)  passed to the xacro, swerve_controller and
                                                                     wheel_odometry. For mecanum/xdrive the model
                                                                     spawned into Gazebo is the SDF written by
@@ -34,6 +34,10 @@ Launch arguments
   record      ros2 bag record of the contract topics       (false)
   bag_dir     bag output directory                         (~/sentry_bags/<timestamp>)
   kill_stale  pkill leftover "gz sim" / parameter_bridge before starting   (true)
+  physics_step  physics step in seconds, set through the world's set_physics service once
+              Gazebo is up                                 (empty: keep the world's 0.001)
+              A larger step (0.002) raises the real-time factor on slower machines such as
+              the Jetson Orin Nano, at some cost in contact accuracy.
   foxglove    run foxglove_bridge                          (false)
   chase       third-person chase camera in the Gazebo GUI  (true; ignored when headless / gui:=false)
               V in the teleop cycles third -> first (rqt_image_view on /camera/image) -> free.
@@ -49,15 +53,19 @@ Target: ROS 2 Humble + Gazebo Harmonic (gz-sim 8) via ros_gz.
 import datetime
 import math
 import os
+import re
 import subprocess
 import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
-                            LogInfo, OpaqueFunction, SetEnvironmentVariable, TimerAction)
+                            LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
+                            TimerAction)
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
+from launch.substitutions import (Command, EnvironmentVariable, FindExecutable, LaunchConfiguration,
+                                  PythonExpression)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -141,11 +149,36 @@ def _build_model(pkg_share, drive, with_odin1, with_camera, cad_visuals=False):
     return (sdf if os.path.isfile(sdf) else None), msgs
 
 
+def _world_name(world_path):
+    """The <world name="..."> inside an SDF file; Gazebo's services are named after it."""
+    with open(world_path, encoding='utf-8') as f:
+        match = re.search(r'<world\s+name\s*=\s*"([^"]+)"', f.read())
+    return match.group(1) if match else os.path.splitext(os.path.basename(world_path))[0]
+
+
+def _wait_for_world_script(world_name, physics_step, timeout_s=120):
+    """Shell script that waits until the world's create service exists (the server has loaded the
+    world and can spawn), then optionally changes the physics step. Exits 1 on timeout."""
+    service = f'/world/{world_name}/create'
+    physics = ''
+    if physics_step:
+        physics = (f'gz service -s /world/{world_name}/set_physics --reqtype gz.msgs.Physics '
+                   f'--reptype gz.msgs.Boolean --timeout 3000 '
+                   f'--req "max_step_size: {physics_step}, real_time_factor: 1.0" '
+                   f'&& echo "physics step set to {physics_step} s"; ')
+    return (f'end=$((SECONDS + {timeout_s})); '
+            f'while [ $SECONDS -lt $end ]; do '
+            f'if gz service -l 2>/dev/null | grep -qx "{service}"; then '
+            f'echo "Gazebo world {world_name} is ready"; {physics}exit 0; fi; '
+            f'sleep 0.5; done; '
+            f'echo "Gazebo did not offer {service} within {timeout_s} s; spawning anyway"; exit 1')
+
+
 def launch_setup(context, *args, **kwargs):
     pkg = get_package_share_directory('sentry_sim')
     lc = {name: LaunchConfiguration(name).perform(context) for name in (
         'world', 'drive', 'start', 'x', 'y', 'yaw', 'headless', 'gui', 'rviz', 'with_odin1', 'with_camera',
-        'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals')}
+        'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step')}
 
     world = lc['world']
     drive = lc['drive'].strip().lower()
@@ -208,7 +241,17 @@ def launch_setup(context, *args, **kwargs):
     # ---- Gazebo -----------------------------------------------------------------------------
     world_path = os.path.join(worlds_dir, world + '.sdf')
     if not os.path.isfile(world_path):
-        raise RuntimeError(f'world file not found: {world_path} (world:=arc_arena|test_arena)')
+        available = sorted(f[:-4] for f in os.listdir(worlds_dir) if f.endswith('.sdf'))
+        raise RuntimeError(f'world file not found: {world_path} (world:= one of {", ".join(available)}; '
+                           'the default comes from ARENA_VARIANT in config/targets.env)')
+    physics_step = lc['physics_step'].strip()
+    if physics_step:
+        try:
+            if not 0.0 < float(physics_step) <= 0.01:
+                raise ValueError
+        except ValueError:
+            raise RuntimeError(f'physics_step:={physics_step} must be a step in seconds, '
+                               'greater than 0 and at most 0.01') from None
     if headless:
         gz_args = '-r -s --headless-rendering ' + world_path
     elif not gui:
@@ -235,7 +278,7 @@ def launch_setup(context, *args, **kwargs):
                         parameters=[{'robot_description': robot_description,
                                      'use_sim_time': True}]))
 
-    # ---- spawn (delayed so the gz server is up and /robot_description is latched) -----------
+    # ---- spawn once the gz server has loaded the world (create waits for /robot_description) --
     # swerve: spawn the URDF from /robot_description. mecanum/xdrive: spawn the SDF written by
     # scripts/build_model.py (body-frame fdir1 for the mecanum rollers); fall back to the URDF if
     # `gz sdf` was unavailable.
@@ -250,11 +293,15 @@ def launch_setup(context, *args, **kwargs):
             actions.append(LogInfo(msg=f'WARNING: drive={drive} but build_model.py produced no SDF (gz missing?); '
                                        'spawning the URDF from /robot_description instead. Mecanum roller '
                                        'friction directions will be WRONG (fdir1 not fixed in the body frame).'))
-    actions.append(TimerAction(period=3.0, actions=[
+    wait_for_world = ExecuteProcess(
+        cmd=['bash', '-c', _wait_for_world_script(_world_name(world_path), physics_step)],
+        name='wait_for_gz_world', output='screen')
+    actions.append(wait_for_world)
+    actions.append(RegisterEventHandler(OnProcessExit(target_action=wait_for_world, on_exit=[
         Node(package='ros_gz_sim', executable='create', name='spawn_sentry', output='screen',
              arguments=spawn_source + ['-name', 'sentry',
                                        '-x', x, '-y', y, '-z', '0.05', '-Y', yaw]),
-    ]))
+    ])))
 
     # ---- ROS <-> GZ bridge ------------------------------------------------------------------
     actions.append(IncludeLaunchDescription(
@@ -289,13 +336,13 @@ def launch_setup(context, *args, **kwargs):
         if with_camera:
             topics += ['/camera/image', '/camera/camera_info']
         actions.append(LogInfo(msg=f'recording bag to {bag_dir}'))
-        actions.append(ExecuteProcess(cmd=['ros2', 'bag', 'record', '-o', bag_dir] + topics,
+        actions.append(ExecuteProcess(cmd=['ros2', 'bag', 'record', '--use-sim-time', '-o', bag_dir] + topics,
                                       output='screen'))
 
     actions.append(LogInfo(msg=f'sentry_sim: world={world} drive={drive} start={start} pose=({x}, {y}, {yaw}) '
                                f'headless={headless} gui={gui} rviz={rviz} odin1={with_odin1} '
                                f'camera={with_camera} record={record} foxglove={foxglove} chase={chase} '
-                               f'cad_visuals={cad_visuals}'))
+                               f'cad_visuals={cad_visuals} physics_step={physics_step or "world default"}'))
     return actions
 
 
@@ -306,8 +353,9 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
 
     return LaunchDescription([
-        DeclareLaunchArgument('world', default_value='arc_arena',
-                              description='arc_arena | test_arena'),
+        DeclareLaunchArgument('world',
+                              default_value=EnvironmentVariable('ARENA_VARIANT', default_value='arc_arena'),
+                              description='world file in worlds/ without .sdf (default: $ARENA_VARIANT)'),
         DeclareLaunchArgument('drive', default_value='swerve',
                               description='swerve | mecanum | xdrive'),
         DeclareLaunchArgument('start', default_value='red',
@@ -338,6 +386,8 @@ def generate_launch_description():
                               description='run foxglove_bridge'),
         DeclareLaunchArgument('chase', default_value='true',
                               description='third-person chase camera in the Gazebo GUI'),
+        DeclareLaunchArgument('physics_step', default_value='',
+                              description="physics step (s) applied after start; empty keeps the world's"),
         DeclareLaunchArgument('cad_visuals', default_value='auto',
                               description='CAD mesh visuals: auto (true iff meshes/cad/manifest.json exists) | true | false'),
         OpaqueFunction(function=launch_setup),
