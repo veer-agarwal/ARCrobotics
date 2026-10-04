@@ -18,6 +18,7 @@ install(PROGRAMS
   scripts/aim_metrics.py
   scripts/check_plate_frame.py
   scripts/check_gt_detections.py
+  scripts/measure_target_speed.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)

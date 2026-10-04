@@ -391,3 +391,33 @@ def detection_gate(keypoints_world, normal, camera_position, r_world_from_camera
         if blocker is not None:
             return f'occluded by {blocker}'
     return None
+
+
+def point_box_distance(box, point):
+    """Distance from a point to an oriented box (0 inside)."""
+    local = box.rotation.T @ (point - box.center)
+    outside = np.maximum(np.abs(local) - box.half, 0.0)
+    return float(np.linalg.norm(outside))
+
+
+def trajectory_envelope(trajectory, duration, boxes, body_radius, keypoints_at=None, camera=None,
+                        intrinsics=None, step=0.05):
+    """Sample a trajectory: x/y range, smallest clearance between the target body (radius body_radius)
+    and the arena boxes, and whether every sampled plate stays inside the camera image.
+    keypoints_at(x, y, z, yaw) -> (4, 3) world keypoints; camera = (position, R_world_optical)."""
+    xs, ys, clearance, in_view = [], [], math.inf, True
+    t = 0.0
+    while t <= duration:
+        x, y, z, yaw = trajectory.state(t)
+        xs.append(x)
+        ys.append(y)
+        centre = np.array([x, y, z])
+        for box in boxes:
+            clearance = min(clearance, point_box_distance(box, centre) - body_radius)
+        if keypoints_at is not None and camera is not None:
+            position, r_cam = camera
+            kp = keypoints_at(x, y, z, yaw)
+            if not intrinsics.inside(intrinsics.project((r_cam.T @ (kp - position).T).T)):
+                in_view = False
+        t += step
+    return {'x': (min(xs), max(xs)), 'y': (min(ys), max(ys)), 'clearance_m': clearance, 'in_view': in_view}
