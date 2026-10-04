@@ -1,6 +1,8 @@
 # Auto-aim sim: fixed camera, ARC 2026 arena, armor plate, slower target
 
-Branch `autoaim-sim` (stacked on `sim-bootstrap` -> `odin1-gazebo-sim`). Local commits only.
+Branch `odin1-gazebo-sim`. The work was staged on local branches `sim-bootstrap` and `autoaim-sim`,
+rebased onto Kaylie's Part 2 (`2f7de5c`) and fast-forwarded into `odin1-gazebo-sim`; commit hashes
+below are the rebased ones. See "Rebase onto Part 2" at the end.
 CV_Detection is unchanged in this round (`gazebo-sim-CV` stays at `5a3acec`).
 
 ## Purpose
@@ -14,7 +16,7 @@ gimbal emulation.
 
 | Check | Result |
 |---|---|
-| controls_odin1_nav `autoaim-sim` HEAD | `28b0fcb`, clean |
+| controls_odin1_nav `autoaim-sim` HEAD at the start | `28b0fcb` (now `b7769df`), clean |
 | CV_Detection `gazebo-sim-CV` HEAD | `5a3acec`, clean |
 | controls_typec `main` HEAD (read-only) | `557596a` |
 | CV_Detection tests | 63/63 |
@@ -22,7 +24,7 @@ gimbal emulation.
 
 ## Steps
 
-### 0. kill_stale stops only this sim's processes (`59cf3ad`)
+### 0. kill_stale stops only this sim's processes (`75da4d3`)
 
 `sim.launch.py` used `pkill -f "gz sim"` and `pkill -f parameter_bridge`, which ended every matching
 process on the machine, including shells whose command line contained the words. Every process the
@@ -38,12 +40,11 @@ those PIDs whose `/proc` start time still matches.
 - Deviation: my first acceptance attempt measured the wrong PIDs (`setsid` wrappers); rerun with the
   real PIDs and per-partition process listing.
 
-### 1. ARC 2026 field as the default `arc_arena` (`5846493`)
+### 1. ARC 2026 field as the default `arc_arena` (`14ec7b1`)
 
 `arc_arena_1.sdf` copied unchanged to `ros_ws/src/sentry_sim/worlds/arc_arena.sdf`; default for
 `sim.launch.py` and `autoaim_sim.launch.py`; `test_arena` stays selectable. Start poses: red
 (-5.25, 0, 0), blue (5.25, 0, pi). No bridge node, topic or frame changed.
-**`sim-bootstrap` needs this file and these start poses too (cherry-pick this commit).**
 
 - Acceptance: `gz sim -s -r --iterations 200 worlds/arc_arena.sdf` -> exit 0, no output;
   `gz sdf -k` valid; model checks 161/161; smoke 24/24 (aim stack) in `arc_arena` and in
@@ -53,7 +54,7 @@ those PIDs whose `/proc` start time still matches.
   `arc_arena_legacy.sdf` so it cannot overwrite the new file. `demo_drive.py` still describes the old
   arena layout (not changed).
 
-### 2. armor_plate model and chassis-box target (`e574191`)
+### 2. armor_plate model and chassis-box target (`3d696f6`)
 
 `models/armor_plate` copied into sentry_sim with two changes: light bars 56 -> 55 mm (CV_Detection is
 the source of truth), and the **source header was wrong**: roll +90 deg (and its example pose
@@ -78,7 +79,7 @@ starting at the capture point. `team` sets the enemy light-bar colour; `camera_s
   - The checker's expectation was made independent of camera pitch (the first version assumed a level
     camera while the tracking-mode gimbal was pitched down).
 
-### 3. Ground truth from the plate model with a detection gate (`565fcf4`)
+### 3. Ground truth from the plate model with a detection gate (`02430d7`)
 
 The detector reads the plate pose Gazebo publishes for the armor_plate model and the keypoints from the
 model file. Gate: within 8 m, facing the camera within 75 deg, all four keypoints inside the image, and
@@ -97,7 +98,7 @@ are the field's bases.
   - `target_offset_y:=2.5`: 0 detections in 8 s, gate "outside the field of view";
   - `camera_standoff:=-5.2` (Red Starting Zone): 0 detections, gate "occluded by long_base_m_c".
 
-### 4. Fixed camera and summary schema 2 (`4126dfb`)
+### 4. Fixed camera and summary schema 2 (`b569d3c`)
 
 `gimbal_mode:=fixed|tracking` (default fixed). Fixed: `aim_gimbal` not enabled, no joint commands, firmware
 port bypassed, constant attitude from `camera_pose`, commanded aim on `/aim/commanded`, solver
@@ -113,7 +114,7 @@ byte-identical, also for the real `~/sentry_autoaim_runs`).
   interrupted run. `sim.launch.py` now interrupts its own grandchildren on shutdown (step 5 adds escalation).
 - Smoke in fixed mode uses the default (Phase 1) TF edge list, since the model is the default model: 24/24.
 
-### 5. target_speed_scale and trajectory bounds (`2ae638d`)
+### 5. target_speed_scale and trajectory bounds (`dc95382`)
 
 `target_speed_scale` (default 0.5) multiplies speed, spin rate and frequency. Trajectories start at the
 capture point; amplitudes are sized from the FOV (below). The launch logs each run's envelope.
@@ -125,7 +126,7 @@ capture point; amplitudes are sized from the FOV (below). The launch logs each r
   and SIGKILL at 8 s to this launch's own grandchildren if they are still the same processes. Five
   consecutive timed and interrupted runs left no server behind.
 
-### 6. Optional Gazebo camera (`c6df370`)
+### 6. Optional Gazebo camera (`49d8ce4`)
 
 `camera_mode:=gazebo` (fixed mode): a Gazebo camera at `camera_pose` with the intrinsics block, on
 `/image_raw` and `/camera_info` (frame `camera_optical_frame`), static TF
@@ -212,7 +213,7 @@ From the Red Starting Zone (`camera_standoff:=-5.2`) the capture point is hidden
 
 ### Files changed
 
-controls_odin1_nav (`28b0fcb..c6df370`, plus this document):
+controls_odin1_nav (`b7769df..49d8ce4`, plus this document):
 
 - sentry_sim: `worlds/arc_arena.sdf`, `worlds/make_arena.py`, `models/armor_plate/{model.config,model.sdf}`,
   `launch/sim.launch.py`, `CMakeLists.txt`, `test/check_model.py`
@@ -249,3 +250,21 @@ CV_Detection: none.
     turret (0.05, 0, 0.542). An earlier note said the mount is "inside the CAD gimbal, which reaches 0.26 m
     ahead"; that was wrong: the pitch meshes reach 0.199 m ahead of the pitch axis, the turret meshes
     0.289 m, and neither is on the line of sight.
+
+## Rebase onto Part 2
+
+Kaylie's `2f7de5c` (Part 2 ROS interfaces) bridges the Gazebo cloud and odometry to `/odin1/cloud_raw`
+and `/robot/odometry` through `launch/gazebo_bridge.launch.py` and `config/gazebo_bridge.yaml`
+(`bridge.yaml` is kept but no longer loaded). The Gazebo-side topics, controls and TF are unchanged.
+Her bridge, topics and frames are kept as she wrote them; the world default (`arc_arena`) and start
+poses are ours.
+
+- Conflicts: only in prose (`README.md`, `docs/simulation/ODIN1_SIM.md`, `sentry_sim/docs/DETAILS.md`);
+  her text kept, plus the link to `BOOTSTRAP.md`. No code conflicted.
+- Follow-up `4607efb`: `smoke_check.py` and `BOOTSTRAP.md` use `/odin1/cloud_raw` and `/robot/odometry`.
+  The auto-aim launch waits for the Gazebo topic `/odom`, which did not change.
+- Re-verified after the rebase (clean build): CV_Detection 63/63, sentry_sim 11/11 (+16/16
+  `test_part2_interfaces.py`), sentry_autoaim_sim 25/25; smoke 16/16 in `arc_arena` and `test_arena`,
+  24/24 with the aim stack; fixed static run unchanged (lock 0.02 s, error 0.000 deg, hit 100%).
+  Rates before -> after: cloud 15.2 -> 15.2 Hz, odometry 50.0 -> 50.0 Hz (simulation time), `/clock`
+  984 -> 992 Hz wall, real-time factor 0.98 -> 0.98.

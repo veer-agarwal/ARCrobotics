@@ -4,7 +4,7 @@ One command takes a fresh clone to a running simulation that has passed its
 acceptance test:
 
 ```bash
-git clone --branch sim-bootstrap https://gitlab.com/nyu-robomaster/autonomy/controls_odin1_nav.git
+git clone --branch odin1-gazebo-sim https://gitlab.com/nyu-robomaster/autonomy/controls_odin1_nav.git
 cd controls_odin1_nav
 ./bootstrap.sh jetson     # Jetson Orin Nano / AGX Orin: headless, no GUI
 ./bootstrap.sh desktop    # PC: Gazebo GUI and RViz
