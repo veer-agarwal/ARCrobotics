@@ -117,8 +117,8 @@ container, use `./bootstrap.sh desktop --native`.
 SMOKE_MIN_RTF=0.6 ./scripts/smoke_test.sh
 ```
 
-It checks that `/clock` runs; that `/odin1/points` (15 Hz), `/odin1/imu`
-(200 Hz), `/odom` (50 Hz) and `/joint_states` (100 Hz) publish within 15%,
+It checks that `/clock` runs; that `/odin1/cloud_raw` (15 Hz), `/odin1/imu`
+(200 Hz), `/robot/odometry` (50 Hz) and `/joint_states` (100 Hz) publish within 15%,
 measured in simulation time; that the TF edges from `odom` to `lidar`, `imu`
 and `pitch_link` exist with one parent each; that the real-time factor is at
 least `SMOKE_MIN_RTF` (default 0.8); and that every node has
@@ -130,7 +130,7 @@ If the real-time factor is low on the Orin Nano:
 2. Double the physics step:
    `SIM_LAUNCH_ARGS="physics_step:=0.002" ./bootstrap.sh jetson`.
 
-If `/odin1/points` is missing, the container has no GPU rendering. Check the
+If `/odin1/cloud_raw` is missing, the container has no GPU rendering. Check the
 `GPU access` line that `bootstrap.sh` prints.
 
 ## Split-host runs (simulation and nodes on different machines)
