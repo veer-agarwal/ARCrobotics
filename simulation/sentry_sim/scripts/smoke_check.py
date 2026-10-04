@@ -4,7 +4,7 @@ use_sim_time on every node. Prints one PASS/FAIL line per check and exits 1 on a
 
   ros2 run sentry_sim smoke_check.py                         # defaults below
   ros2 run sentry_sim smoke_check.py --min-rtf 0.5 --duration 20
-  ros2 run sentry_sim smoke_check.py --rate /odin1/points=15 --rate /odom=50
+  ros2 run sentry_sim smoke_check.py --rate /odin1/cloud_raw=15 --rate /robot/odometry=50
 
 Rates are measured against simulation time (/clock), so they are the rates the simulated
 sensors produce whatever the real-time factor is. The real-time factor is measured separately as
@@ -26,9 +26,9 @@ from rosidl_runtime_py.utilities import get_message
 from tf2_msgs.msg import TFMessage
 
 DEFAULT_RATES = {
-    '/odin1/points': 15.0,
+    '/odin1/cloud_raw': 15.0,
     '/odin1/imu': 200.0,
-    '/odom': 50.0,
+    '/robot/odometry': 50.0,
     '/joint_states': 100.0,
 }
 
