@@ -201,8 +201,8 @@ def camera_sdf(position, yaw, intrinsics, rate=30.0, name='aim_camera'):
         <camera>
           <horizontal_fov>{hfov:.6f}</horizontal_fov>
           <image><width>{intrinsics.width}</width><height>{intrinsics.height}</height><format>R8G8B8</format></image>
-          <!-- The Sentry's camera mount (sentry_sim pitch_to_camera, 0.05 m ahead of the pitch axis) lies
-               inside the CAD gimbal, whose geometry reaches 0.26 m ahead of the axis. The near plane at
+          <!-- The Sentry's camera mount (sentry_sim pitch_to_camera, 0.05 m ahead of the pitch axis) is
+               surrounded by CAD gimbal parts: about half the image hits them within 0.17 m. The near plane at
                0.35 m stops the robot's own body from filling the image; nothing in the arena is closer. -->
           <clip><near>{NEAR_CLIP_M}</near><far>30</far></clip>
           <lens>

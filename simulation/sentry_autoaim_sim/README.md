@@ -102,8 +102,8 @@ What assumes the gimbal moves, and what happens in fixed mode:
 `camera_intrinsics` block, bridged to the real camera's topics `/image_raw` and `/camera_info` (frame
 `camera_optical_frame`), with static TF `odom -> aim_camera_link -> camera_optical_frame`. Nothing
 subscribes; the detector is not wired in. The near clip plane is 0.35 m because the Sentry model's camera
-mount (`pitch_to_camera`, 0.05 m ahead of the pitch axis) lies inside the CAD gimbal, which reaches 0.26 m
-ahead of the axis. `scripts/save_camera_frame.py` saves a frame and finds both light bars.
+mount (`pitch_to_camera`, 0.05 m ahead of the pitch axis) is surrounded by CAD gimbal parts: the optical
+axis is clear, but 47% of the image hits gimbal parts within 0.166 m. `scripts/save_camera_frame.py` saves a frame and finds both light bars.
 
 ## What you see
 
