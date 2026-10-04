@@ -78,3 +78,40 @@ def test_ideal_aim_hits_a_static_and_a_moving_plate():
         # 2 degrees off at 3.75 m is 13 cm sideways: past the edge of a 13.5 cm plate.
         miss = g.direction_from_attitude(yaw + math.radians(2.0), pitch)
         assert g.projectile_hits(pivot, miss, 18.0, plates_at) is None
+
+
+# ---- fixed-camera detection gate -------------------------------------------------------------------
+ARENA = Path(__file__).resolve().parents[2] / 'sentry_sim' / 'worlds' / 'arc_arena.sdf'
+PLATE_KEYPOINTS = np.array([[-0.0675, 0.0275, 0.0], [-0.0675, -0.0275, 0.0],
+                            [0.0675, -0.0275, 0.0], [0.0675, 0.0275, 0.0]])
+INTRINSICS = g.Intrinsics(640, 480, 386.8, 386.8, 320, 240)
+
+
+def plate_facing(center, yaw_normal):
+    """Keypoints and normal of a vertical plate whose face points along yaw_normal (world)."""
+    normal = np.array([math.cos(yaw_normal), math.sin(yaw_normal), 0.0])
+    z_axis = -normal
+    y_axis = np.array([0.0, 0.0, -1.0])
+    r = np.column_stack([np.cross(y_axis, z_axis), y_axis, z_axis])
+    return (r @ PLATE_KEYPOINTS.T).T + center, normal
+
+
+def test_intrinsics_match_the_solver_hfov():
+    assert math.degrees(INTRINSICS.hfov()) == pytest.approx(79.2, abs=0.01)
+
+
+@pytest.mark.skipif(not ARENA.is_file(), reason='sentry_sim arena not found')
+def test_arena_walls_hide_the_capture_point_from_the_red_zone():
+    boxes = g.world_collision_boxes(str(ARENA))
+    plate = np.array([-0.212, 0.0, 0.192])
+    assert g.segment_blocker(boxes, np.array([-5.2, 0.0, 0.554]), plate) is not None
+    assert g.segment_blocker(boxes, np.array([-2.0, 0.0, 0.554]), plate) is None
+
+
+def test_detection_gate_reasons():
+    camera, r_cam = np.array([-2.0, 0.0, 0.554]), g.camera_rotation_in_world(np.eye(3))
+    gate = lambda kp, n: g.detection_gate(kp, n, camera, r_cam, INTRINSICS, 8.0, math.radians(75))  # noqa: E731
+    assert gate(*plate_facing(np.array([-0.212, 0.0, 0.192]), math.pi)) is None
+    assert gate(*plate_facing(np.array([-0.212, 0.0, 0.192]), 0.0)) == 'facing away'
+    assert gate(*plate_facing(np.array([-0.212, 2.5, 0.192]), math.pi)) == 'outside the field of view'
+    assert gate(*plate_facing(np.array([7.0, 0.0, 0.192]), math.pi)).startswith('range')

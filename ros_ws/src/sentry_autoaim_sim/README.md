@@ -7,6 +7,13 @@ in Gazebo, with ideal detections and the Type C gimbal control emulated, and sco
 The target is a chassis box carrying one `armor_plate` (sentry_sim/models/armor_plate, CV_Detection's
 plate frame: x right, y down, +z into the robot) starting at the capture point of the ARC 2026 field.
 `scripts/check_plate_frame.py` checks the plate in the camera frame against CV_Detection's PnP corners.
+
+The ground-truth detector reads the plate pose from Gazebo and publishes a detection only when the
+plate passes the gate: within `max_range_m`, facing the camera within `max_view_angle_deg`, all four
+light-bar keypoints inside the image, and no arena collision box on the line of sight. Otherwise it
+publishes nothing, like a real detector that lost the target. Lens and gate are one block,
+`config/camera.yaml` (640 x 480, fx = fy = 386.8: the solver's 79.2 deg FOV; not yet the Basler's real
+calibration). `scripts/check_gt_detections.py` compares published corners with cv2.projectPoints.
 The run uses its own Gazebo partition (`autoaim_<ROS_DOMAIN_ID>`); export it for `gz` CLI tools.
 
 > **What this validates, and what it does not.** Until the simulated gimbal is fitted to a logged
@@ -46,6 +53,8 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `team` | red | `red` or `blue`: the Sentry's side; the target's light bars take the enemy colour |
 | `camera_standoff` | -2.0 | world x of the Sentry camera on the red side (mirrored for blue). From the Red Starting Zone (`-5.2`) the field walls hide the capture point |
 | `plate_height` | 0.192 | world z of the target plate centre (0.18 m above the 0.012 m floor top; the Sentry's armor band is 0.11-0.25 m) |
+| `camera_pose` | from `team` and `camera_standoff` | `'x y z yaw'` of the camera in the world (zero pitch and roll); shared by the detector, the metrics and the Gazebo camera |
+| `target_offset_x`, `target_offset_y` | 0, 0 | world offset of the target's whole trajectory |
 | `speed`, `amplitude`, `frequency`, `spin_rate` | 1.0, 1.0, 0.5, 0 (6 for spin) | trajectory shape; `spin_rate` (rad/s) adds rotation to any trajectory |
 | `aim_params` | `yolo_cpp/config/aim_params.yaml` | the CV_Detection parameters under test |
 | `aim_set` | | overrides, `"aim_solver_node.actuator_delay_s=0.1 armor_tracker_node.velocity_filter_tau_s=0.05"` |

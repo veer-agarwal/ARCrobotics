@@ -17,6 +17,7 @@ install(PROGRAMS
   scripts/typec_gimbal_emulator.py
   scripts/aim_metrics.py
   scripts/check_plate_frame.py
+  scripts/check_gt_detections.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)

@@ -17,6 +17,10 @@ Arguments (defaults in brackets):
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
                   point is hidden behind the field walls from the Red Starting Zone; -5.2 shows that.
+  camera_pose ['']  'x y z yaw' of the Sentry camera in the world (zero pitch/roll); empty = from team and
+                  camera_standoff at the Sentry camera mount height (z 0.554). Shared by the ground truth,
+                  the metrics and the Gazebo camera. Lens and gate: config/camera.yaml.
+  target_offset_x, target_offset_y [0 0]  world offset of the target's whole trajectory
   plate_height [0.192] world z of the target plate centre (0.18 m above the 0.012 m floor top)
   trajectory [static] static | constant | strafe | circle | spin   (the target starts at the capture point)
   speed [1.0] m/s, amplitude [1.0] m, frequency [0.5] Hz, spin_rate [0; 6 for spin] rad/s,
@@ -52,10 +56,13 @@ from sentry_autoaim_sim.target_model import PLATE_FACE_X, plate_body_size, prepa
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
 CAMERA_MOUNT = (0.05, 0.0, 0.542)
+# Floor top of the ARC 2026 field (worlds/arc_arena.sdf header); the Sentry stands on it.
+FLOOR_TOP_Z = 0.012
 CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
     'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
+    'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
     'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0',
     'amplitude': '1.0', 'frequency': '0.5', 'spin_rate': '0.0', 'start_delay_s': '3.0',
     'aim_params': '', 'aim_set': '', 'firmware_variant': 'accel_limited', 'plant_tau_s': '0.035',
@@ -131,7 +138,10 @@ def launch_setup(context):
         'sentry_yaw': sentry_yaw, 'bearing_deg': 0.0, 'distance': distance,
         'height': plate_height, 'speed': float(a['speed']), 'amplitude': float(a['amplitude']),
         'frequency': float(a['frequency']), 'spin_rate': float(a['spin_rate']),
+        'offset_x': float(a['target_offset_x']), 'offset_y': float(a['target_offset_y']),
     }
+    camera_pose = a['camera_pose'].strip() or (
+        f'{camera_x:.4f} {sentry_y:.4f} {FLOOR_TOP_Z + CAMERA_MOUNT[2]:.4f} {sentry_yaw:.6f}')
     world_path = os.path.join(sim_share, 'worlds', a['world'] + '.sdf')
     plate_source = os.path.join(sim_share, 'models', 'armor_plate')
     plate_width, plate_body_height = plate_body_size(os.path.join(plate_source, 'model.sdf'))
@@ -167,7 +177,9 @@ def launch_setup(context):
     spin = trajectory['spin_rate'] or (6.0 if trajectory['trajectory'] == 'spin' else 0.0)
     start = Trajectory(trajectory['trajectory'], trajectory['sentry_x'], trajectory['sentry_y'],
                        trajectory['sentry_yaw'] - math.radians(trajectory['bearing_deg']),
-                       distance=trajectory['distance'], z=trajectory['height'], spin_rate=spin).state(0.0)
+                       distance=trajectory['distance'], z=trajectory['height'], spin_rate=spin)
+    start.center0 = start.center0 + [trajectory['offset_x'], trajectory['offset_y']]
+    start = start.state(0.0)
     # Spawned by file NAME through Gazebo's create service. ros_gz_sim create (-string, and -file, which
     # sends the file contents) leaves the plate_mount joint to the nested armor_plate unresolved: the plate
     # then falls, and with a collision it drove the physics engine to an ODE assertion crash.
@@ -190,8 +202,9 @@ def launch_setup(context):
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
              output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s'])}, sim]),
         Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
-             output='screen', parameters=[plate_geometry, {
-                 'height': plate_height, 'rate': float(a['detector_rate']),
+             output='screen', parameters=[{
+                 'camera_source': 'gimbal', 'camera_pose': camera_pose, 'world_sdf': world_path,
+                 'rate': float(a['detector_rate']),
                  'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
                  'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
         # The real auto-aim nodes from CV_Detection, unchanged, with the parameters under test.
@@ -215,6 +228,7 @@ def launch_setup(context):
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
                             arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
+    actions.append(LogInfo(msg=f'autoaim: camera_pose {camera_pose}'))
     actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
                                f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
                                f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
