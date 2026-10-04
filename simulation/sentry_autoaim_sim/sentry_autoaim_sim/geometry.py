@@ -287,3 +287,107 @@ def projectile_hits(pivot, direction, bullet_speed, plates_at, gravity=GRAVITY, 
         previous = signs
         t += step
     return None
+
+
+# ---- camera model and occlusion (fixed-camera auto-aim) ------------------------------------------------
+class Intrinsics:
+    """Pinhole camera: image size and fx, fy, cx, cy in pixels."""
+
+    def __init__(self, width, height, fx, fy, cx, cy):
+        self.width, self.height = int(width), int(height)
+        self.fx, self.fy, self.cx, self.cy = float(fx), float(fy), float(cx), float(cy)
+
+    def hfov(self):
+        return 2.0 * math.atan(self.width / (2.0 * self.fx))
+
+    def vfov(self):
+        return 2.0 * math.atan(self.height / (2.0 * self.fy))
+
+    def project(self, points_camera):
+        return project(points_camera, self.fx, self.fy, self.cx, self.cy)
+
+    def inside(self, pixels):
+        return pixels is not None and bool(np.all((pixels[:, 0] >= 0) & (pixels[:, 0] < self.width)
+                                                  & (pixels[:, 1] >= 0) & (pixels[:, 1] < self.height)))
+
+
+class Box:
+    """Oriented box (a collision box of the arena): centre, rotation (world from box), half sizes."""
+
+    __slots__ = ('name', 'center', 'rotation', 'half')
+
+    def __init__(self, name, center, rotation, half):
+        self.name, self.center, self.rotation, self.half = name, center, rotation, half
+
+
+def _pose_matrix(text):
+    v = [float(x) for x in text.split()] + [0.0] * 6
+    x, y, z, roll, pitch, yaw = v[:6]
+    return np.array([x, y, z]), rot_z(yaw) @ rot_y(pitch) @ rot_x(roll)
+
+
+def world_collision_boxes(world_sdf_path, skip_prefixes=('floor', 'tile')):
+    """Collision boxes of the static models in a world SDF, in world coordinates. The floor and floor
+    tiles are skipped: sight lines run above them."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(world_sdf_path).getroot()
+    boxes = []
+    for model in root.iter('model'):
+        m_pos, m_rot = _pose_matrix(model.findtext('pose') or '')
+        for link in model.findall('link'):
+            l_pos, l_rot = _pose_matrix(link.findtext('pose') or '')
+            for collision in link.findall('collision'):
+                name = collision.get('name', '')
+                size = collision.find('geometry/box/size')
+                if size is None or name.startswith(skip_prefixes):
+                    continue
+                c_pos, c_rot = _pose_matrix(collision.findtext('pose') or '')
+                rotation = m_rot @ l_rot @ c_rot
+                center = m_pos + m_rot @ (l_pos + l_rot @ c_pos)
+                half = np.array([float(s) for s in size.text.split()]) / 2.0
+                boxes.append(Box(name, center, rotation, half))
+    return boxes
+
+
+def segment_blocker(boxes, start, end):
+    """Name of the first box the segment start->end passes through, or None (slab test per box)."""
+    for box in boxes:
+        a = box.rotation.T @ (start - box.center)
+        d = box.rotation.T @ (end - start)
+        t0, t1 = 0.0, 1.0
+        hit = True
+        for i in range(3):
+            if abs(d[i]) < 1e-12:
+                if abs(a[i]) > box.half[i]:
+                    hit = False
+                    break
+            else:
+                ta, tb = (-box.half[i] - a[i]) / d[i], (box.half[i] - a[i]) / d[i]
+                t0, t1 = max(t0, min(ta, tb)), min(t1, max(ta, tb))
+                if t0 > t1:
+                    hit = False
+                    break
+        if hit:
+            return box.name
+    return None
+
+
+def detection_gate(keypoints_world, normal, camera_position, r_world_from_camera, intrinsics,
+                   max_range_m, max_view_angle, boxes=()):
+    """Why a plate would not be detected, or None if it would. keypoints_world: (4, 3) light-bar
+    keypoints; normal: outward plate normal (toward a camera that sees its face)."""
+    center = keypoints_world.mean(axis=0)
+    to_camera = camera_position - center
+    distance = float(np.linalg.norm(to_camera))
+    if distance > max_range_m:
+        return f'range {distance:.2f} m > {max_range_m:.2f} m'
+    if float(np.dot(normal, to_camera / distance)) <= math.cos(max_view_angle):
+        return 'facing away'
+    pixels = intrinsics.project((r_world_from_camera.T @ (keypoints_world - camera_position).T).T)
+    if not intrinsics.inside(pixels):
+        return 'outside the field of view'
+    for point in keypoints_world:
+        blocker = segment_blocker(boxes, camera_position, point)
+        if blocker is not None:
+            return f'occluded by {blocker}'
+    return None

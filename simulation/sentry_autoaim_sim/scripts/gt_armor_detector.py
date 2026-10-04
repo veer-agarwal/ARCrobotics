@@ -2,135 +2,153 @@
 """Ground-truth armor detector: publishes what CV_Detection's armor_detector_node would publish if its
 detections were perfect, so the real tracker / processor / solver run unchanged on simulated targets.
 
-Output: cv_auto_aim_interfaces/msg/Armors on detector/armors, one Armor per visible plate, with
-  - pose_camera in the camera optical frame using the PnP object convention (yolo_cpp pnp_solver.cpp:
-    corners at (+-w/2, +-h/2, 0), x right, y down, +z into the robot), has_pose and pose_normal_reliable
-  - corners projected with the configured pinhole intrinsics, bbox and centre from the corners
-  - header.stamp = capture time (simulation time); the message is delivered `latency_s` later
-The camera sits on pitch_link at `camera_offset_m` (pitch_link frame) and looks along the barrel; the
-default offset 0 matches the robot's tracker parameters (camera_translation_m = 0).
+The plate pose comes from the armor_plate model in Gazebo (/aim_target/plate_pose, the plate frame:
+x right, y down, +z into the robot); the light-bar keypoints come from the model file
+(target_model.light_bar_keypoints). The camera is either
+  camera_source=fixed   camera_pose 'x y z yaw' (world; zero pitch and roll), or
+  camera_source=gimbal  the Sentry camera mount on pitch_link (camera_offset_m in pitch_link), from TF.
 
-Error injection (all 0 by default = ideal): latency_s, rate (Hz cap, like the camera frame rate),
-position_noise_m and angle_noise_deg (per-plate Gaussian), dropout (probability a frame is empty).
-Nothing is published before the run starts (/aim_target/t0).
+Detection gate (geometry.detection_gate): the plate is published only when it is within max_range_m,
+faces the camera (within max_view_angle_deg of face-on), all four keypoints project inside the image
+(camera_intrinsics, config/camera.yaml) and no arena collision box (world_sdf) blocks the line of sight
+to any keypoint. Otherwise nothing is published, like a real detector that lost the target. Every capture
+tick also publishes /aim/plate_visible (std_msgs/Bool) for the metrics.
+
+Output: cv_auto_aim_interfaces/msg/Armors on detector/armors with pose_camera (camera optical frame,
+PnP object convention), the keypoints projected with the intrinsics, bbox and centre; header.stamp =
+capture time; delivered latency_s later. Error injection (0 = ideal): latency_s, rate, position_noise_m,
+angle_noise_deg, dropout. Nothing is published before the run starts (/aim_target/t0).
 """
 from collections import deque
 import math
+import os
 import sys
 
 import numpy as np
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from cv_auto_aim_interfaces.msg import Armor, Armors
 from geometry_msgs.msg import Point32
-from rclpy.duration import Duration
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64
+from std_msgs.msg import Bool, Float64
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from sentry_autoaim_sim import geometry as g
-from sentry_autoaim_sim.params import declare_target_geometry_params, T0_TOPIC, target_geometry_from_params
-from sentry_autoaim_sim.target_model import JOINT_NAMES, JOINT_STATE_TOPIC
-
-
-def transform_to_matrix(transform):
-    q = transform.transform.rotation
-    t = transform.transform.translation
-    return g.quaternion_to_matrix(q.x, q.y, q.z, q.w), np.array([t.x, t.y, t.z])
+from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
+from sentry_autoaim_sim.params import T0_TOPIC
+from sentry_autoaim_sim.target_model import PLATE_POSE_TOPIC, light_bar_keypoints
 
 
 class GroundTruthArmorDetector(Node):
     def __init__(self):
         super().__init__('gt_armor_detector')
-        declare_target_geometry_params(self)
+        share = get_package_share_directory('sentry_autoaim_sim')
+        sim_share = get_package_share_directory('sentry_sim')
         params = {
             'rate': 100.0, 'latency_s': 0.0, 'position_noise_m': 0.0, 'angle_noise_deg': 0.0,
-            'dropout': 0.0, 'seed': 1, 'max_view_angle_deg': 75.0, 'height': 0.35,
-            'image_width': 640, 'image_height': 640, 'fx': 387.0, 'fy': 387.0, 'cx': 320.0, 'cy': 320.0,
-            'camera_offset_m': [0.0, 0.0, 0.0], 'world_frame': 'odom', 'gimbal_link': 'pitch_link',
+            'dropout': 0.0, 'seed': 1,
+            'camera_config': os.path.join(share, 'config', 'camera.yaml'),
+            'camera_source': 'fixed', 'camera_pose': '', 'camera_offset_m': [0.05, 0.0, 0.06],
+            'world_frame': 'odom', 'gimbal_link': 'pitch_link',
+            'world_sdf': os.path.join(sim_share, 'worlds', 'arc_arena.sdf'),
+            'plate_model': os.path.join(sim_share, 'models', 'armor_plate', 'model.sdf'),
             'frame_id': 'camera_optical_frame', 'armor_number': 3, 'armor_type': 0, 'class_id': 1,
             'confidence': 0.95,
         }
         for name, value in params.items():
             self.declare_parameter(name, value)
         self.p = {name: self.get_parameter(name).value for name in params}
-        self.geometry = target_geometry_from_params(self)
-        self.rng = np.random.default_rng(int(self.p['seed']))
+        self.intrinsics, self.max_range, self.max_view_angle = load_camera_config(self.p['camera_config'])
+        self.keypoints = np.array(light_bar_keypoints(self.p['plate_model']))
+        self.boxes = g.world_collision_boxes(self.p['world_sdf']) if self.p['world_sdf'] else []
+        self.fixed_camera = None
+        if self.p['camera_source'] == 'fixed':
+            self.fixed_camera = parse_camera_pose(self.p['camera_pose'])
+        elif self.p['camera_source'] != 'gimbal':
+            raise ValueError('camera_source must be fixed or gimbal')
         self.camera_offset = np.array(self.p['camera_offset_m'], dtype=float)
+        self.rng = np.random.default_rng(int(self.p['seed']))
 
-        self.tf_buffer = Buffer(cache_time=Duration(seconds=5.0))
+        self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.target_state = None
+        self.plate = None
         self.t0 = None
-        self.create_subscription(JointState, JOINT_STATE_TOPIC, self.on_joint_state, 10)
+        self.create_subscription(Odometry, PLATE_POSE_TOPIC, self.on_plate, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Float64, T0_TOPIC, self.on_t0, latched)
         self.pub = self.create_publisher(Armors, 'detector/armors', 10)
+        self.visible_pub = self.create_publisher(Bool, '/aim/plate_visible', 10)
         self.pending = deque()
         self.last_stamp_ns = 0
+        self.last_reason = 'start'
         self.create_timer(1.0 / self.p['rate'], self.capture)
         # Delivery is checked at 1 kHz so injected latency is not rounded to the frame period.
         self.create_timer(0.001, self.deliver)
+        self.get_logger().info(
+            f"camera {self.p['camera_source']} {self.p['camera_pose']}; {self.intrinsics.width}x"
+            f"{self.intrinsics.height} fx {self.intrinsics.fx:g}; gate range {self.max_range:g} m, "
+            f"{math.degrees(self.max_view_angle):g} deg, {len(self.boxes)} occluding boxes")
 
     def on_t0(self, msg):
         self.t0 = msg.data
 
-    def on_joint_state(self, msg):
-        positions = dict(zip(msg.name, msg.position))
-        try:
-            self.target_state = (positions[JOINT_NAMES['x']], positions[JOINT_NAMES['y']],
-                                 positions[JOINT_NAMES['yaw']])
-        except KeyError:
-            pass
+    def on_plate(self, msg):
+        p = msg.pose.pose
+        self.plate = (g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w),
+                      np.array([p.position.x, p.position.y, p.position.z]))
 
-    def camera_pose(self, stamp):
-        transform = self.tf_buffer.lookup_transform(self.p['world_frame'], self.p['gimbal_link'], stamp)
-        r_link, t_link = transform_to_matrix(transform)
-        return g.camera_rotation_in_world(r_link), t_link + r_link @ self.camera_offset
+    def camera(self):
+        if self.fixed_camera is not None:
+            return self.fixed_camera
+        transform = self.tf_buffer.lookup_transform(self.p['world_frame'], self.p['gimbal_link'], Time())
+        q, t = transform.transform.rotation, transform.transform.translation
+        r_link = g.quaternion_to_matrix(q.x, q.y, q.z, q.w)
+        return np.array([t.x, t.y, t.z]) + r_link @ self.camera_offset, g.camera_rotation_in_world(r_link)
 
     def capture(self):
         now = self.get_clock().now()
-        if self.t0 is None or self.target_state is None or now.nanoseconds * 1e-9 < self.t0:
+        if self.t0 is None or self.plate is None or now.nanoseconds * 1e-9 < self.t0:
             return
         try:
-            r_cam, p_cam = self.camera_pose(Time())
+            p_cam, r_cam = self.camera()
         except TransformException:
+            return
+        r_plate, t_plate = self.plate
+        keypoints_world = (r_plate @ self.keypoints.T).T + t_plate
+        normal = -r_plate[:, 2]
+        reason = g.detection_gate(keypoints_world, normal, p_cam, r_cam, self.intrinsics,
+                                  self.max_range, self.max_view_angle, self.boxes)
+        self.visible_pub.publish(Bool(data=reason is None))
+        if reason != self.last_reason:
+            self.get_logger().info('plate visible' if reason is None else f'plate not detected: {reason}')
+            self.last_reason = reason
+        if reason is not None or self.rng.random() < self.p['dropout']:
             return
         msg = Armors()
         msg.header.stamp = now.to_msg()
         msg.header.frame_id = self.p['frame_id']
         msg.source_id = self.p['frame_id']
-        if self.rng.random() >= self.p['dropout']:
-            x, y, yaw = self.target_state
-            for plate in self.geometry.plates(x, y, self.p['height'], yaw):
-                armor = self.make_armor(plate, r_cam, p_cam)
-                if armor is not None:
-                    msg.armors.append(armor)
+        armor = self.make_armor(r_plate, t_plate, p_cam, r_cam)
+        if armor is None:
+            return
+        msg.armors.append(armor)
         self.pending.append((now.nanoseconds + int(self.p['latency_s'] * 1e9), msg))
 
-    def make_armor(self, plate, r_cam, p_cam):
-        if not g.visible(plate, p_cam, math.radians(self.p['max_view_angle_deg'])):
-            return None
-        center = plate.center.copy()
-        rotation = plate.rotation
+    def make_armor(self, r_plate, t_plate, p_cam, r_cam):
         if self.p['position_noise_m'] > 0:
-            center = center + self.rng.normal(0.0, self.p['position_noise_m'], 3)
+            t_plate = t_plate + self.rng.normal(0.0, self.p['position_noise_m'], 3)
         if self.p['angle_noise_deg'] > 0:
             noise = np.radians(self.rng.normal(0.0, self.p['angle_noise_deg'], 3))
-            rotation = g.rot_z(noise[2]) @ g.rot_y(noise[1]) @ g.rot_x(noise[0]) @ rotation
-        noisy = g.Plate(plate.index, center, plate.normal, rotation, plate.width, plate.height)
-        corners_cam = (r_cam.T @ (noisy.corners() - p_cam).T).T
-        pixels = g.project(corners_cam, self.p['fx'], self.p['fy'], self.p['cx'], self.p['cy'])
-        if pixels is None:
+            r_plate = g.rot_z(noise[2]) @ g.rot_y(noise[1]) @ g.rot_x(noise[0]) @ r_plate
+        keypoints_cam = (r_cam.T @ ((r_plate @ self.keypoints.T).T + t_plate - p_cam).T).T
+        pixels = self.intrinsics.project(keypoints_cam)
+        if not self.intrinsics.inside(pixels):
             return None
-        w, h = self.p['image_width'], self.p['image_height']
-        if np.any(pixels[:, 0] < 0) or np.any(pixels[:, 0] >= w) or \
-                np.any(pixels[:, 1] < 0) or np.any(pixels[:, 1] >= h):
-            return None
-        position = r_cam.T @ (center - p_cam)
-        qx, qy, qz, qw = g.matrix_to_quaternion(r_cam.T @ rotation)
+        position = r_cam.T @ (t_plate - p_cam)
+        qx, qy, qz, qw = g.matrix_to_quaternion(r_cam.T @ r_plate)
 
         armor = Armor()
         x1, y1 = pixels.min(axis=0)
@@ -141,8 +159,8 @@ class GroundTruthArmorDetector(Node):
         armor.confidence = float(self.p['confidence'])
         armor.class_id = int(self.p['class_id'])
         armor.is_enemy = True
-        armor.image_width = int(w)
-        armor.image_height = int(h)
+        armor.image_width = self.intrinsics.width
+        armor.image_height = self.intrinsics.height
         armor.has_corners = True
         armor.corners_are_keypoints = True
         armor.corners = [Point32(x=float(u), y=float(v), z=0.0) for u, v in pixels]
