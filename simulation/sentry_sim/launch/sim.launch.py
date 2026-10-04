@@ -65,7 +65,7 @@ from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
                             LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
                             TimerAction)
-from launch.event_handlers import OnProcessExit, OnProcessStart
+from launch.event_handlers import OnProcessExit, OnProcessStart, OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (Command, EnvironmentVariable, FindExecutable, LaunchConfiguration,
                                   PythonExpression)
@@ -435,6 +435,18 @@ def launch_setup(context, *args, **kwargs):
         _record_pids([event.pid])
 
     actions.append(RegisterEventHandler(OnProcessStart(on_start=on_start)))
+
+    def on_shutdown(_event, _context):
+        # The Gazebo server is a grandchild (launch -> ruby gz -> gz sim server). launch signals only its
+        # direct children, so the server outlived every launch stopped by Ctrl+C or a timed run.
+        # Interrupt this launch's own grandchildren; kill_stale catches any that still survive.
+        for pid in _descendants(own_pids) - own_pids:
+            try:
+                os.kill(pid, 2)
+            except OSError:
+                pass
+
+    actions.append(RegisterEventHandler(OnShutdown(on_shutdown=on_shutdown)))
     for delay in (5.0, 15.0, 40.0):
         actions.append(TimerAction(period=delay, actions=[
             OpaqueFunction(function=lambda _context: _record_tree(own_pids) or [])]))

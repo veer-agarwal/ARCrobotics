@@ -10,7 +10,13 @@ Replaces stm32_serial_bridge (CV_Detection) and the Type C board, and keeps thei
        pitch_link measured from TF, as the IMU reports it, stamped (now - attitude_stamp_offset_s) like
        the bridge's receive-time stamp; and the gimbal joint commands gimbal/yaw_cmd, gimbal/pitch_cmd.
 
-Inside, every 5 ms (the Type C command task): sentry_autoaim_sim.typec.TypeCVision (filter, slew limiter,
+mode=fixed (gimbal_mode:=fixed, the default): the gimbal does not move, so the firmware filter/slew port
+and the plant are bypassed (there is no loop for them to close). The node publishes a constant
+gimbal/attitude from camera_pose and, for every solution the bridge would accept, the commanded aim
+relative to camera_pose on /aim/commanded (geometry_msgs/Vector3Stamped: x yaw, y pitch in degrees,
++yaw right, +pitch up; header.stamp = the solution's capture stamp). No joint commands are sent.
+
+mode=tracking: inside, every 5 ms (the Type C command task): sentry_autoaim_sim.typec.TypeCVision (filter, slew limiter,
 pitch clamp; ported from the firmware, see config/typec_sentry.yaml), then a FirstOrderPlant per axis
 for the motor loops. The plant angle is a world (IMU) angle; the yaw joint command subtracts the
 chassis yaw, so the gimbal holds its world heading while the chassis turns, as the IMU loop does.
@@ -20,12 +26,14 @@ import sys
 
 import rclpy
 from cv_auto_aim_interfaces.msg import AimSolution, GimbalAttitude
+from geometry_msgs.msg import Vector3Stamped
 from rclpy.node import Node
 from rclpy.time import Time
 from std_msgs.msg import Float64
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from sentry_autoaim_sim import geometry as g
+from sentry_autoaim_sim.camera import parse_camera_pose
 from sentry_autoaim_sim.typec import FirstOrderPlant, TypeCVision
 
 FIRMWARE_PARAMS = {
@@ -45,17 +53,29 @@ class TypeCGimbalEmulator(Node):
         node_params = {
             'plant_tau_s': 0.035, 'plant_max_rate_deg_s': 0.0, 'attitude_rate': 100.0,
             'attitude_stamp_offset_s': 0.0, 'command_timeout_s': 0.25, 'world_frame': 'odom',
-            'base_frame': 'base_footprint', 'gimbal_link': 'pitch_link',
+            'base_frame': 'base_footprint', 'gimbal_link': 'pitch_link', 'mode': 'tracking',
+            'camera_pose': '',
         }
         for name, value in node_params.items():
             self.declare_parameter(name, value)
         self.p = {name: self.get_parameter(name).value for name in node_params}
+        if self.p['mode'] not in ('fixed', 'tracking'):
+            raise ValueError('mode must be fixed or tracking')
+        self.fixed = self.p['mode'] == 'fixed'
         firmware = {name: self.get_parameter('firmware.' + name).value for name in FIRMWARE_PARAMS}
         self.board = TypeCVision(**firmware)
         self.dt = firmware['ctrl_dt_s']
         self.yaw_plant = FirstOrderPlant(self.p['plant_tau_s'], self.p['plant_max_rate_deg_s'])
         self.pitch_plant = FirstOrderPlant(self.p['plant_tau_s'], self.p['plant_max_rate_deg_s'])
-        self.get_logger().info(
+        if self.fixed:
+            _, r_cam = parse_camera_pose(self.p['camera_pose'])
+            yaw, pitch, roll = g.attitude_from_rotation(g.WORLD_TO_INERTIAL @ r_cam)
+            self.fixed_attitude = (math.degrees(yaw), math.degrees(pitch), roll)
+            self.get_logger().info(
+                f"fixed camera at {self.p['camera_pose']}: attitude yaw {self.fixed_attitude[0]:.2f} deg, "
+                f"pitch {self.fixed_attitude[1]:.2f} deg; firmware port bypassed, no joint commands")
+        else:
+            self.get_logger().info(
             f"firmware variant {firmware['variant']}: slew {firmware['yaw_max_slew_deg_s']:g}/"
             f"{firmware['pitch_max_slew_deg_s']:g} deg/s, filter alpha {firmware['target_filter_alpha']:g}; "
             f"plant tau {self.p['plant_tau_s']:g} s (uncalibrated)")
@@ -65,6 +85,7 @@ class TypeCGimbalEmulator(Node):
         self.yaw_pub = self.create_publisher(Float64, 'gimbal/yaw_cmd', 10)
         self.pitch_pub = self.create_publisher(Float64, 'gimbal/pitch_cmd', 10)
         self.attitude_pub = self.create_publisher(GimbalAttitude, 'gimbal/attitude', 100)
+        self.commanded_pub = self.create_publisher(Vector3Stamped, '/aim/commanded', 10)
         self.create_subscription(AimSolution, 'aim_solution', self.on_solution, 10)
 
         self.measured = None          # (yaw_total_deg, pitch_deg, roll_rad) from TF
@@ -78,7 +99,10 @@ class TypeCGimbalEmulator(Node):
         self.yaw_joint_cmd = 0.0
         self.previous_plant = None
         self.rates = (0.0, 0.0)
-        self.create_timer(self.dt, self.control_tick)
+        if self.fixed:
+            self.measured = self.fixed_attitude
+        else:
+            self.create_timer(self.dt, self.control_tick)
         self.create_timer(1.0 / self.p['attitude_rate'], self.publish_attitude)
 
     # ---- measurement ---------------------------------------------------------------------------
@@ -117,6 +141,17 @@ class TypeCGimbalEmulator(Node):
                  and math.isfinite(msg.yaw) and math.isfinite(msg.pitch))
         now = now_ns * 1e-9
         yaw, pitch, _ = self.measured
+        if self.fixed:
+            # Commanded aim relative to the fixed camera; nothing to drive.
+            if valid:
+                self.last_solution_stamp_ns = stamp_ns
+                out = Vector3Stamped()
+                out.header.stamp = msg.header.stamp
+                out.header.frame_id = 'camera_pose'
+                out.vector.x = math.degrees(g.wrap_angle(msg.yaw - math.radians(yaw)))
+                out.vector.y = math.degrees(msg.pitch) - pitch
+                self.commanded_pub.publish(out)
+            return
         if valid:
             self.last_solution_stamp_ns = stamp_ns
             self.last_valid_time = now
