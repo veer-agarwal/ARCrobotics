@@ -119,5 +119,3 @@ is the real "a little slow" depends on the firmware actually flashed and on the 
   exposure, motion blur or YOLO/PnP errors.
 - The `aim_gimbal` model has the yaw joint between `turret_link` and `pitch_link`; the turret CAD
   visual stays on the chassis. The default sentry_sim model is unchanged.
-- `sentry_sim`'s `kill_stale` (on by default) ends every process whose command line contains
-  `gz sim`, including unrelated shells.

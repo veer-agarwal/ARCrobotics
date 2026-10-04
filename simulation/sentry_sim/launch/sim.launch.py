@@ -10,7 +10,7 @@ Examples
   ros2 launch sentry_sim sim.launch.py with_odin1:=false with_camera:=true
   ros2 launch sentry_sim sim.launch.py record:=true bag_dir:=/data/run1  # rosbag of the contract topics
   ros2 launch sentry_sim sim.launch.py foxglove:=true                    # foxglove_bridge on ws://localhost:8765
-  ros2 launch sentry_sim sim.launch.py kill_stale:=false                 # do not pkill old gz sim / bridges
+  ros2 launch sentry_sim sim.launch.py kill_stale:=false                 # keep processes left by a previous run
   ros2 launch sentry_sim sim.launch.py drive:=mecanum                    # mecanum wheels (spawns the SDF from build_model.py)
   ros2 launch sentry_sim sim.launch.py drive:=xdrive                     # 4 omni wheels, axles toward the centre
 
@@ -33,7 +33,8 @@ Launch arguments
                                                                     headless / gui:=false; explicit true/false wins)
   record      ros2 bag record of the contract topics       (false)
   bag_dir     bag output directory                         (~/sentry_bags/<timestamp>)
-  kill_stale  pkill leftover "gz sim" / parameter_bridge before starting   (true)
+  kill_stale  stop processes a previous sentry_sim launch on this ROS_DOMAIN_ID / GZ_PARTITION left
+              running (recorded in a pidfile). Other Gazebo instances are never touched.   (true)
   physics_step  physics step in seconds, set through the world's set_physics service once
               Gazebo is up                                 (empty: keep the world's 0.001)
               A larger step (0.002) raises the real-time factor on slower machines such as
@@ -63,7 +64,7 @@ from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
                             LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
                             TimerAction)
-from launch.event_handlers import OnProcessExit
+from launch.event_handlers import OnProcessExit, OnProcessStart
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (Command, EnvironmentVariable, FindExecutable, LaunchConfiguration,
                                   PythonExpression)
@@ -98,13 +99,86 @@ def _as_bool(value):
     return str(value).strip().lower() in ('true', '1', 'yes', 'on')
 
 
-def _pkill(pattern):
-    """pkill -f <pattern>; returns True if anything matched. Never raises."""
+# ---- own-process bookkeeping for kill_stale ------------------------------------------------------
+# Every process this launch starts, and every descendant (gz spawns its server and GUI as children),
+# is recorded as "pid starttime" in a pidfile per ROS_DOMAIN_ID / GZ_PARTITION. kill_stale stops only
+# those PIDs, and only if /proc still shows the same start time, so a reused PID or an unrelated
+# Gazebo instance is never signalled.
+def _pidfile():
+    state = os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'state')
+    key = f"domain{os.environ.get('ROS_DOMAIN_ID', '0')}_{os.environ.get('GZ_PARTITION', '') or 'default'}"
+    return os.path.join(state, 'sentry_sim', f'launch_{key}.pids')
+
+
+def _start_time(pid):
+    """Process start time in clock ticks (field 22 of /proc/<pid>/stat), or None."""
     try:
-        return subprocess.run(['pkill', '-f', pattern], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
-    except Exception:  # pkill missing etc.
-        return False
+        with open(f'/proc/{pid}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _descendants(pids):
+    children = {}
+    for entry in os.listdir('/proc'):
+        if entry.isdigit():
+            try:
+                with open(f'/proc/{entry}/stat') as f:
+                    ppid = int(f.read().rsplit(')', 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            children.setdefault(ppid, []).append(int(entry))
+    found, stack = set(), list(pids)
+    while stack:
+        for child in children.get(stack.pop(), []):
+            if child not in found:
+                found.add(child)
+                stack.append(child)
+    return found
+
+
+def _record_pids(pids):
+    path = _pidfile()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    known = set()
+    if os.path.exists(path):
+        with open(path) as f:
+            known = {line.split()[0] for line in f if line.strip()}
+    with open(path, 'a') as f:
+        for pid in sorted(set(pids)):
+            start = _start_time(pid)
+            if start is not None and str(pid) not in known:
+                f.write(f'{pid} {start}\n')
+
+
+def _record_tree(own_pids):
+    """Record this launch's processes and all their current descendants."""
+    _record_pids(set(own_pids) | _descendants(own_pids))
+
+
+def _kill_recorded():
+    """Stop the processes a previous launch recorded; returns how many were still running."""
+    path = _pidfile()
+    if not os.path.exists(path):
+        return 0
+    alive = []
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) == 2 and parts[0].isdigit() and _start_time(int(parts[0])) == parts[1]:
+                alive.append(int(parts[0]))
+    for sig in (15, 9):
+        for pid in alive:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        if sig == 15 and alive:
+            time.sleep(1.0)
+            alive = [pid for pid in alive if _start_time(pid) is not None]
+    os.remove(path)
+    return len(alive) if alive else 0
 
 
 def _pgrep(pattern):
@@ -215,10 +289,13 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- pre-check: stale Gazebo / bridge processes -----------------------------------------
     if kill_stale:
-        killed = [p for p in ('gz sim', 'parameter_bridge') if _pkill(p)]
-        time.sleep(1.0)
-        msg = ('kill_stale: killed leftover ' + ', '.join(repr(p) for p in killed)
-               if killed else 'kill_stale: no leftover gz sim / parameter_bridge processes')
+        path = _pidfile()
+        had_file = os.path.exists(path)
+        stubborn = _kill_recorded()
+        msg = (f'kill_stale: stopped the processes recorded in {path}' if had_file
+               else 'kill_stale: no processes recorded by a previous launch')
+        if stubborn:
+            msg += f' ({stubborn} needed SIGKILL)'
         actions.append(LogInfo(msg=msg))
     else:
         pids = _pgrep('gz sim')
@@ -346,6 +423,17 @@ def launch_setup(context, *args, **kwargs):
                                f'headless={headless} gui={gui} rviz={rviz} odin1={with_odin1} '
                                f'camera={with_camera} record={record} foxglove={foxglove} chase={chase} '
                                f'cad_visuals={cad_visuals} physics_step={physics_step or "world default"}'))
+    # Record every process this launch starts, then its descendants once Gazebo has spawned them.
+    own_pids = set()
+
+    def on_start(event, _context):
+        own_pids.add(event.pid)
+        _record_pids([event.pid])
+
+    actions.append(RegisterEventHandler(OnProcessStart(on_start=on_start)))
+    for delay in (5.0, 15.0, 40.0):
+        actions.append(TimerAction(period=delay, actions=[
+            OpaqueFunction(function=lambda _context: _record_tree(own_pids) or [])]))
     return actions
 
 
