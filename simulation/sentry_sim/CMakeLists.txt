@@ -9,7 +9,7 @@ ament_python_install_package(${PROJECT_NAME})
 
 # meshes/ holds the procedural wheel meshes (meshes/wheels) and the Onshape CAD export (meshes/cad,
 # filled by scripts/import_cad_meshes.py; meshes/cad/.gitkeep keeps the dir so this install works before an import)
-install(DIRECTORY launch worlds urdf config rviz test meshes
+install(DIRECTORY launch worlds models urdf config rviz test meshes
   DESTINATION share/${PROJECT_NAME})
 
 install(PROGRAMS

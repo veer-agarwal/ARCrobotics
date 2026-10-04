@@ -13,9 +13,12 @@ Data flow (all simulation time):
   aim_metrics        -> /aim/markers, /aim/error, /aim/command_error, /aim/hit, CSV in log_dir
 
 Arguments (defaults in brackets):
-  world [arc_arena]  x y yaw [0 0 0]  headless [false]  rviz [true]
-  trajectory [static] static | constant | strafe | circle | spin
-  distance [3.0] m, bearing_deg [15] (right of the sentry heading), height [0.35] m plate-ring height,
+  world [arc_arena]  headless [false]  rviz [true]
+  team [red] | blue  Sentry side; the target's light bars take the enemy colour
+  camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
+                  point is hidden behind the field walls from the Red Starting Zone; -5.2 shows that.
+  plate_height [0.192] world z of the target plate centre (0.18 m above the 0.012 m floor top)
+  trajectory [static] static | constant | strafe | circle | spin   (the target starts at the capture point)
   speed [1.0] m/s, amplitude [1.0] m, frequency [0.5] Hz, spin_rate [0; 6 for spin] rad/s,
   start_delay_s [3.0]
   aim_params [yolo_cpp/config/aim_params.yaml]  the CV_Detection parameters under test
@@ -36,19 +39,24 @@ import re
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription,
-                            LogInfo, OpaqueFunction, RegisterEventHandler)
+                            LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable)
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from sentry_autoaim_sim.geometry import TargetGeometry, Trajectory
-from sentry_autoaim_sim.target_model import target_sdf
+from sentry_autoaim_sim.geometry import Trajectory
+from sentry_autoaim_sim.target_model import PLATE_FACE_X, plate_body_size, prepare_plate_model, target_sdf
+
+# Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
+# whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
+CAMERA_MOUNT = (0.05, 0.0, 0.542)
+CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
-    'world': 'arc_arena', 'x': '0.0', 'y': '0.0', 'yaw': '0.0', 'headless': 'false', 'rviz': 'true',
-    'trajectory': 'static', 'distance': '3.0', 'bearing_deg': '15.0', 'height': '0.35', 'speed': '1.0',
+    'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
+    'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0',
     'amplitude': '1.0', 'frequency': '0.5', 'spin_rate': '0.0', 'start_delay_s': '3.0',
     'aim_params': '', 'aim_set': '', 'firmware_variant': 'accel_limited', 'plant_tau_s': '0.035',
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
@@ -106,47 +114,84 @@ def launch_setup(context):
     sim = {'use_sim_time': True}
     overrides = _aim_overrides(a['aim_set'])
 
+    # Team: red looks along +X from the red side, blue along -X from the blue side; the camera is
+    # camera_standoff (mirrored for blue) and the base sits CAMERA_MOUNT[0] behind it.
+    team = a['team'].lower()
+    if team not in ('red', 'blue'):
+        raise RuntimeError('team must be red or blue')
+    sentry_yaw = 0.0 if team == 'red' else math.pi
+    camera_x = float(a['camera_standoff']) * (1.0 if team == 'red' else -1.0)
+    sentry_x = camera_x - CAMERA_MOUNT[0] * math.cos(sentry_yaw)
+    sentry_y = 0.0
+    enemy = 'blue' if team == 'red' else 'red'
+    plate_height = float(a['plate_height'])
+    distance = math.hypot(CAPTURE_POINT[0] - sentry_x, CAPTURE_POINT[1] - sentry_y)
     trajectory = {
-        'trajectory': a['trajectory'], 'sentry_x': float(a['x']), 'sentry_y': float(a['y']),
-        'sentry_yaw': float(a['yaw']), 'bearing_deg': float(a['bearing_deg']), 'distance': float(a['distance']),
-        'height': float(a['height']), 'speed': float(a['speed']), 'amplitude': float(a['amplitude']),
+        'trajectory': a['trajectory'], 'sentry_x': sentry_x, 'sentry_y': sentry_y,
+        'sentry_yaw': sentry_yaw, 'bearing_deg': 0.0, 'distance': distance,
+        'height': plate_height, 'speed': float(a['speed']), 'amplitude': float(a['amplitude']),
         'frequency': float(a['frequency']), 'spin_rate': float(a['spin_rate']),
     }
     world_path = os.path.join(sim_share, 'worlds', a['world'] + '.sdf')
+    plate_source = os.path.join(sim_share, 'models', 'armor_plate')
+    plate_width, plate_body_height = plate_body_size(os.path.join(plate_source, 'model.sdf'))
+    # One plate on the body's +x face; the ground truth's plate geometry must match the model.
+    plate_geometry = {'plate_count': 1, 'radius_a': PLATE_FACE_X, 'radius_b': PLATE_FACE_X,
+                      'height_offset_b': 0.0, 'plate_tilt_deg': 0.0, 'plate_width': 0.135,
+                      'plate_height': 0.055}
 
+    # Team-coloured copy of the plate model (with its pose publisher) where Gazebo can find it.
+    model_root = os.path.join(os.path.expanduser(a['log_dir']), '.models')
+    prepare_plate_model(plate_source, model_root, enemy)
+
+    # A Gazebo partition of its own, so a stale or unrelated Gazebo server on the default partition
+    # (gz transport ignores ROS_DOMAIN_ID) cannot answer this run's spawn requests or topics.
+    partition = os.environ.get('GZ_PARTITION') or f"autoaim_{os.environ.get('ROS_DOMAIN_ID', '0')}"
     actions = [
+        SetEnvironmentVariable('GZ_PARTITION', partition),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(sim_share, 'launch', 'sim.launch.py')),
             launch_arguments={
-                'world': a['world'], 'start': 'custom', 'x': a['x'], 'y': a['y'], 'yaw': a['yaw'],
+                'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
+                'yaw': f'{sentry_yaw:.6f}',
                 'aim_gimbal': 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'false',
-                'with_camera': 'false',
+                'with_camera': 'false', 'gz_resource_path': model_root,
             }.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
              parameters=[{'config_file': os.path.join(share, 'config', 'autoaim_bridge.yaml')}, sim]),
     ]
 
-    # Spawn the target once the world can create entities. Its start state comes from the trajectory.
+    # Spawn the target only after the Sentry exists (its odometry publisher advertises /odom). Two create
+    # requests at once can make the Sentry's time out while the server loads the target, and the retry
+    # then spawns a second, overlapping Sentry that blows up the contact solver.
     spin = trajectory['spin_rate'] or (6.0 if trajectory['trajectory'] == 'spin' else 0.0)
     start = Trajectory(trajectory['trajectory'], trajectory['sentry_x'], trajectory['sentry_y'],
                        trajectory['sentry_yaw'] - math.radians(trajectory['bearing_deg']),
                        distance=trajectory['distance'], z=trajectory['height'], spin_rate=spin).state(0.0)
-    sdf = target_sdf(TargetGeometry(), trajectory['height'], start[0], start[1], start[3])
+    # Spawned by file NAME through Gazebo's create service. ros_gz_sim create (-string, and -file, which
+    # sends the file contents) leaves the plate_mount joint to the nested armor_plate unresolved: the plate
+    # then falls, and with a collision it drove the physics engine to an ODE assertion crash.
+    target_file = os.path.join(model_root, 'aim_target.sdf')
+    with open(target_file, 'w', encoding='utf-8') as f:
+        f.write(target_sdf(plate_height, start[0], start[1], start[3], color=enemy))
     service = f'/world/{_world_name(world_path)}/create'
     wait = ExecuteProcess(
         cmd=['bash', '-c', f'end=$((SECONDS + 120)); while [ $SECONDS -lt $end ]; do '
-                           f'gz service -l 2>/dev/null | grep -qx "{service}" && exit 0; sleep 0.5; done; exit 1'],
+                           f'gz service -l 2>/dev/null | grep -qx "{service}" && '
+                           f'gz topic -l 2>/dev/null | grep -qx "/odom" && exit 0; sleep 0.5; done; exit 1'],
         name='wait_for_world_target', output='screen')
+    spawn = ['gz', 'service', '-s', service, '--reqtype', 'gz.msgs.EntityFactory', '--reptype',
+             'gz.msgs.Boolean', '--timeout', '10000', '--req',
+             f'sdf_filename: "{target_file}", name: "aim_target"']
     actions += [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=[
-        Node(package='ros_gz_sim', executable='create', name='spawn_aim_target', output='screen',
-             arguments=['-string', sdf, '-name', 'aim_target'])]))]
+        ExecuteProcess(cmd=spawn, name='spawn_aim_target', output='screen')]))]
 
     actions += [
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
              output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s'])}, sim]),
         Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
-             output='screen', parameters=[{
-                 'height': trajectory['height'], 'rate': float(a['detector_rate']),
+             output='screen', parameters=[plate_geometry, {
+                 'height': plate_height, 'rate': float(a['detector_rate']),
                  'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
                  'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
         # The real auto-aim nodes from CV_Detection, unchanged, with the parameters under test.
@@ -159,7 +204,7 @@ def launch_setup(context):
                         name='typec_gimbal_emulator', output='screen',
                         parameters=typec + [{'plant_tau_s': float(a['plant_tau_s'])}, sim]))
     metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
-                   output='screen', parameters=[trajectory, {
+                   output='screen', parameters=[trajectory, plate_geometry, {
                        'bullet_speed': float(a['bullet_speed']), 'duration_s': float(a['duration_s']),
                        'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
     actions.append(metrics)
@@ -169,6 +214,10 @@ def launch_setup(context):
     if a['rviz'].lower() in ('true', '1', 'yes') and not headless:
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
                             arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
+    actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
+    actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
+                               f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
+                               f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
     actions.append(LogInfo(msg=f"autoaim: trajectory={a['trajectory']} firmware={a['firmware_variant']} "
                                f"plant_tau={a['plant_tau_s']} latency={a['latency_s']} aim_params={aim_params} "
                                f"aim_set={a['aim_set'] or 'none'}"))

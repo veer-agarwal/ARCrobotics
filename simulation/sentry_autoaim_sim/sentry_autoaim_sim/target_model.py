@@ -1,23 +1,118 @@
-"""SDF for the target robot: a body with armor plates, moved kinematically by three world joints.
+"""SDF for the target robot: a chassis box carrying one armor_plate (sentry_sim/models/armor_plate),
+moved kinematically by three world joints.
 
-world -(prismatic x)-> target_x -(prismatic y)-> target_y -(revolute z)-> body (+ plates)
+world -(prismatic x)-> target_x -(prismatic y)-> target_y -(revolute z)-> body (chassis box + plate)
 
 aim_target_driver.py commands the joints through gz JointPositionController in velocity mode, so the
-target follows its trajectory exactly. The plates have no collision geometry; the detector and the
-metrics compute their poses from the same TargetGeometry, so what Gazebo shows is the ground truth.
+target follows its trajectory exactly. The plate is the armor_plate model included on a fixed joint, its
+front face PLATE_FACE_X ahead of the body origin, facing body +x. Its frame is CV_Detection's plate
+convention (x right, y down, +z into the robot, corners at z=0), so it is mounted with roll -90 deg and
+yaw = (direction of +z, here body -x = pi) - 90 deg: MOUNT_RPY = (-pi/2, 0, pi/2).
+
+The plate is included from a per-colour copy made at launch (prepare_plate_model): the light bars take
+the enemy colour, and the copy carries an OdometryPublisher that publishes the plate link's world pose
+on PLATE_POSE_TOPIC (the ground-truth detector and the metrics read the plate pose from there). The
+committed model in sentry_sim/models/armor_plate is not modified.
 """
 import math
+import os
+import re
+import xml.etree.ElementTree as ET
 
 JOINT_TOPICS = {'x': '/aim_target/x_cmd', 'y': '/aim_target/y_cmd', 'yaw': '/aim_target/yaw_cmd'}
 JOINT_STATE_TOPIC = '/aim_target/joint_states'
 JOINT_NAMES = {'x': 'target_x_joint', 'y': 'target_y_joint', 'yaw': 'target_yaw_joint'}
+PLATE_POSE_TOPIC = '/aim_target/plate_pose'
 
-_LIGHT_BAR = {'red': '1 0.1 0.1 1', 'blue': '0.1 0.3 1 1'}
+# Chassis box (m) and where the plate's front face sits in the body frame.
+CHASSIS_SIZE = (0.40, 0.40, 0.15)
+PLATE_FACE_X = CHASSIS_SIZE[0] / 2.0 + 0.012   # plate body (10 mm thick) sits proud of the chassis face
+# Plate facing body +x: +z (into the robot) points along body -x (yaw pi), so yaw = pi - pi/2 = pi/2.
+MOUNT_RPY = (-math.pi / 2.0, 0.0, math.pi / 2.0)
+
+BAR_COLORS = {'red': '1 0.05 0.05', 'blue': '0 0.4 1'}
+
+
+def plate_model_name(color):
+    return f'armor_plate_{color}'
+
+
+def prepare_plate_model(source_dir, out_root, color):
+    """Write <out_root>/armor_plate_<color>/ from the committed model: bar colour set to `color`, and an
+    OdometryPublisher on the plate link. Returns out_root (add it to GZ_SIM_RESOURCE_PATH)."""
+    if color not in BAR_COLORS:
+        raise ValueError(f'color must be one of {", ".join(BAR_COLORS)}')
+    with open(os.path.join(source_dir, 'model.sdf'), encoding='utf-8') as f:
+        sdf = f.read()
+    rgb = BAR_COLORS[color]
+
+    def recolor(match):
+        block = match.group(0)
+        for tag in ('ambient', 'diffuse', 'emissive'):
+            block = re.sub(rf'<{tag}>[^<]*</{tag}>', f'<{tag}>{rgb} 1</{tag}>', block)
+        return block
+
+    sdf = re.sub(r'<visual name="bar_(left|right)_v">.*?</visual>', recolor, sdf, flags=re.S)
+    # The target is visual only (like the rest of the target body): no contacts with the arena or the Sentry.
+    sdf = re.sub(r'\s*<collision name="[^"]*">.*?</collision>', '', sdf, flags=re.S)
+    name = plate_model_name(color)
+    sdf = sdf.replace('<model name="armor_plate">', f'<model name="{name}">', 1)
+    publisher = f'''
+    <!-- Added at launch by sentry_autoaim_sim: world pose of the plate frame for the ground truth. -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>armor_plate</robot_base_frame>
+      <odom_topic>{PLATE_POSE_TOPIC}</odom_topic>
+      <tf_topic>/aim_target/plate_tf</tf_topic>
+      <odom_publish_frequency>200</odom_publish_frequency>
+      <dimensions>3</dimensions>
+    </plugin>
+  </model>'''
+    sdf = sdf[:sdf.rindex('</model>')] + publisher.lstrip('\n') + sdf[sdf.rindex('</model>') + len('</model>'):]
+    out_dir = os.path.join(out_root, name)
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, 'model.sdf'), 'w', encoding='utf-8') as f:
+        f.write(sdf)
+    with open(os.path.join(source_dir, 'model.config'), encoding='utf-8') as f:
+        config = f.read().replace('<name>armor_plate</name>', f'<name>{name}</name>', 1)
+    with open(os.path.join(out_dir, 'model.config'), 'w', encoding='utf-8') as f:
+        f.write(config)
+    return out_root
+
+
+def light_bar_keypoints(model_sdf_path):
+    """PnP keypoints of the plate, read from the model: the ends of each light bar's centre line on the
+    front face (z = 0), in yolo_cpp make_armor_points() order: (-x,+y), (-x,-y), (+x,-y), (+x,+y)."""
+    root = ET.parse(model_sdf_path).getroot()
+    bars = {}
+    for visual in root.iter('visual'):
+        name = visual.get('name', '')
+        if name in ('bar_left_v', 'bar_right_v'):
+            x = float(visual.findtext('pose').split()[0])
+            height = float(visual.find('geometry/box/size').text.split()[1])
+            bars[name] = (x, height)
+    (xl, hl), (xr, hr) = bars['bar_left_v'], bars['bar_right_v']
+    return [(xl, hl / 2.0, 0.0), (xl, -hl / 2.0, 0.0), (xr, -hr / 2.0, 0.0), (xr, hr / 2.0, 0.0)]
+
+
+def plate_body_size(model_sdf_path):
+    """(width, height) of the plate body box (plate_body_v)."""
+    root = ET.parse(model_sdf_path).getroot()
+    for visual in root.iter('visual'):
+        if visual.get('name') == 'plate_body_v':
+            w, h, _ = map(float, visual.find('geometry/box/size').text.split())
+            return w, h
+    raise ValueError('plate_body_v not found')
 
 
 def _inertial(mass=0.5):
     return (f'<inertial><mass>{mass}</mass><inertia><ixx>0.01</ixx><iyy>0.01</iyy><izz>0.01</izz>'
             '<ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>')
+
+
+# Velocity caps for the kinematic joints (m/s, rad/s): above every trajectory, low enough that a large
+# position error (e.g. at spawn) cannot fling the plate link through the solver.
+CMD_MAX = {'x': 5.0, 'y': 5.0, 'yaw': 30.0}
 
 
 def _controller(axis, initial):
@@ -26,49 +121,39 @@ def _controller(axis, initial):
       <joint_name>{JOINT_NAMES[axis]}</joint_name>
       <topic>{JOINT_TOPICS[axis]}</topic>
       <use_velocity_commands>true</use_velocity_commands>
-      <cmd_max>1000</cmd_max>
-      <cmd_min>-1000</cmd_min>
+      <cmd_max>{CMD_MAX[axis]}</cmd_max>
+      <cmd_min>{-CMD_MAX[axis]}</cmd_min>
       <initial_position>{initial}</initial_position>
     </plugin>'''
 
 
-def target_sdf(geometry, height, x0=0.0, y0=0.0, yaw0=0.0, color='blue', name='aim_target'):
-    """SDF string. `height` is the world z of the plate-ring centre; x0/y0/yaw0 the start state."""
-    plates = []
-    for i in range(geometry.count):
-        angle = 2.0 * math.pi * i / geometry.count
-        radius = geometry.radius_b if i % 2 else geometry.radius_a
-        dz = geometry.height_offset_b if i % 2 else 0.0
-        # Box: thickness along the normal (local x), width along y, height along z, leaned back by tilt.
-        pose = (f'{radius * math.cos(angle):.5f} {radius * math.sin(angle):.5f} {dz:.5f} '
-                f'0 {-geometry.tilt:.5f} {angle:.5f}')
-        bar = _LIGHT_BAR.get(color, _LIGHT_BAR['blue'])
-        plates.append(f'''
-      <visual name="plate_{i}">
-        <pose>{pose}</pose>
-        <geometry><box><size>0.01 {geometry.width:.4f} {geometry.height:.4f}</size></box></geometry>
-        <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
-      </visual>
-      <visual name="plate_{i}_bars">
-        <pose>{pose}</pose>
-        <geometry><box><size>0.012 {geometry.width + 0.03:.4f} {geometry.height * 0.35:.4f}</size></box></geometry>
-        <material><ambient>{bar}</ambient><diffuse>{bar}</diffuse><emissive>{bar}</emissive></material>
-      </visual>''')
-    body_radius = max(0.05, min(geometry.radius_a, geometry.radius_b) - 0.03)
+def target_sdf(plate_height, x0=0.0, y0=0.0, yaw0=0.0, color='blue', name='aim_target'):
+    """SDF string. `plate_height` is the world z of the plate centre; x0/y0/yaw0 the start state
+    (yaw0 = direction the plate faces)."""
+    sx, sy, sz = CHASSIS_SIZE
+    roll, pitch, yaw = MOUNT_RPY
     return f'''<?xml version="1.0"?>
 <sdf version="1.9">
   <model name="{name}">
-    <pose>0 0 {height:.4f} 0 0 0</pose>
+    <pose>0 0 {plate_height:.4f} 0 0 0</pose>
     <link name="target_x">{_inertial()}<gravity>false</gravity></link>
     <link name="target_y">{_inertial()}<gravity>false</gravity></link>
     <link name="body">
       {_inertial(2.0)}
       <gravity>false</gravity>
       <visual name="chassis">
-        <geometry><cylinder><radius>{body_radius:.3f}</radius><length>0.12</length></cylinder></geometry>
+        <geometry><box><size>{sx} {sy} {sz}</size></box></geometry>
         <material><ambient>0.2 0.2 0.22 1</ambient><diffuse>0.2 0.2 0.22 1</diffuse></material>
-      </visual>{''.join(plates)}
+      </visual>
     </link>
+    <include>
+      <uri>model://{plate_model_name(color)}</uri>
+      <name>armor_plate</name>
+      <pose relative_to="body">{PLATE_FACE_X:.4f} 0 0 {roll:.6f} {pitch:.6f} {yaw:.6f}</pose>
+    </include>
+    <joint name="plate_mount" type="fixed">
+      <parent>body</parent><child>armor_plate::plate_link</child>
+    </joint>
     <joint name="{JOINT_NAMES['x']}" type="prismatic">
       <parent>world</parent><child>target_x</child>
       <axis><xyz>1 0 0</xyz><limit><lower>-100</lower><upper>100</upper></limit></axis>
