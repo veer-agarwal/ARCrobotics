@@ -173,3 +173,46 @@ def target_sdf(plate_height, x0=0.0, y0=0.0, yaw0=0.0, color='blue', name='aim_t
   </model>
 </sdf>
 '''
+
+
+# ---- optional Gazebo camera (camera_mode:=gazebo) ------------------------------------------------------
+CAMERA_GZ_TOPIC = '/aim_camera/image'
+CAMERA_FRAME = 'aim_camera_link'            # x forward, z up (Gazebo camera convention)
+CAMERA_OPTICAL_FRAME = 'camera_optical_frame'  # CV_Detection camera_frame_id: z forward, x right, y down
+NEAR_CLIP_M = 0.35
+
+
+def camera_sdf(position, yaw, intrinsics, rate=30.0, name='aim_camera'):
+    """Static model with one camera sensor at `position` looking along world yaw, image size and lens from
+    the camera_intrinsics block. Image and camera_info carry frame_id CAMERA_OPTICAL_FRAME."""
+    x, y, z = position
+    hfov = intrinsics.hfov()
+    return f'''<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="{name}">
+    <static>true</static>
+    <pose>{x:.4f} {y:.4f} {z:.4f} 0 0 {yaw:.6f}</pose>
+    <link name="{CAMERA_FRAME}">
+      <sensor name="aim_camera" type="camera">
+        <always_on>true</always_on>
+        <update_rate>{rate}</update_rate>
+        <topic>{CAMERA_GZ_TOPIC}</topic>
+        <gz_frame_id>{CAMERA_OPTICAL_FRAME}</gz_frame_id>
+        <camera>
+          <horizontal_fov>{hfov:.6f}</horizontal_fov>
+          <image><width>{intrinsics.width}</width><height>{intrinsics.height}</height><format>R8G8B8</format></image>
+          <!-- The Sentry's camera mount (sentry_sim pitch_to_camera, 0.05 m ahead of the pitch axis) lies
+               inside the CAD gimbal, whose geometry reaches 0.26 m ahead of the axis. The near plane at
+               0.35 m stops the robot's own body from filling the image; nothing in the arena is closer. -->
+          <clip><near>{NEAR_CLIP_M}</near><far>30</far></clip>
+          <lens>
+            <intrinsics>
+              <fx>{intrinsics.fx}</fx><fy>{intrinsics.fy}</fy><cx>{intrinsics.cx}</cx><cy>{intrinsics.cy}</cy><s>0</s>
+            </intrinsics>
+          </lens>
+        </camera>
+      </sensor>
+    </link>
+  </model>
+</sdf>
+'''

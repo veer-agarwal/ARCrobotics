@@ -58,6 +58,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `target_offset_x`, `target_offset_y` | 0, 0 | world offset of the target's whole trajectory |
 | `speed`, `amplitude`, `frequency`, `spin_rate` | 1.0 m/s; per trajectory | defaults sized for camera_standoff -2.0: `constant` and `strafe` +-1.3 m lateral (strafe 0.5 Hz), `circle` 0.8 m radius through the start point (0.25 rev/s), `spin` 6 rad/s. With the 79.2 deg FOV the view is 3.30 m wide at 2 m, so +-1.3 m keeps the plate 0.25 m inside the image; every default stays >= 0.53 m from walls and blocks. The launch logs each run's envelope |
 | `target_speed_scale` | 0.5 | multiplies speed, frequency and spin rate: same shapes, slower |
+| `camera_mode` | none | `gazebo`: a rendered camera at `camera_pose` on `/image_raw` + `/camera_info` (fixed mode only) |
 | `aim_params` | `yolo_cpp/config/aim_params.yaml` | the CV_Detection parameters under test |
 | `aim_set` | | overrides, `"aim_solver_node.actuator_delay_s=0.1 armor_tracker_node.velocity_filter_tau_s=0.05"` |
 | `firmware_variant` | accel_limited | `accel_limited` or `rate_limited`, see Firmware |
@@ -94,6 +95,15 @@ What assumes the gimbal moves, and what happens in fixed mode:
 | tracker / solver attitude interpolation at capture time | attitude changing between frames | fixed attitude: exact |
 | metrics barrel arrow and `barrel_error_deg_mean` | a barrel that points | tracking only |
 | `aim_gimbal` model, gimbal TF edges | yaw joint present | not enabled |
+
+## Gazebo camera (optional)
+
+`camera_mode:=gazebo` (fixed mode only) adds a Gazebo camera at `camera_pose` with the
+`camera_intrinsics` block, bridged to the real camera's topics `/image_raw` and `/camera_info` (frame
+`camera_optical_frame`), with static TF `odom -> aim_camera_link -> camera_optical_frame`. Nothing
+subscribes; the detector is not wired in. The near clip plane is 0.35 m because the Sentry model's camera
+mount (`pitch_to_camera`, 0.05 m ahead of the pitch axis) lies inside the CAD gimbal, which reaches 0.26 m
+ahead of the axis. `scripts/save_camera_frame.py` saves a frame and finds both light bars.
 
 ## What you see
 

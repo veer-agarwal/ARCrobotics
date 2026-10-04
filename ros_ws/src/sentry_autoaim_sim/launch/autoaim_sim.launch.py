@@ -19,6 +19,9 @@ Arguments (defaults in brackets):
                 not in CV_Detection) so the scored ray is a straight line of sight. Evaluates the tracker
                 and predictor only.
          tracking: the previous behaviour: aim_gimbal yaw joint, Type C emulation, gravity compensation.
+  camera_mode [none] | gazebo   gazebo (fixed mode only): a Gazebo camera at camera_pose with the
+         camera_intrinsics block, bridged to /image_raw and /camera_info (frame camera_optical_frame), with
+         static TF odom -> aim_camera_link -> camera_optical_frame. Not wired to a detector.
   world [arc_arena]  headless [false]  rviz [true]
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
@@ -65,8 +68,9 @@ import numpy as np
 from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.geometry import Trajectory
-from sentry_autoaim_sim.target_model import (PLATE_FACE_X, light_bar_keypoints, plate_body_size,
-                                             prepare_plate_model, target_sdf)
+from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME, PLATE_FACE_X, camera_sdf,
+                                             light_bar_keypoints, plate_body_size, prepare_plate_model,
+                                             target_sdf)
 
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
@@ -90,7 +94,7 @@ FLOOR_TOP_Z = 0.012
 CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
-    'gimbal_mode': 'fixed', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
+    'gimbal_mode': 'fixed', 'camera_mode': 'none', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
     'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
     'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0', 'target_speed_scale': '0.5',
     'amplitude': '', 'frequency': '', 'spin_rate': '', 'start_delay_s': '3.0',
@@ -266,8 +270,32 @@ def launch_setup(context):
     spawn = ['gz', 'service', '-s', service, '--reqtype', 'gz.msgs.EntityFactory', '--reptype',
              'gz.msgs.Boolean', '--timeout', '10000', '--req',
              f'sdf_filename: "{target_file}", name: "aim_target"']
-    actions += [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=[
-        ExecuteProcess(cmd=spawn, name='spawn_aim_target', output='screen')]))]
+    spawns = [ExecuteProcess(cmd=spawn, name='spawn_aim_target', output='screen')]
+
+    camera_mode = a['camera_mode'].lower()
+    if camera_mode not in ('none', 'gazebo'):
+        raise RuntimeError('camera_mode must be none or gazebo')
+    if camera_mode == 'gazebo':
+        if not fixed:
+            raise RuntimeError('camera_mode:=gazebo needs gimbal_mode:=fixed (the camera sits at camera_pose)')
+        intrinsics, _, _ = load_camera_config(os.path.join(share, 'config', 'camera.yaml'))
+        cam_x, cam_y, cam_z, cam_yaw = (float(v) for v in camera_pose.split())
+        camera_file = os.path.join(model_root, 'aim_camera.sdf')
+        with open(camera_file, 'w', encoding='utf-8') as f:
+            f.write(camera_sdf((cam_x, cam_y, cam_z), cam_yaw, intrinsics))
+        spawns.append(ExecuteProcess(cmd=spawn[:-1] + [f'sdf_filename: "{camera_file}", name: "aim_camera"'],
+                                     name='spawn_aim_camera', output='screen'))
+        actions += [
+            Node(package='ros_gz_bridge', executable='parameter_bridge', name='camera_bridge', output='screen',
+                 parameters=[{'config_file': os.path.join(share, 'config', 'camera_bridge.yaml')}, sim]),
+            Node(package='tf2_ros', executable='static_transform_publisher', name='camera_link_tf',
+                 arguments=['--x', str(cam_x), '--y', str(cam_y), '--z', str(cam_z), '--yaw', str(cam_yaw),
+                            '--frame-id', 'odom', '--child-frame-id', CAMERA_FRAME], parameters=[sim]),
+            Node(package='tf2_ros', executable='static_transform_publisher', name='camera_optical_tf',
+                 arguments=['--roll', str(-math.pi / 2), '--yaw', str(-math.pi / 2), '--frame-id', CAMERA_FRAME,
+                            '--child-frame-id', CAMERA_OPTICAL_FRAME], parameters=[sim]),
+        ]
+    actions += [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=spawns))]
 
     actions += [
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
