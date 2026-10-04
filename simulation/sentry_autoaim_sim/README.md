@@ -56,7 +56,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `plate_height` | 0.192 | world z of the target plate centre (0.18 m above the 0.012 m floor top; the Sentry's armor band is 0.11-0.25 m) |
 | `camera_pose` | from `team` and `camera_standoff` | `'x y z yaw'` of the camera in the world (zero pitch and roll); shared by the detector, the metrics and the Gazebo camera |
 | `target_offset_x`, `target_offset_y` | 0, 0 | world offset of the target's whole trajectory |
-| `speed`, `amplitude`, `frequency`, `spin_rate` | 1.0 m/s; per trajectory | defaults sized for camera_standoff -2.0: `constant` and `strafe` +-1.3 m lateral (strafe 0.5 Hz), `circle` 0.8 m radius through the start point (0.25 rev/s), `spin` 6 rad/s. With the 79.2 deg FOV the view is 3.30 m wide at 2 m, so +-1.3 m keeps the plate 0.25 m inside the image; every default stays >= 0.53 m from walls and blocks. The launch logs each run's envelope |
+| `speed`, `amplitude`, `frequency`, `spin_rate` | 1.0 m/s; per trajectory | defaults sized for camera_standoff -2.0: `constant` and `strafe` +-1.3 m lateral (strafe 0.5 Hz), `circle` 0.8 m radius through the start point (0.25 rev/s), `spin` 6 rad/s. With the 79.2 deg FOV the view is 3.31 m wide at 2 m, so +-1.3 m keeps the plate 0.25 m inside the image; every default stays >= 0.53 m from walls and blocks. The launch logs each run's envelope |
 | `target_speed_scale` | 0.5 | multiplies speed, frequency and spin rate: same shapes, slower |
 | `camera_mode` | none | `gazebo`: a rendered camera at `camera_pose` on `/image_raw` + `/camera_info` (fixed mode only) |
 | `aim_params` | `yolo_cpp/config/aim_params.yaml` | the CV_Detection parameters under test |
