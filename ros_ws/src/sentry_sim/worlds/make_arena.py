@@ -1,3 +1,6 @@
+# LEGACY: this generated the pre-2026 approximate arena. worlds/arc_arena.sdf is now the ARC 2026 3v3
+# field mockup built from the team Onshape CAD (copied in as-is), so this script writes
+# arc_arena_legacy.sdf instead and must not overwrite arc_arena.sdf.
 import math
 out=[]
 def col(r,g,b): return f"<material><ambient>{r} {g} {b} 1</ambient><diffuse>{r} {g} {b} 1</diffuse></material>"
@@ -151,5 +154,5 @@ world=f'''<?xml version="1.0" ?>
 world+=model("perimeter",walls)+model("zones",zones)+model("diagonal_walls",dw)+model("bumpy_road",bumps)
 world+=model("red_high_ground",hg,"-3.9 -2.7 0 0 0 0")+model("blue_high_ground",hg,"3.9 2.7 0 0 0 3.14159")
 world+="  </world>\n</sdf>\n"
-open('arc_arena.sdf','w').write(world)
+open('arc_arena_legacy.sdf','w').write(world)
 print('high ground footprint x-span',round(span,3))

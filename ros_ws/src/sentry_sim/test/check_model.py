@@ -20,6 +20,7 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
     with config/gazebo_bridge.yaml; imu topic consistent with gazebo_bridge.yaml
   * every plugin / sensor topic in the URDF is bridged in the right direction, /cmd_vel is NOT bridged
   * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart
+    or ignored (gz-sim then uses its default engine, DART)
   * scripts/swerve_controller.py only references joint names that exist in the URDF
   * kinematics unit tests against sentry_sim/swerve_kinematics.py (IK / FK / choose_steer / steer_gain)
   * v0.4 drivetrains: the xacro is also rendered with drive:=mecanum and drive:=xdrive (WARN + skip if the
@@ -724,7 +725,8 @@ def check_worlds():
               not missing and (engine or '').strip() == 'ogre2',
               (f'missing {sorted(missing)}; ' if missing else '') + f'render_engine={engine}')
         phys = world.find('physics')
-        check(f'worlds/{base}: physics type dart', phys is not None and phys.get('type') == 'dart',
+        check(f'worlds/{base}: physics type dart (or ignored = default DART)',
+              phys is not None and phys.get('type') in ('dart', 'ignored'),
               f'type={phys.get("type") if phys is not None else None}')
     return worlds
 

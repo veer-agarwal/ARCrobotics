@@ -13,7 +13,7 @@ Data flow (all simulation time):
   aim_metrics        -> /aim/markers, /aim/error, /aim/command_error, /aim/hit, CSV in log_dir
 
 Arguments (defaults in brackets):
-  world [test_arena]  x y yaw [0 0 0]  headless [false]  rviz [true]
+  world [arc_arena]  x y yaw [0 0 0]  headless [false]  rviz [true]
   trajectory [static] static | constant | strafe | circle | spin
   distance [3.0] m, bearing_deg [15] (right of the sentry heading), height [0.35] m plate-ring height,
   speed [1.0] m/s, amplitude [1.0] m, frequency [0.5] Hz, spin_rate [0; 6 for spin] rad/s,
@@ -47,7 +47,7 @@ from sentry_autoaim_sim.geometry import TargetGeometry, Trajectory
 from sentry_autoaim_sim.target_model import target_sdf
 
 ARGUMENTS = {
-    'world': 'test_arena', 'x': '0.0', 'y': '0.0', 'yaw': '0.0', 'headless': 'false', 'rviz': 'true',
+    'world': 'arc_arena', 'x': '0.0', 'y': '0.0', 'yaw': '0.0', 'headless': 'false', 'rviz': 'true',
     'trajectory': 'static', 'distance': '3.0', 'bearing_deg': '15.0', 'height': '0.35', 'speed': '1.0',
     'amplitude': '1.0', 'frequency': '0.5', 'spin_rate': '0.0', 'start_delay_s': '3.0',
     'aim_params': '', 'aim_set': '', 'firmware_variant': 'accel_limited', 'plant_tau_s': '0.035',
