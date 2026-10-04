@@ -83,6 +83,11 @@ starting at the capture point. `team` sets the enemy light-bar colour; `camera_s
 The detector reads the plate pose Gazebo publishes for the armor_plate model and the keypoints from the
 model file. Gate: within 8 m, facing the camera within 75 deg, all four keypoints inside the image, and
 no arena collision box on the line of sight (occlusion, option (c)). Otherwise nothing is published.
+The occlusion boxes are the 20 box collisions of the world file only (`geometry.world_collision_boxes`
+reads `worlds/arc_arena.sdf`: one static model, `arc_field`, floor and tiles skipped). The Sentry is
+spawned from its URDF at run time and the target from its own SDF, so neither robot's geometry (nor the
+target chassis) can occlude the plate. Checked: no box name refers to the robot; the four `*_base_*` boxes
+are the field's bases.
 `config/camera.yaml` is the one `camera_intrinsics` block.
 
 - Acceptance: `ros2 run sentry_autoaim_sim check_gt_detections.py` (and `--expect-none`).
@@ -129,9 +134,11 @@ capture point; amplitudes are sized from the FOV (below). The launch logs each r
 - Acceptance: `ros2 run sentry_autoaim_sim save_camera_frame.py`, frame viewed.
 - Output: plate, sticker and both blue light bars visible; bars at x = 305 / 334 px (the ground truth
   projects them at 305.6 / 334.4); plate 30.1 px wide; K = [386.8 0 320; 0 386.8 240; 0 0 1].
-- Deviation: the Sentry model's camera mount (0.05 m ahead of the pitch axis) lies inside the CAD gimbal
-  (which reaches 0.26 m ahead); the first frame showed the inside of the shooter. The camera's near clip
-  plane is 0.35 m; `camera_pose` and the ground truth are unchanged. Moving the mount forward would put
+- Deviation: the Sentry model's camera mount (0.05 m ahead of and 0.06 m above the pitch axis) is
+  surrounded by the CAD gimbal; the first frame showed mostly the shooter's own parts. The camera's near
+  clip plane is 0.35 m; `camera_pose` and the ground truth are unchanged. (Measured after the run: the
+  mount is not enclosed and the optical axis is clear; 47% of the image hits gimbal parts within 0.166 m.
+  See the questions for Wafleem.) Moving the mount forward would put
   the Sentry base into the short wall at x = -2.41 for the default standoff.
 
 ## Final verification
@@ -228,5 +235,17 @@ CV_Detection: none.
 - The solver FOVs (79.2 x 63.78 deg) imply a 4:3 image, but the Basler a2A1920-160ucBAS is 1920 x 1200
   (16:10), and `basler.launch.py` has no `camera_fx/fy/cx/cy` (defaults 0). We need the real calibration
   (and the lens) to replace `config/camera.yaml`.
-- Where is the camera on the gimbal? The Sentry model's mount (0.05 m ahead of and 0.06 m above the pitch
-  axis) is inside the CAD gimbal.
+- Where is the camera on the gimbal? The Sentry model's mount (`pitch_to_camera`: 0.05 m ahead of and
+  0.06 m above the pitch axis) is placed in the CAD gimbal's parts.
+  - Measured distance inside the `pitch_link` mesh along the line of sight: **0 m**. A ray along the
+    optical axis (pitch_link +x, pitch 0) from the mount crosses none of the 26 `pitch_link` CAD meshes
+    (nor the 177 `turret_link` ones), and rays along +-x, +-y, +-z each cross an even number of surfaces
+    (0, 0, 0, 2, 0, 14), so the mount is not inside a closed part. The optical axis is clear.
+  - What the camera does see of the gimbal: 386 of 825 rays sampled across the 640 x 480, fx 386.8 image
+    (47%) hit gimbal parts, the farthest at 0.166 m (`pitch_link` cad_152..156, the parts below and to the
+    side of the mount); 0.131 m for cad_35, 0.120 m for the turret's cad_17. The 0.35 m near clip clears all of it.
+  - Method: Moller-Trumbore ray casts against the STL triangles placed by `urdf/sentry_visuals.xacro`
+    (`cad_visuals_pitch` with the pitch axis at turret z 0.482, and `cad_visuals_turret`), camera at
+    turret (0.05, 0, 0.542). An earlier note said the mount is "inside the CAD gimbal, which reaches 0.26 m
+    ahead"; that was wrong: the pitch meshes reach 0.199 m ahead of the pitch axis, the turret meshes
+    0.289 m, and neither is on the line of sight.
