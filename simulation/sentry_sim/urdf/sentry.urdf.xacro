@@ -25,7 +25,7 @@
       (wheel_width / mecanum_wheel_width / omni_wheel_width in sentry_dims.xacro).
 
   Control scheme (every joint is driven by a gz-sim system, commanded over gz transport
-  and bridged from ROS by config/bridge.yaml):
+  and bridged from ROS by config/gazebo_bridge.yaml):
       /swerve/<m>/steer_vel   std_msgs/Float64, rad/s   JointController, velocity mode, <m>_steer_joint (swerve only)
                               (the steer angle loop lives in scripts/swerve_controller.py, which reads
                                /joint_states and publishes the rate; the plugin only tracks the rate)
@@ -33,7 +33,8 @@
       /gimbal/pitch_cmd       std_msgs/Float64, rad     JointPositionController, force-mode PID, pitch_joint
                               (publishers clamp to the joint limits; the PID output is clamped to +/-pitch_effort)
       /joint_states           JointStatePublisher, 100 Hz
-      /odom, /tf              OdometryPublisher, ground truth odom => base_footprint, 50 Hz
+      /odom, /tf              Gazebo OdometryPublisher, odom => base_footprint, 50 Hz
+                              bridged to ROS /robot/odometry and /tf
   /cmd_vel is consumed only by swerve_controller.py, nothing in Gazebo listens to it.
 
   Args:
@@ -409,7 +410,7 @@
     <!-- The gz camera looks along +X of the link it is attached to, so the sensor sits on camera_link
          (X forward) and gz_frame_id stamps the messages with the ROS optical frame.
          gz publishes the image on <topic> and CameraInfo on <topic>/camera_info,
-         i.e. /camera/image and /camera/image/camera_info (see config/bridge.yaml). -->
+         i.e. /camera/image and /camera/image/camera_info (see config/gazebo_bridge.yaml). -->
     <gazebo reference="camera_link">
       <sensor type="camera" name="gimbal_camera">
         <topic>camera/image</topic>

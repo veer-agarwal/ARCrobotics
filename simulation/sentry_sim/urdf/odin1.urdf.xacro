@@ -14,8 +14,8 @@
       gpu_lidar with <topic>[gz_topic_prefix]/lidar   gz publishes the point cloud on [gz_topic_prefix]/lidar/points
                                                       (and a LaserScan on [gz_topic_prefix]/lidar), 15 Hz
       imu       with <topic>[gz_topic_prefix]/imu     200 Hz, gaussian noise + bias on gyro and accelerometer
-  Defaults: gz /odin1/lidar/points and /odin1/imu, bridged in config/bridge.yaml to ROS
-  /odin1/points (sensor_msgs/PointCloud2, frame_id lidar) and /odin1/imu (sensor_msgs/Imu, frame_id imu).
+  Defaults: gz /odin1/lidar/points and /odin1/imu, bridged in config/gazebo_bridge.yaml to ROS
+  /odin1/cloud_raw (sensor_msgs/PointCloud2, frame_id lidar) and /odin1/imu (sensor_msgs/Imu, frame_id imu).
 
   Specs from https://www.3dmanifold.com/products/odin1/ and the Manifold technical specifications
   (https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html):

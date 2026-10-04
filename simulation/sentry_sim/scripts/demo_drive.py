@@ -2,7 +2,7 @@
 """Scripted demo drive for the simulated Sentry (for the deliverable video).
 
 Publishes /cmd_vel (geometry_msgs/Twist) and /gimbal/pitch_cmd (std_msgs/Float64)
-at 20 Hz and uses /odom (nav_msgs/Odometry, ground truth) for the closed-loop
+at 20 Hz and uses /robot/odometry (nav_msgs/Odometry, ground truth) for the closed-loop
 `goto` section.
 
 Sections (--section <name>|all):
@@ -63,7 +63,7 @@ class DemoDrive(Node):
         self.tol = float(tolerance)
         self.pub_twist = self.create_publisher(Twist, '/cmd_vel', 10)
         self.pub_pitch = self.create_publisher(Float64, '/gimbal/pitch_cmd', 10)
-        self.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        self.create_subscription(Odometry, '/robot/odometry', self.on_odom, 10)
         self.odom = None      # (x, y, yaw)
         self.pitch = 0.0
         self.period = 1.0 / RATE
@@ -167,7 +167,7 @@ class DemoDrive(Node):
         while rclpy.ok() and self.odom is None:
             rclpy.spin_once(self, timeout_sec=0.1)
             if time.monotonic() - t0 > 5.0:
-                self.get_logger().error('goto: no /odom received; skipping section')
+                self.get_logger().error('goto: no /robot/odometry received; skipping section')
                 return
         for i, (gx, gy) in enumerate(self.waypoints):
             self.get_logger().info('goto: waypoint %d/%d (%.2f, %.2f)' % (i + 1, len(self.waypoints), gx, gy))

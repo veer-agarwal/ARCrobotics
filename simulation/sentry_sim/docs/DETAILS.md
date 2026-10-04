@@ -29,9 +29,10 @@ sentry_sim/
   worlds/arc_arena.sdf            12 x 8 m ARC 3v3-style field (ramps + railed high ground, bumpy road)
   worlds/test_arena.sdf           simple rectangular room with ramps and boxes
   worlds/make_arena.py            generates arc_arena.sdf (edit + rerun instead of hand-editing the sdf)
-  config/bridge.yaml              Gazebo <-> ROS topic map (ros_gz_bridge)
+  launch/gazebo_bridge.launch.py  Dedicated Part 2 bridge startup
+  config/gazebo_bridge.yaml       Gazebo <-> ROS topic map (ros_gz_bridge)
   launch/sim.launch.py            one-command launch: gz server (+gui), spawn, bridge, controllers, RViz
-  rviz/sentry.rviz                RViz: TF, robot model, Odin1 cloud, /odom (green) vs /wheel_odom (red)
+  rviz/sentry.rviz                RViz: TF, robot model, Odin1 cloud, /robot/odometry (green) vs /wheel_odom (red)
   sentry_sim/swerve_kinematics.py shared pure-python swerve IK / FK / steer selection (no ROS)
   scripts/swerve_controller.py    /cmd_vel -> 4 steer rates + 4 wheel speeds, speed/accel/steer limits, latency
   scripts/wheel_odometry.py       /joint_states -> /wheel_odom (FK), /odom_error vs ground truth
@@ -158,7 +159,7 @@ ros2 topic pub -1 /gimbal/pitch_cmd std_msgs/msg/Float64 "{data: 0.0}"
 ## Demo drive for the video
 
 `demo_drive.py` publishes `/cmd_vel` and `/gimbal/pitch_cmd` at 20 Hz and closes the loop on
-`/odom` for the `goto` section:
+`/robot/odometry` for the `goto` section:
 
 ```bash
 ros2 run sentry_sim demo_drive.py                              # all sections in order
@@ -179,15 +180,15 @@ to the launch to bag the run.
 | `/swerve/<m>/wheel` | std_msgs/Float64 | ROS -> GZ | wheel angular velocity, rad/s |
 | `/gimbal/pitch_cmd` | std_msgs/Float64 | ROS -> GZ | pitch target, rad; publishers clamp to [-0.4363, 0.4887] |
 | `/joint_states` | sensor_msgs/JointState | GZ -> ROS | 4 steer (swerve only) + 4 wheel + pitch, ~100 Hz |
-| `/odom` | nav_msgs/Odometry | GZ -> ROS | ground truth, frame `odom`, child `base_footprint`, 50 Hz |
+| `/robot/odometry` | nav_msgs/Odometry | GZ -> ROS | ground truth, frame `odom`, child `base_footprint`, 50 Hz |
 | `/tf` | tf2_msgs/TFMessage | GZ -> ROS | `odom -> base_footprint`; the rest comes from robot_state_publisher |
 | `/wheel_odom` | nav_msgs/Odometry | ROS only | forward kinematics from `/joint_states` (`wheel_odometry.py`, per drivetrain) |
-| `/odom_error` | std_msgs/Float64 | ROS only | planar distance `/wheel_odom` vs `/odom`, m |
+| `/odom_error` | std_msgs/Float64 | ROS only | planar distance `/wheel_odom` vs `/robot/odometry`, m |
 | `/swerve/state` | std_msgs/Float64MultiArray | ROS only | [steer fl fr rl rr, wheel target fl..rr, wheel actual fl..rr] |
-| `/odin1/points` | sensor_msgs/PointCloud2 | GZ -> ROS | frame `lidar`, 240 x 180, 15 Hz (gz topic `/odin1/lidar/points`) |
+| `/odin1/cloud_raw` | sensor_msgs/PointCloud2 | GZ -> ROS | frame `lidar`, 240 x 180, 15 Hz (gz topic `/odin1/lidar/points`) |
 | `/odin1/imu` | sensor_msgs/Imu | GZ -> ROS | frame `imu`, 200 Hz |
 | `/camera/image`, `/camera/camera_info` | Image, CameraInfo | GZ -> ROS | only when the camera is on (`with_camera`: auto = with the GUI) |
-| `/clock` | rosgraph_msgs/Clock | GZ -> ROS | everything runs with `use_sim_time` |
+| `/clock` | rosgraph_msgs/Clock | GZ -> ROS | main launched ROS nodes use `use_sim_time` |
 
 Frames: `odom -> base_footprint -> turret_link -> pitch_link` and
 `turret_link -> odin1_link -> lidar, imu`, matching
@@ -198,19 +199,20 @@ chassis geometry; the four steer modules rotate under it.
 
 ## Nav2 hookup
 
-`controls_odin1_nav` runs unchanged against the sim with `use_sim_time:=true`:
+The Part 2 topics are available with simulation time. The hardware navigation
+stack does not yet run unchanged against this simulation:
 
-- point cloud on `/odin1/points`, frame `lidar` (same frame name and mount pose as the deployment yaml)
-- odometry on `/odom` (frame `odom`, child `base_footprint`) from Gazebo ground truth, which stands
+- point cloud on `/odin1/cloud_raw`, frame `lidar` (same frame name and mount pose as the deployment yaml)
+- odometry on `/robot/odometry` (frame `odom`, child `base_footprint`) from Gazebo ground truth, which stands
   in for the Odin1 onboard odometry the real stack consumes
 - `/wheel_odom` is the swerve dead-reckoning estimate for comparison; `/odom_error` shows how far it
   drifts (centimetres over a lap, more after wheel slip on ramps and bumps)
 - `odom -> base_footprint` TF comes from Gazebo, the static tree from `robot_state_publisher`
 
-```bash
-ros2 launch sentry_sim sim.launch.py headless:=true
-ros2 launch controls_odin1_nav <your nav launch> use_sim_time:=true
-```
+The simulation image does not include Nav2 or the project mapping filters.
+Its `base_footprint` tilts on ramps, and its TF tree differs from the hardware
+Odin pipeline. Resolve these differences before adding navigation.
+See the [Part 2 acceptance procedure](../../../../docs/simulation/ODIN1_SIM.md#part-2-bridge-and-acceptance).
 
 ## Physics and actuator model
 
@@ -264,7 +266,7 @@ ros2 run sentry_sim wasd_teleop.py --selftest                     # key handling
 
 `check_model.py` renders the URDF (default, `with_odin1:=false`, `with_camera:=true`) and checks
 inertials, total mass and CoM, wheel placement, joint axes and limits, expected links and frames,
-the Gazebo systems and their topics against `config/bridge.yaml` (`/cmd_vel` must not be
+the Gazebo systems and their topics against `config/gazebo_bridge.yaml` (`/cmd_vel` must not be
 bridged), the world plugins and physics engine, the joint names used by the controller, and runs
 unit tests on `swerve_kinematics.py` (IK, FK round trip, steer flip selection, steer gain).
 
@@ -279,8 +281,8 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
 ## Manual Gazebo checklist
 
 1. `ros2 launch sentry_sim sim.launch.py`: the robot rests on 4 wheels, no bounce, no sinking.
-2. `ros2 topic echo /odom --field twist.twist` is about 0 at rest.
-3. `ros2 topic hz /odin1/points` is about 15 Hz; `ros2 topic echo /odin1/points --no-arr | head`
+2. `ros2 topic echo /robot/odometry --field twist.twist` is about 0 at rest.
+3. `ros2 topic hz /odin1/cloud_raw` is about 15 Hz; `ros2 topic echo /odin1/cloud_raw --no-arr | head`
    shows `frame_id: lidar`, width 240, height 180.
 4. `ros2 run tf2_tools view_frames`: `odom -> base_footprint -> turret_link -> pitch_link`,
    `turret_link -> odin1_link -> lidar, imu`.
@@ -378,5 +380,5 @@ Every spec is a macro parameter with the datasheet value as default:
 `hfov_deg=120 vfov_deg=90 ang_res_deg=0.5 min_range=0.20 max_range=30 update_rate=15
 range_noise_stddev=0.03`. The `lidar` frame can be offset from the IMU datum with
 `lidar_xyz` / `lidar_rpy` once the IMU-to-optical offset is known. The gz topic prefix is
-`odin1/lidar` (point cloud on `odin1/lidar/points`) and `odin1/imu`, bridged to `/odin1/points`
+`odin1/lidar` (point cloud on `odin1/lidar/points`) and `odin1/imu`, bridged to `/odin1/cloud_raw`
 and `/odin1/imu`. The world must load `gz::sim::systems::Sensors` (both worlds here do).

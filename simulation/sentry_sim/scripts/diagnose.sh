@@ -177,14 +177,14 @@ hdr "6. ROS (live)"
 if have ros2 && [ "$SIM_UP" = 1 ]; then
   ROSTOPICS=$(timeout 8 ros2 topic list 2>/dev/null)
   if [ -n "$ROSTOPICS" ]; then
-    for t in /odin1/points /odom /joint_states /wheel_odom; do
+    for t in /odin1/cloud_raw /robot/odometry /joint_states /wheel_odom; do
       if echo "$ROSTOPICS" | grep -qx "$t"; then
         info "--- ros2 topic hz $t"
         HZ=$(timeout 6 ros2 topic hz "$t" --window 20 2>&1 | head -3)
         echo "$HZ" | sed 's/^/  /'
         if echo "$HZ" | grep -q "average rate"; then pass "$t publishing: $(echo "$HZ" | grep -m1 'average rate' | sed 's/^ *//')"; else warn "$t exists but nothing received in 6 s"; fi
       else
-        warn "ROS topic $t not listed (bridge.yaml / node not running?)"
+        warn "ROS topic $t not listed (gazebo_bridge.yaml / node not running?)"
       fi
     done
     info "--- tf2_echo odom lidar"

@@ -17,7 +17,7 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
     swerve/<m>/wheel, 1 force-mode JointPositionController on pitch_joint (gimbal/pitch_cmd),
     JointStatePublisher, OdometryPublisher
   * Odin1 sensors: gpu_lidar 240x180 @ 15 Hz, range 0.2..30 m, frame `lidar`, topic consistent
-    with config/bridge.yaml; imu topic consistent with bridge.yaml
+    with config/gazebo_bridge.yaml; imu topic consistent with gazebo_bridge.yaml
   * every plugin / sensor topic in the URDF is bridged in the right direction, /cmd_vel is NOT bridged
   * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart
   * scripts/swerve_controller.py only references joint names that exist in the URDF
@@ -142,7 +142,7 @@ def render_urdf(mappings=None, visuals_path=None):
 
 
 def load_yaml_list(path):
-    """config/bridge.yaml is a flat list of flat dicts; use PyYAML if present, else a tiny parser."""
+    """config/gazebo_bridge.yaml is a flat list of flat dicts; use PyYAML if present, else a tiny parser."""
     with open(path) as f:
         text = f.read()
     try:
@@ -575,15 +575,15 @@ def check_sensors(model, label, bridge, with_camera):
         if abs(rmin - 0.2) > 1e-9 or abs(rmax - 30.0) > 1e-9:
             bad.append(f'range {rmin}..{rmax} expected 0.2..30')
         topic = norm_topic(s.findtext('topic'))
-        entry = bridge_by_ros.get('/odin1/points')
+        entry = bridge_by_ros.get('/odin1/cloud_raw')
         if entry is None:
-            bad.append('bridge.yaml has no entry for ROS /odin1/points')
+            bad.append('gazebo_bridge.yaml has no entry for ROS /odin1/cloud_raw')
         elif norm_topic(entry.get('gz_topic_name')) != topic + '/points':
             bad.append(f'sensor topic {topic} + /points != bridge gz topic {entry.get("gz_topic_name")}')
         elif entry.get('direction') != 'GZ_TO_ROS':
-            bad.append(f'/odin1/points direction {entry.get("direction")}')
+            bad.append(f'/odin1/cloud_raw direction {entry.get("direction")}')
         vlog(f'lidar: topic {topic}, {hs}x{vs} @ {ur} Hz, range {rmin}..{rmax}')
-    check(f'{label}: Odin1 gpu_lidar spec + topic consistent with bridge.yaml', not bad, '; '.join(bad))
+    check(f'{label}: Odin1 gpu_lidar spec + topic consistent with gazebo_bridge.yaml', not bad, '; '.join(bad))
 
     bad = []
     if len(imu) != 1:
@@ -594,12 +594,12 @@ def check_sensors(model, label, bridge, with_camera):
         topic = norm_topic(s.findtext('topic'))
         entry = bridge_by_ros.get('/odin1/imu')
         if entry is None:
-            bad.append('bridge.yaml has no entry for ROS /odin1/imu')
+            bad.append('gazebo_bridge.yaml has no entry for ROS /odin1/imu')
         elif norm_topic(entry.get('gz_topic_name')) != topic:
             bad.append(f'imu topic {topic} != bridge gz topic {entry.get("gz_topic_name")}')
         elif entry.get('direction') != 'GZ_TO_ROS':
             bad.append(f'/odin1/imu direction {entry.get("direction")}')
-    check(f'{label}: Odin1 imu sensor topic consistent with bridge.yaml', not bad, '; '.join(bad))
+    check(f'{label}: Odin1 imu sensor topic consistent with gazebo_bridge.yaml', not bad, '; '.join(bad))
 
     if with_camera:
         cam = [(ref, s) for ref, s in sensors if s.get('type') == 'camera']
@@ -617,7 +617,7 @@ def check_sensors(model, label, bridge, with_camera):
             accept = {stripped + '/camera_info', topic + '/camera_info'}
             if info is None or norm_topic(info.get('gz_topic_name')) not in accept or info.get('direction') != 'GZ_TO_ROS':
                 bad.append(f'/camera/camera_info bridge gz topic must be one of {sorted(accept)}')
-        check(f'{label}: camera sensor topics consistent with bridge.yaml', not bad, '; '.join(bad))
+        check(f'{label}: camera sensor topics consistent with gazebo_bridge.yaml', not bad, '; '.join(bad))
     return sensors
 
 
@@ -664,7 +664,7 @@ def check_bridge_coverage(model, label, bridge, plugins, sensors):
 
 def check_bridge_static(bridge):
     ros_topics = [norm_topic(e.get('ros_topic_name')) for e in bridge]
-    check('bridge.yaml: /cmd_vel is NOT bridged (ROS only, consumed by swerve_controller)',
+    check('gazebo_bridge.yaml: /cmd_vel is NOT bridged (ROS only, consumed by swerve_controller)',
           '/cmd_vel' not in ros_topics and '/cmd_vel' not in [norm_topic(e.get('gz_topic_name')) for e in bridge])
     bad = []
     for e in bridge:
@@ -673,15 +673,15 @@ def check_bridge_static(bridge):
                 bad.append(f'{e.get("ros_topic_name")}: missing {k}')
         if e.get('direction') not in ('GZ_TO_ROS', 'ROS_TO_GZ', 'BIDIRECTIONAL'):
             bad.append(f'{e.get("ros_topic_name")}: bad direction {e.get("direction")}')
-    check('bridge.yaml: every entry complete with a valid direction', not bad, '; '.join(bad[:5]))
+    check('gazebo_bridge.yaml: every entry complete with a valid direction', not bad, '; '.join(bad[:5]))
     by_ros = {norm_topic(e.get('ros_topic_name')): e for e in bridge}
     expect = {
         '/clock': ('GZ_TO_ROS', 'rosgraph_msgs/msg/Clock', 'gz.msgs.Clock'),
-        '/odom': ('GZ_TO_ROS', 'nav_msgs/msg/Odometry', 'gz.msgs.Odometry'),
+        '/robot/odometry': ('GZ_TO_ROS', 'nav_msgs/msg/Odometry', 'gz.msgs.Odometry'),
         '/tf': ('GZ_TO_ROS', 'tf2_msgs/msg/TFMessage', 'gz.msgs.Pose_V'),
         '/joint_states': ('GZ_TO_ROS', 'sensor_msgs/msg/JointState', 'gz.msgs.Model'),
         '/gimbal/pitch_cmd': ('ROS_TO_GZ', 'std_msgs/msg/Float64', 'gz.msgs.Double'),
-        '/odin1/points': ('GZ_TO_ROS', 'sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked'),
+        '/odin1/cloud_raw': ('GZ_TO_ROS', 'sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked'),
         '/odin1/imu': ('GZ_TO_ROS', 'sensor_msgs/msg/Imu', 'gz.msgs.IMU'),
     }
     for m in MODULES:
@@ -694,9 +694,9 @@ def check_bridge_static(bridge):
             bad.append(f'{t} missing')
         elif (e.get('direction'), e.get('ros_type_name'), e.get('gz_type_name')) != (d, rt, gt):
             bad.append(f'{t}: {e.get("direction")}/{e.get("ros_type_name")}/{e.get("gz_type_name")}')
-    check('bridge.yaml: CONTRACT topics present with the right types and directions', not bad, '; '.join(bad[:6]))
+    check('gazebo_bridge.yaml: CONTRACT topics present with the right types and directions', not bad, '; '.join(bad[:6]))
     stale = [t for t in by_ros if re.match(r'^/swerve/\w+/steer$', t)]
-    check('bridge.yaml: no stale /swerve/<m>/steer (angle) topics', not stale, ', '.join(stale))
+    check('gazebo_bridge.yaml: no stale /swerve/<m>/steer (angle) topics', not stale, ', '.join(stale))
 
 
 def check_worlds():
@@ -1064,12 +1064,12 @@ def main():
     VERBOSE = args.verbose
 
     print(f'sentry_sim model check   package root: {PKG}')
-    bridge_path = os.path.join(PKG, 'config', 'bridge.yaml')
+    bridge_path = os.path.join(PKG, 'config', 'gazebo_bridge.yaml')
     try:
         bridge = load_yaml_list(bridge_path)
-        check('bridge.yaml: loads as a list of topic entries', isinstance(bridge, list) and bridge, f'{len(bridge)} entries')
+        check('gazebo_bridge.yaml: loads as a list of topic entries', isinstance(bridge, list) and bridge, f'{len(bridge)} entries')
     except Exception as e:  # noqa: BLE001
-        check('bridge.yaml: loads as a list of topic entries', False, repr(e))
+        check('gazebo_bridge.yaml: loads as a list of topic entries', False, repr(e))
         bridge = []
     if bridge:
         check_bridge_static(bridge)
