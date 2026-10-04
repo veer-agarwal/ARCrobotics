@@ -47,7 +47,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `detector_rate`, `latency_s`, `position_noise_m`, `angle_noise_deg`, `dropout` | 100 Hz, 0, 0, 0, 0 | detection degradation; 0 = ideal |
 | `bullet_speed` | 18.0 | scoring; keep equal to the solver's `default_bullet_speed_mps` |
 | `duration_s`, `log_dir`, `run_label` | 0 (until Ctrl+C), `~/sentry_autoaim_runs`, | run length and output |
-| `world`, `x`, `y`, `yaw`, `headless`, `rviz` | test_arena, 0, 0, 0, false, true | scene |
+| `world`, `x`, `y`, `yaw`, `headless`, `rviz` | arc_arena, 0, 0, 0, false, true | scene |
 
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in

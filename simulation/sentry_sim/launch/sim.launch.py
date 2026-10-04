@@ -3,7 +3,7 @@ swerve controller and wheel odometry, and optionally RViz / Foxglove / a rosbag.
 
 Examples
   ros2 launch sentry_sim sim.launch.py                                   # arc_arena, red start zone, RViz
-  ros2 launch sentry_sim sim.launch.py start:=blue                       # blue start zone (x=5.25 y=-3 yaw=pi)
+  ros2 launch sentry_sim sim.launch.py start:=blue                       # blue start zone (x=5.25 y=0 yaw=pi)
   ros2 launch sentry_sim sim.launch.py world:=test_arena start:=custom x:=0 y:=0 yaw:=0
   ros2 launch sentry_sim sim.launch.py headless:=true rviz:=false        # server only, no GUI (CI / Jetson)
   ros2 launch sentry_sim sim.launch.py gui:=false                        # server only but keep RViz
@@ -22,8 +22,8 @@ Launch arguments
                                                                     scripts/build_model.py (-file), so the mecanum
                                                                     roller friction directions are fixed in the
                                                                     body frame; swerve spawns from -topic robot_description.
-  start       red | blue | custom                          (red)   red: x=-5.25 y=3.0 yaw=0
-                                                                   blue: x=5.25 y=-3.0 yaw=3.14159
+  start       red | blue | custom                          (red)   red: x=-5.25 y=0 yaw=0
+                                                                   blue: x=5.25 y=0 yaw=3.14159
   x y yaw     spawn pose, used only when start:=custom     (red pose)
   headless    true => gz server only with --headless-rendering, no GUI, no RViz   (false)
   gui         run the Gazebo GUI client                    (not headless)
@@ -71,10 +71,11 @@ from launch.substitutions import (Command, EnvironmentVariable, FindExecutable, 
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-# Start poses (x, y, yaw) in the arc_arena frame. Red starts top-left (-x, +y), facing +x.
+# Start poses (x, y, yaw): the Red / Blue Starting Zone centres of the ARC 2026 field (worlds/arc_arena.sdf
+# header; +X runs Red -> Blue, origin at the field centre). Red faces +X, Blue faces -X.
 START_POSES = {
-    'red': (-5.25, 3.0, 0.0),
-    'blue': (5.25, -3.0, math.pi),
+    'red': (-5.25, 0.0, 0.0),
+    'blue': (5.25, 0.0, math.pi),
 }
 
 # Swerve controller parameters (CONTRACT.md). Geometry must match urdf/sentry_dims.xacro.
