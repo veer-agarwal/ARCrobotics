@@ -29,8 +29,11 @@ Arguments (defaults in brackets):
   target_offset_x, target_offset_y [0 0]  world offset of the target's whole trajectory
   plate_height [0.192] world z of the target plate centre (0.18 m above the 0.012 m floor top)
   trajectory [static] static | constant | strafe | circle | spin   (the target starts at the capture point)
-  speed [1.0] m/s, amplitude [1.0] m, frequency [0.5] Hz, spin_rate [0; 6 for spin] rad/s,
-  start_delay_s [3.0]
+  speed [1.0] m/s (constant), amplitude [per trajectory, TRAJECTORY_DEFAULTS], frequency [per trajectory]
+  Hz or rev/s, spin_rate [6 for spin, else 0] rad/s, start_delay_s [3.0]
+  target_speed_scale [0.5] multiplies speed, spin_rate and frequency: same shapes, slower
+  The launch samples the trajectory and logs its x/y range, its clearance to the arena boxes and whether
+  the plate stays in the camera image; amplitudes are sized for the default camera_standoff.
   aim_params [yolo_cpp/config/aim_params.yaml]  the CV_Detection parameters under test
   aim_set ['']  overrides on top of aim_params, space separated NODE.PARAM=VALUE, e.g.
                 "aim_solver_node.actuator_delay_s=0.1 armor_tracker_node.velocity_filter_tau_s=0.05"
@@ -57,12 +60,31 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+import numpy as np
+
+from sentry_autoaim_sim import geometry as g
+from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.geometry import Trajectory
-from sentry_autoaim_sim.target_model import plate_body_size, prepare_plate_model, target_sdf
+from sentry_autoaim_sim.target_model import (PLATE_FACE_X, light_bar_keypoints, plate_body_size,
+                                             prepare_plate_model, target_sdf)
 
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
 CAMERA_MOUNT = (0.05, 0.0, 0.542)
+# Per-trajectory defaults for the default scene (camera at x = -2.0, z 0.554, 79.2 deg HFOV; target body
+# 0.40 m square): lateral motion within +-1.3 m keeps the plate 0.25 m inside the image at 2 m
+# (half-width 2.0 tan 39.6 deg = 1.65 m, minus the plate half-width 0.07 m) and >= 0.5 m from the
+# centre block (y <= -2.3); the 0.8 m circle (through the start point, x 0..1.6) stays >= 0.5 m from the
+# short walls (x = +-2.41). Frequencies are at target_speed_scale 1.
+TRAJECTORY_DEFAULTS = {
+    'static': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 0.0},
+    'constant': {'amplitude': 1.3, 'frequency': 0.0, 'spin_rate': 0.0},
+    'strafe': {'amplitude': 1.3, 'frequency': 0.5, 'spin_rate': 0.0},
+    'circle': {'amplitude': 0.8, 'frequency': 0.25, 'spin_rate': 0.0},
+    'spin': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 6.0},
+}
+TARGET_BODY_RADIUS = math.hypot(0.20, 0.20)   # half-diagonal of the 0.40 m chassis box
+
 # Floor top of the ARC 2026 field (worlds/arc_arena.sdf header); the Sentry stands on it.
 FLOOR_TOP_Z = 0.012
 CAPTURE_POINT = (0.0, 0.0)
@@ -70,8 +92,8 @@ CAPTURE_POINT = (0.0, 0.0)
 ARGUMENTS = {
     'gimbal_mode': 'fixed', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
     'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
-    'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0',
-    'amplitude': '1.0', 'frequency': '0.5', 'spin_rate': '0.0', 'start_delay_s': '3.0',
+    'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0', 'target_speed_scale': '0.5',
+    'amplitude': '', 'frequency': '', 'spin_rate': '', 'start_delay_s': '3.0',
     'aim_params': '', 'aim_set': '', 'firmware_variant': 'accel_limited', 'plant_tau_s': '0.035',
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
     'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
@@ -113,6 +135,28 @@ def _aim_overrides(text):
     return overrides
 
 
+def _envelope(trajectory, world_path, camera_pose, camera_config, plate_model):
+    """Sample one full period (at least 20 s) of the trajectory against the arena and the camera."""
+    intrinsics, _, _ = load_camera_config(camera_config)
+    keypoints = np.array(light_bar_keypoints(plate_model))
+    period = 20.0
+    if trajectory.kind == 'constant' and trajectory.speed > 0:
+        period = max(period, 4.0 * trajectory.amplitude / trajectory.speed)
+    elif trajectory.kind in ('strafe', 'circle') and trajectory.frequency > 0:
+        period = max(period, 1.0 / trajectory.frequency)
+
+    def keypoints_at(x, y, z, yaw):
+        # Plate on the body's +x face, facing along yaw: +z (into the robot) points along yaw + pi.
+        into = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
+        y_axis = np.array([0.0, 0.0, -1.0])
+        r = np.column_stack([np.cross(y_axis, into), y_axis, into])
+        centre = np.array([x, y, z]) - into * PLATE_FACE_X
+        return (r @ keypoints.T).T + centre
+
+    return g.trajectory_envelope(trajectory, period, g.world_collision_boxes(world_path), TARGET_BODY_RADIUS,
+                                 keypoints_at, parse_camera_pose(camera_pose), intrinsics)
+
+
 def launch_setup(context):
     a = {name: LaunchConfiguration(name).perform(context) for name in ARGUMENTS}
     share = get_package_share_directory('sentry_autoaim_sim')
@@ -151,8 +195,14 @@ def launch_setup(context):
     enemy = 'blue' if team == 'red' else 'red'
     plate_height = float(a['plate_height'])
     distance = math.hypot(CAPTURE_POINT[0] - sentry_x, CAPTURE_POINT[1] - sentry_y)
+    if a['trajectory'] not in TRAJECTORY_DEFAULTS:
+        raise RuntimeError('trajectory must be one of ' + ', '.join(TRAJECTORY_DEFAULTS))
+    defaults = TRAJECTORY_DEFAULTS[a['trajectory']]
+    for key in ('amplitude', 'frequency', 'spin_rate'):
+        a[key] = a[key] or str(defaults[key])
+    speed_scale = float(a['target_speed_scale'])
     trajectory = {
-        'trajectory': a['trajectory'], 'sentry_x': sentry_x, 'sentry_y': sentry_y,
+        'trajectory': a['trajectory'], 'speed_scale': speed_scale, 'sentry_x': sentry_x, 'sentry_y': sentry_y,
         'sentry_yaw': sentry_yaw, 'bearing_deg': 0.0, 'distance': distance,
         'height': plate_height, 'speed': float(a['speed']), 'amplitude': float(a['amplitude']),
         'frequency': float(a['frequency']), 'spin_rate': float(a['spin_rate']),
@@ -193,7 +243,14 @@ def launch_setup(context):
                        trajectory['sentry_yaw'] - math.radians(trajectory['bearing_deg']),
                        distance=trajectory['distance'], z=trajectory['height'], spin_rate=spin)
     start.center0 = start.center0 + [trajectory['offset_x'], trajectory['offset_y']]
+    envelope_traj = Trajectory(trajectory['trajectory'], sentry_x, sentry_y, sentry_yaw,
+                               distance=distance, z=plate_height, speed=trajectory['speed'] * speed_scale,
+                               amplitude=trajectory['amplitude'], frequency=trajectory['frequency'] * speed_scale,
+                               spin_rate=spin * speed_scale)
+    envelope_traj.center0 = start.center0
     start = start.state(0.0)
+    envelope = _envelope(envelope_traj, world_path, camera_pose, os.path.join(share, 'config', 'camera.yaml'),
+                         os.path.join(plate_source, 'model.sdf'))
     # Spawned by file NAME through Gazebo's create service. ros_gz_sim create (-string, and -file, which
     # sends the file contents) leaves the plate_mount joint to the nested armor_plate unresolved: the plate
     # then falls, and with a collision it drove the physics engine to an ODE assertion crash.
@@ -236,6 +293,7 @@ def launch_setup(context):
                    output='screen', parameters=[{
                        'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
                        'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
+                       'target_speed_scale': speed_scale,
                        'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
                        'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
     actions.append(metrics)
@@ -251,7 +309,12 @@ def launch_setup(context):
     actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
                                f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
                                f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
-    actions.append(LogInfo(msg=f"autoaim: trajectory={a['trajectory']} firmware={a['firmware_variant']} "
+    warn = '' if envelope['in_view'] and envelope['clearance_m'] >= 0.5 else 'WARNING: '
+    actions.append(LogInfo(msg=f"{warn}autoaim: trajectory {a['trajectory']} amplitude {trajectory['amplitude']} "
+                               f"x [{envelope['x'][0]:.2f}, {envelope['x'][1]:.2f}] y [{envelope['y'][0]:.2f}, "
+                               f"{envelope['y'][1]:.2f}] m, wall clearance {envelope['clearance_m']:.2f} m "
+                               f"(need 0.5), plate always in the image: {envelope['in_view']}"))
+    actions.append(LogInfo(msg=f"autoaim: trajectory={a['trajectory']} speed_scale={speed_scale} firmware={a['firmware_variant']} "
                                f"plant_tau={a['plant_tau_s']} latency={a['latency_s']} aim_params={aim_params} "
                                f"aim_set={a['aim_set'] or 'none'}"))
     return actions

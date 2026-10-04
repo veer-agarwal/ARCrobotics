@@ -11,14 +11,17 @@ def trajectory_from_params(node):
     """Build the Trajectory from this node's parameters (shared with the metrics node)."""
     p = {name: node.get_parameter(name).value for name in (
         'trajectory', 'sentry_x', 'sentry_y', 'sentry_yaw', 'bearing_deg', 'distance', 'height',
-        'speed', 'amplitude', 'frequency', 'spin_rate', 'offset_x', 'offset_y')}
+        'speed', 'amplitude', 'frequency', 'spin_rate', 'offset_x', 'offset_y', 'speed_scale')}
     spin_rate = p['spin_rate']
     if p['trajectory'] == 'spin' and spin_rate == 0.0:
         spin_rate = 6.0
+    # target_speed_scale: linear speed, angular rate and oscillation frequency together, so every
+    # trajectory keeps its shape (path and amplitude) and only runs slower or faster.
+    scale = p['speed_scale']
     heading = p['sentry_yaw'] - math.radians(p['bearing_deg'])
     trajectory = Trajectory(p['trajectory'], p['sentry_x'], p['sentry_y'], heading, distance=p['distance'],
-                            z=p['height'], speed=p['speed'], amplitude=p['amplitude'],
-                            frequency=p['frequency'], spin_rate=spin_rate)
+                            z=p['height'], speed=p['speed'] * scale, amplitude=p['amplitude'],
+                            frequency=p['frequency'] * scale, spin_rate=spin_rate * scale)
     # World offset of the whole trajectory (target_offset_x/y), e.g. to move the target out of view.
     trajectory.center0 = trajectory.center0 + [p['offset_x'], p['offset_y']]
     return trajectory
@@ -38,6 +41,7 @@ def declare_trajectory_params(node):
     node.declare_parameter('spin_rate', 0.0)
     node.declare_parameter('offset_x', 0.0)
     node.declare_parameter('offset_y', 0.0)
+    node.declare_parameter('speed_scale', 1.0)
 
 
 def declare_target_geometry_params(node):

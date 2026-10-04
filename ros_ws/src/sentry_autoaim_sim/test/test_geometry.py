@@ -115,3 +115,14 @@ def test_detection_gate_reasons():
     assert gate(*plate_facing(np.array([-0.212, 0.0, 0.192]), 0.0)) == 'facing away'
     assert gate(*plate_facing(np.array([-0.212, 2.5, 0.192]), math.pi)) == 'outside the field of view'
     assert gate(*plate_facing(np.array([7.0, 0.0, 0.192]), math.pi)).startswith('range')
+
+
+@pytest.mark.parametrize('kind', g.Trajectory.KINDS)
+def test_speed_scale_keeps_the_shape(kind):
+    """Scaling speed, frequency and spin rate by k visits the same states at time t / k."""
+    def make(k):
+        return g.Trajectory(kind, -2.05, 0.0, 0.0, distance=2.05, speed=1.0 * k, amplitude=0.8,
+                            frequency=0.25 * k, spin_rate=6.0 * k)
+    full, half = make(1.0), make(0.5)
+    for t in np.linspace(0.0, 12.0, 61):
+        assert np.allclose(full.state(t), half.state(2.0 * t), atol=1e-9)

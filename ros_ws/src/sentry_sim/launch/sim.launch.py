@@ -58,6 +58,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
@@ -157,6 +158,26 @@ def _record_pids(pids):
 def _record_tree(own_pids):
     """Record this launch's processes and all their current descendants."""
     _record_pids(set(own_pids) | _descendants(own_pids))
+
+
+_WATCHDOG = """
+import ast, os, sys, time
+targets = ast.literal_eval(sys.argv[1])
+def same(pid, start):
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            return f.read().rsplit(')', 1)[1].split()[19] == start
+    except (OSError, IndexError):
+        return False
+for delay, sig in ((4.0, 15), (4.0, 9)):
+    time.sleep(delay)
+    for pid, start in targets:
+        if same(pid, start):
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+"""
 
 
 def _kill_recorded():
@@ -438,13 +459,19 @@ def launch_setup(context, *args, **kwargs):
 
     def on_shutdown(_event, _context):
         # The Gazebo server is a grandchild (launch -> ruby gz -> gz sim server). launch signals only its
-        # direct children, so the server outlived every launch stopped by Ctrl+C or a timed run.
-        # Interrupt this launch's own grandchildren; kill_stale catches any that still survive.
-        for pid in _descendants(own_pids) - own_pids:
+        # direct children, so the server outlived every launch stopped by Ctrl+C or a timed run. Interrupt
+        # this launch's own grandchildren now; a detached watchdog then sends SIGTERM at 4 s and SIGKILL at
+        # 8 s to those same PIDs if they are still the same processes (headless Gazebo can hang on SIGINT).
+        targets = [(pid, _start_time(pid)) for pid in _descendants(own_pids) - own_pids]
+        targets = [(pid, start) for pid, start in targets if start is not None]
+        for pid, _ in targets:
             try:
                 os.kill(pid, 2)
             except OSError:
                 pass
+        if targets:
+            subprocess.Popen([sys.executable, '-c', _WATCHDOG, repr(targets)], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     actions.append(RegisterEventHandler(OnShutdown(on_shutdown=on_shutdown)))
     for delay in (5.0, 15.0, 40.0):
