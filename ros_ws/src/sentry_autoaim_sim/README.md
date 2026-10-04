@@ -49,6 +49,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 
 | Argument | Default | Meaning |
 |---|---|---|
+| `gimbal_mode` | fixed | `fixed` (camera does not move; tracker/predictor only) or `tracking` (gimbal emulation) |
 | `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top) |
 | `team` | red | `red` or `blue`: the Sentry's side; the target's light bars take the enemy colour |
 | `camera_standoff` | -2.0 | world x of the Sentry camera on the red side (mirrored for blue). From the Red Starting Zone (`-5.2`) the field walls hide the capture point |
@@ -61,7 +62,6 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `firmware_variant` | accel_limited | `accel_limited` or `rate_limited`, see Firmware |
 | `plant_tau_s` | 0.035 | motor-loop time constant (uncalibrated) |
 | `detector_rate`, `latency_s`, `position_noise_m`, `angle_noise_deg`, `dropout` | 100 Hz, 0, 0, 0, 0 | detection degradation; 0 = ideal |
-| `bullet_speed` | 18.0 | scoring; keep equal to the solver's `default_bullet_speed_mps` |
 | `duration_s`, `log_dir`, `run_label` | 0 (until Ctrl+C), `~/sentry_autoaim_runs`, | run length and output |
 | `world`, `headless`, `rviz` | arc_arena, false, true | scene |
 
@@ -69,30 +69,64 @@ Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in
 `aim_params.yaml`).
 
+## Modes
+
+`gimbal_mode:=fixed` (default) evaluates CV_Detection's tracker and predictor from a **fixed camera**: the
+gimbal does not move (no yaw joint, no joint commands), the camera is `camera_pose`, and the Type C
+firmware port is bypassed because there is no loop for it to close. The emulator publishes a constant
+`gimbal/attitude` and the commanded aim relative to `camera_pose` on `/aim/commanded`
+(Vector3Stamped, degrees: x yaw, y pitch). The launch overrides the solver's `compensate_gravity:=false`
+(launch only, not in CV_Detection), so the scored ray is a straight line of sight; rows record
+`gravity_comp`.
+
+`gimbal_mode:=tracking` is the earlier behaviour: `aim_gimbal` yaw joint, Type C emulation, gravity
+compensation (the scorer removes the solver's drop, 0.5 g t^2, before ray-casting).
+
+What assumes the gimbal moves, and what happens in fixed mode:
+
+| Code | Assumption | Fixed mode |
+|---|---|---|
+| `typec.py` filter, slew limiter, pitch clamp; `FirstOrderPlant` | a gimbal following the command | bypassed |
+| `typec_gimbal_emulator.py` joint commands, chassis-yaw compensation, attitude from TF | moving joints | not sent; attitude constant from `camera_pose` |
+| solver `actuator_delay_s` (prediction horizon) | time for the gimbal to arrive | not applicable; robot value 0 |
+| solver `yaw/pitch_max_slew_deg_s`, `_accel_deg_s2` -> `minimum_slew_s`, `reachable` | slew time to the command | diagnostic only (gates `suggest_fire`); not scored |
+| tracker / solver attitude interpolation at capture time | attitude changing between frames | fixed attitude: exact |
+| metrics barrel arrow and `barrel_error_deg_mean` | a barrel that points | tracking only |
+| `aim_gimbal` model, gimbal TF edges | yaw joint present | not enabled |
+
 ## What you see
 
-RViz (fixed frame `odom`), from the gimbal pivot:
-
-- **yellow**: to the centre of the scored plate, where it is now
-- **cyan**: the solver's command (`aim_solution`), where the aimer wants to point
-- **green**: the truth aim, where it should point to hit (exact motion, flight time, gravity, no latency)
-- **white**: the barrel, where the gimbal points
-
-On the robot the yellow arrow is drawn in image space by the detector preview; here both arrows are
-drawn in 3D from the same quantities. Plot `/aim/error` (barrel vs truth) and `/aim/command_error`
-(command vs truth) in rqt_plot or PlotJuggler: `x` yaw, `y` pitch, `z` total angle, degrees.
+RViz (fixed frame `odom`): **yellow** camera -> true plate centre now; **cyan** the commanded aim; in
+tracking mode **white** the barrel. `/aim/error` (Vector3Stamped, degrees: x yaw, y pitch, z total) and
+`/aim/hit` (Bool) are published per scored solution; `/aim/plate_visible` per detector tick.
 
 ## Scores
 
-Each run writes `run_<time>_<label>.csv` (50 rows per second) and appends one row to `summary.csv`:
+Every solution the serial bridge would accept is scored at the time the predictor aimed for,
+t* = capture stamp + `prediction_horizon_s`, against Gazebo's true plate pose at t*:
+
+- **hit**: the ray from the camera along the commanded aim meets the true plate plane inside the plate
+  body (140 x 125 mm, from the model).
+- **aim_error_deg**: angle between the commanded aim and the direction to the true plate centre.
+- **time_to_lock_s**: from run start until the error stays under `lock_threshold_deg` (1 deg) for 0.3 s.
+- **plate_visible_frac**: share of detector ticks where the plate passed the detection gate.
+
+Each run writes `run_<time>_<label>.csv` (one row per solution) and appends a row to `summary.csv`:
 
 | Column | Meaning |
 |---|---|
-| `time_to_lock_s` | first time the barrel stays within `lock_threshold_deg` (1 deg) of truth for 0.3 s |
-| `steady_rms_deg`, `steady_p95_deg`, `overshoot_deg`, `hit_rate_after_lock` | after lock |
-| `rms_after_settle_deg`, `hit_rate_after_settle` | after the first 2 s, also when a fast target is never held within 1 deg |
-| `hit_rate` | share of ticks where a projectile fired along the barrel would pass through a plate (bullet speed, gravity, target motion during flight) |
-| `command_rms_deg` | solver command vs truth: predictor quality without gimbal dynamics |
+| `schema_version` | 2 |
+| `run`, `gimbal_mode`, `team`, `trajectory`, `target_speed_scale`, `world`, `camera_pose` | the run |
+| `gravity_comp` | 1 if the solver compensated gravity (tracking), 0 if not (fixed) |
+| `duration_s`, `solutions` | run time scored and number of scored solutions |
+| `time_to_lock_s`, `aim_error_deg_mean`, `aim_error_deg_rms`, `aim_error_deg_p95`, `hit_pct`, `plate_visible_frac` | as defined above |
+| `firmware_variant`, `barrel_error_deg_mean` | tracking mode only |
+
+**Schema 1** (before fixed mode): a `summary.csv` without `schema_version` is moved, unchanged, to
+`summary_v1.csv` by the first schema-2 run. Its columns: `run, trajectory, duration_s, time_to_lock_s,
+steady_rms_deg, steady_p95_deg, overshoot_deg, hit_rate_after_lock, hit_rate, rms_after_settle_deg,
+hit_rate_after_settle, command_rms_deg, solution_rate, distance, speed, amplitude, frequency, spin_rate,
+bullet_speed`, scored against a ballistic truth aim from the barrel (tracking only).
 
 ## Firmware
 
@@ -109,7 +143,7 @@ ports that path (`sentry_autoaim_sim/typec.py`) with two variants, values and so
 
 Pitch is clamped to +25 / -28 deg of IMU pitch (`robot_sentry.h:24-25`); the Sentry's yaw is unlimited.
 
-## First results (current robot gains, accel_limited, 35 ms plant: not calibrated)
+## Earlier results (schema 1, gimbal_mode tracking, current robot gains, accel_limited, 35 ms plant: not calibrated)
 
 | Trajectory | Result |
 |---|---|

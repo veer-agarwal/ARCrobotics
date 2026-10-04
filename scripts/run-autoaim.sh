@@ -3,6 +3,8 @@
 #
 #   ./scripts/run-autoaim.sh build
 #   ./scripts/run-autoaim.sh run [LAUNCH_ARGUMENTS...]     e.g. trajectory:=strafe amplitude:=0.8
+#        Default: gimbal_mode:=fixed (fixed camera; the gimbal never moves). gimbal_mode:=tracking runs the
+#        Type C gimbal emulation.
 #   ./scripts/run-autoaim.sh sweep KEY V1 V2 ... -- [LAUNCH_ARGUMENTS...]
 #        one scored headless run per value. KEY is a launch argument (plant_tau_s, latency_s, ...) or a
 #        CV_Detection parameter as NODE.PARAM, e.g.
@@ -22,7 +24,7 @@ cv_dir="${CV_DETECTION_DIR:-${repo_root}/../CV_Detection}"
 source "${repo_root}/scripts/lib/targets.sh"
 targets_load
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u

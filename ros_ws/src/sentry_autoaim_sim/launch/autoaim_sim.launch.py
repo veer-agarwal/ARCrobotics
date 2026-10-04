@@ -13,6 +13,12 @@ Data flow (all simulation time):
   aim_metrics        -> /aim/markers, /aim/error, /aim/command_error, /aim/hit, CSV in log_dir
 
 Arguments (defaults in brackets):
+  gimbal_mode [fixed] | tracking
+         fixed: the gimbal does not move (no yaw joint, no joint commands); the camera is camera_pose; the
+                Type C firmware port is bypassed; the solver runs with compensate_gravity:=false (set here,
+                not in CV_Detection) so the scored ray is a straight line of sight. Evaluates the tracker
+                and predictor only.
+         tracking: the previous behaviour: aim_gimbal yaw joint, Type C emulation, gravity compensation.
   world [arc_arena]  headless [false]  rviz [true]
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
@@ -30,7 +36,6 @@ Arguments (defaults in brackets):
                 "aim_solver_node.actuator_delay_s=0.1 armor_tracker_node.velocity_filter_tau_s=0.05"
   firmware_variant [accel_limited] | rate_limited   plant_tau_s [0.035]  (config/typec_sentry.yaml)
   detector_rate [100] Hz, latency_s [0], position_noise_m [0], angle_noise_deg [0], dropout [0]
-  bullet_speed [18.0] m/s (scoring; keep equal to the solver's default_bullet_speed_mps)
   duration_s [0 = run until Ctrl+C]  log_dir [~/sentry_autoaim_runs]  run_label ['']
 
 Not a calibrated model of the real gimbal: see the package README. The simulation checks frames, signs,
@@ -39,6 +44,8 @@ convergence and limits; gain values transfer only after the plant is fitted to a
 import math
 import os
 import re
+
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -51,7 +58,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from sentry_autoaim_sim.geometry import Trajectory
-from sentry_autoaim_sim.target_model import PLATE_FACE_X, plate_body_size, prepare_plate_model, target_sdf
+from sentry_autoaim_sim.target_model import plate_body_size, prepare_plate_model, target_sdf
 
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
@@ -61,13 +68,13 @@ FLOOR_TOP_Z = 0.012
 CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
-    'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
+    'gimbal_mode': 'fixed', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
     'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
     'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0',
     'amplitude': '1.0', 'frequency': '0.5', 'spin_rate': '0.0', 'start_delay_s': '3.0',
     'aim_params': '', 'aim_set': '', 'firmware_variant': 'accel_limited', 'plant_tau_s': '0.035',
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
-    'dropout': '0.0', 'bullet_speed': '18.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
+    'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
     'run_label': '',
 }
 
@@ -120,6 +127,17 @@ def launch_setup(context):
         raise RuntimeError('firmware_variant must be accel_limited or rate_limited')
     sim = {'use_sim_time': True}
     overrides = _aim_overrides(a['aim_set'])
+    gimbal_mode = a['gimbal_mode'].lower()
+    if gimbal_mode not in ('fixed', 'tracking'):
+        raise RuntimeError('gimbal_mode must be fixed or tracking')
+    fixed = gimbal_mode == 'fixed'
+    solver_set = overrides['aim_solver_node']
+    if fixed and 'compensate_gravity' not in solver_set:
+        solver_set['compensate_gravity'] = False   # straight-line scoring in fixed mode; launch-level only
+    with open(aim_params, encoding='utf-8') as f:
+        yaml_gravity = (yaml.safe_load(f) or {}).get('aim_solver_node', {}).get('ros__parameters', {}).get(
+            'compensate_gravity', True)
+    gravity_comp = bool(solver_set.get('compensate_gravity', yaml_gravity))
 
     # Team: red looks along +X from the red side, blue along -X from the blue side; the camera is
     # camera_standoff (mirrored for blue) and the base sits CAMERA_MOUNT[0] behind it.
@@ -145,10 +163,6 @@ def launch_setup(context):
     world_path = os.path.join(sim_share, 'worlds', a['world'] + '.sdf')
     plate_source = os.path.join(sim_share, 'models', 'armor_plate')
     plate_width, plate_body_height = plate_body_size(os.path.join(plate_source, 'model.sdf'))
-    # One plate on the body's +x face; the ground truth's plate geometry must match the model.
-    plate_geometry = {'plate_count': 1, 'radius_a': PLATE_FACE_X, 'radius_b': PLATE_FACE_X,
-                      'height_offset_b': 0.0, 'plate_tilt_deg': 0.0, 'plate_width': 0.135,
-                      'plate_height': 0.055}
 
     # Team-coloured copy of the plate model (with its pose publisher) where Gazebo can find it.
     model_root = os.path.join(os.path.expanduser(a['log_dir']), '.models')
@@ -164,7 +178,7 @@ def launch_setup(context):
             launch_arguments={
                 'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
                 'yaw': f'{sentry_yaw:.6f}',
-                'aim_gimbal': 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'false',
+                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'false',
                 'with_camera': 'false', 'gz_resource_path': model_root,
             }.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
@@ -203,7 +217,8 @@ def launch_setup(context):
              output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s'])}, sim]),
         Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
              output='screen', parameters=[{
-                 'camera_source': 'gimbal', 'camera_pose': camera_pose, 'world_sdf': world_path,
+                 'camera_source': 'fixed' if fixed else 'gimbal', 'camera_pose': camera_pose,
+                 'world_sdf': world_path,
                  'rate': float(a['detector_rate']),
                  'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
                  'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
@@ -215,10 +230,13 @@ def launch_setup(context):
         typec.append(os.path.join(share, 'config', 'typec_sentry_main.yaml'))
     actions.append(Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
                         name='typec_gimbal_emulator', output='screen',
-                        parameters=typec + [{'plant_tau_s': float(a['plant_tau_s'])}, sim]))
+                        parameters=typec + [{'plant_tau_s': float(a['plant_tau_s']), 'mode': gimbal_mode,
+                                             'camera_pose': camera_pose}, sim]))
     metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
-                   output='screen', parameters=[trajectory, plate_geometry, {
-                       'bullet_speed': float(a['bullet_speed']), 'duration_s': float(a['duration_s']),
+                   output='screen', parameters=[{
+                       'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
+                       'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
+                       'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
                        'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
     actions.append(metrics)
     if float(a['duration_s']) > 0:
@@ -228,7 +246,8 @@ def launch_setup(context):
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
                             arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
-    actions.append(LogInfo(msg=f'autoaim: camera_pose {camera_pose}'))
+    actions.append(LogInfo(msg=f'autoaim: gimbal_mode {gimbal_mode}, gravity_comp {int(gravity_comp)}, '
+                               f'camera_pose {camera_pose}'))
     actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
                                f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
                                f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
