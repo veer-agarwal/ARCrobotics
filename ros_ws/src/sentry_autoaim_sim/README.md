@@ -4,6 +4,11 @@ Auto-aim simulation for the Sentry. It runs CV_Detection's **real** tracker, pro
 solver (unchanged C++ nodes, the same parameters as the robot) against a moving armor-plate target
 in Gazebo, with ideal detections and the Type C gimbal control emulated, and scores every run.
 
+The target is a chassis box carrying one `armor_plate` (sentry_sim/models/armor_plate, CV_Detection's
+plate frame: x right, y down, +z into the robot) starting at the capture point of the ARC 2026 field.
+`scripts/check_plate_frame.py` checks the plate in the camera frame against CV_Detection's PnP corners.
+The run uses its own Gazebo partition (`autoaim_<ROS_DOMAIN_ID>`); export it for `gz` CLI tools.
+
 > **What this validates, and what it does not.** Until the simulated gimbal is fitted to a logged
 > run of the real Sentry, the simulation validates the aiming *logic*: frames, signs, units,
 > timing, convergence, limits and how parameters change behaviour relative to each other. It does
@@ -38,7 +43,9 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | Argument | Default | Meaning |
 |---|---|---|
 | `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top) |
-| `distance`, `bearing_deg`, `height` | 3.0 m, 15 deg right, 0.35 m | target start relative to the Sentry, plate-ring height |
+| `team` | red | `red` or `blue`: the Sentry's side; the target's light bars take the enemy colour |
+| `camera_standoff` | -2.0 | world x of the Sentry camera on the red side (mirrored for blue). From the Red Starting Zone (`-5.2`) the field walls hide the capture point |
+| `plate_height` | 0.192 | world z of the target plate centre (0.18 m above the 0.012 m floor top; the Sentry's armor band is 0.11-0.25 m) |
 | `speed`, `amplitude`, `frequency`, `spin_rate` | 1.0, 1.0, 0.5, 0 (6 for spin) | trajectory shape; `spin_rate` (rad/s) adds rotation to any trajectory |
 | `aim_params` | `yolo_cpp/config/aim_params.yaml` | the CV_Detection parameters under test |
 | `aim_set` | | overrides, `"aim_solver_node.actuator_delay_s=0.1 armor_tracker_node.velocity_filter_tau_s=0.05"` |
@@ -47,7 +54,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `detector_rate`, `latency_s`, `position_noise_m`, `angle_noise_deg`, `dropout` | 100 Hz, 0, 0, 0, 0 | detection degradation; 0 = ideal |
 | `bullet_speed` | 18.0 | scoring; keep equal to the solver's `default_bullet_speed_mps` |
 | `duration_s`, `log_dir`, `run_label` | 0 (until Ctrl+C), `~/sentry_autoaim_runs`, | run length and output |
-| `world`, `x`, `y`, `yaw`, `headless`, `rviz` | arc_arena, 0, 0, 0, false, true | scene |
+| `world`, `headless`, `rviz` | arc_arena, false, true | scene |
 
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in
