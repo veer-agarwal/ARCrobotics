@@ -46,15 +46,14 @@ extrinsic is not in Git. On a Jetson with a running Odin driver, read it with
 
 | Topic | Type | Frame | Rate |
 |---|---|---|---|
-| `/odin1/points` | `sensor_msgs/msg/PointCloud2` | `lidar` | 15 Hz |
+| `/odin1/cloud_raw` | `sensor_msgs/msg/PointCloud2` | `lidar` | 15 Hz |
 | `/odin1/imu` | `sensor_msgs/msg/Imu` | `imu` | 200 Hz |
-| `/odom` | `nav_msgs/msg/Odometry` | `odom` -> `base_footprint` | 50 Hz |
+| `/robot/odometry` | `nav_msgs/msg/Odometry` | `odom` -> `base_footprint` | 50 Hz |
 
 These differ from the real robot, which matters for Nav2 later:
 
-- The real driver publishes the raw cloud on `/odin1/cloud_raw`. Against the
-  simulation, start the project cloud filters with `input_topic:=/odin1/points`.
-  The simulation does not need a change.
+- The cloud and robot odometry topic names match the Part 2 interface.
+  The sim image still does not include the project filters or Nav2.
 - The real driver owns `odom -> imu -> lidar`. The project adds
   `imu -> turret_link` and a yaw-only `odom -> base_footprint`.
 - The simulated `base_footprint` is Gazebo ground truth and tilts on ramps.
@@ -168,14 +167,117 @@ Keep the simulation running. Run each command from a second **host** terminal.
    Use `W`/`S`, `Q`/`E`, and `A`/`D`. In RViz with fixed frame `odom`, the
    walls stay in place while the robot and the `lidar` axes move and turn.
 
-6. Confirm that the Sentry files did not change:
+6. Check the required interfaces while stopped:
 
    ```bash
-   git diff --stat origin/sentry-sim -- ros_ws/src/sentry_sim
+   ./scripts/run-sim.sh check-interfaces --mode stopped
    ```
 
-   Expected result: only `urdf/odin1.urdf.xacro`, `CMakeLists.txt`,
-   `scripts/check_odin1_cloud.py`, and `test/test_odin1_mount.py`.
+   Expected result: `PASS: Part 2 cloud and odometry interfaces`.
+
+## Part 2 bridge and acceptance
+
+`launch/sim.launch.py` includes `launch/gazebo_bridge.launch.py` once. That
+launch starts `ros_gz_bridge/parameter_bridge` with
+`config/gazebo_bridge.yaml` and `use_sim_time: true`. The old `bridge.yaml`
+is retained for legacy callers and is not loaded by the supported launch.
+Do not launch a second bridge beside the simulation.
+
+| Gazebo source | Gazebo type | ROS destination | ROS type |
+|---|---|---|---|
+| `/odin1/lidar/points` | `gz.msgs.PointCloudPacked` | `/odin1/cloud_raw` | `sensor_msgs/msg/PointCloud2` |
+| `/odom` | `gz.msgs.Odometry` | `/robot/odometry` | `nav_msgs/msg/Odometry` |
+| `/clock` | `gz.msgs.Clock` | `/clock` | `rosgraph_msgs/msg/Clock` |
+
+The Gazebo sources, controls, joint-state bridge, and TF are unchanged.
+There is no `world -> odom` transform or independent chassis/turret yaw joint.
+The Odin1 follows the turret, not the pitch joint. Topic compatibility does
+not establish compatibility with the hardware navigation frame pipeline.
+
+**Mac — repository root:** run the ROS-independent interface tests:
+
+```bash
+python3 -m unittest discover -s ros_ws/src/sentry_sim/test -p test_part2_interfaces.py
+```
+
+**Linux/AGX host — repository root:** build and run the package checks:
+
+```bash
+./scripts/run-sim.sh build
+./scripts/run-sim.sh test
+```
+
+Start Gazebo and RViz on a desktop, using the existing test arena:
+
+```bash
+./scripts/run-sim.sh sim world:=test_arena start:=custom x:=0 y:=0 chase:=false
+```
+
+From another host terminal, open the container shell:
+
+```bash
+./scripts/run-sim.sh shell
+```
+
+**Container shell:** inspect each actual Gazebo source type:
+
+```bash
+gz topic -i -t /odin1/lidar/points
+gz topic -i -t /odom
+gz topic -i -t /clock
+```
+
+Verify ROS destinations and time parameters:
+
+```bash
+ros2 topic info /odin1/cloud_raw
+ros2 topic info /robot/odometry
+ros2 topic info /clock
+ros2 param get /parameter_bridge use_sim_time
+ros2 param get /robot_state_publisher use_sim_time
+ros2 param get /swerve_controller use_sim_time
+ros2 param get /wheel_odometry use_sim_time
+ros2 param get /rviz2 use_sim_time
+ros2 run tf2_ros tf2_echo odom lidar
+```
+
+**Linux/AGX host:** use the passive check while a second operator terminal
+runs simulation teleop. The checker never sends commands. Collect each sample
+on flat floor after steering and acceleration settle. Use `G` in teleop to reduce simulation speed before sampling. Hold the
+specified direction, and release controls after the sample.
+Each command collects 100 odometry messages and at least two clouds, with a
+30-second wall-clock timeout. Motion checks need at least one simulation second.
+
+| Simulation motion | Passive check |
+|---|---|
+| Forward, `W` | `./scripts/run-sim.sh check-interfaces --mode forward` |
+| Left sideways, `Q` | `./scripts/run-sim.sh check-interfaces --mode sideways` |
+| Counter-clockwise turn, `A` | `./scripts/run-sim.sh check-interfaces --mode turn` |
+| Controls released; robot settled | `./scripts/run-sim.sh check-interfaces --mode stopped` |
+
+The check validates message types, cloud frame/XYZ layout, odometry frames,
+finite pose/twist, unit quaternion, and advancing odometry stamps. Motion
+checks require matching positive displacement and velocity. Repeat translation
+checks at a different heading. Stopped checks reject pose drift above 0.02 m
+or 0.03 rad and twist above 0.02 m/s or rad/s. These are smoke-test thresholds,
+not a controller accuracy specification.
+
+Run `./scripts/run-sim.sh check` for the separate cloud geometry/rate check.
+It checks a point-count ceiling and uses simulation timestamps; it does not
+prove spatial density, occlusion, or wall-clock performance.
+
+Remaining AGX acceptance:
+
+- Observe cloud alignment in RViz with fixed frame `odom` while driving and
+  pitching the shooter. The turret-to-lidar transform must stay fixed.
+- Check objects outside the FOV/range and behind walls in controlled scenes.
+- Inspect point density and measure both simulation-time rate and wall-clock
+  delivery/real-time factor under AGX load.
+- Record videos of cloud, motion, and pose/twist checks. `record:=true` records
+  ROS topics, not a screen video.
+
+No live Linux/AGX acceptance is implied by passing the Mac tests. The new arena
+archive and CV work are separate from this interface change.
 
 The simulation uses ROS domain 42, so it does not mix topics with a hardware
 mode on domain 0. Set `ODIN1_SIM_ROS_DOMAIN_ID` on the host to select another

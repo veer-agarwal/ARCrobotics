@@ -7,7 +7,7 @@ solution of the 4 wheel equations (sentry_sim.swerve_kinematics.fixed_wheel_fk).
 
 Subscribes
     /joint_states   sensor_msgs/JointState   <m>_steer_joint position, <m>_wheel_joint velocity
-    /odom           nav_msgs/Odometry        Gazebo ground truth; used to (a) initialise the wheel
+    /robot/odometry           nav_msgs/Odometry        Gazebo ground truth; used to (a) initialise the wheel
                                              odom pose so both start aligned and (b) compute the error
 Publishes
     /wheel_odom     nav_msgs/Odometry        frame odom_frame, child base_frame; pose integrated from
@@ -79,7 +79,7 @@ class WheelOdometry(Node):
         self.x = self.y = self.yaw = 0.0
         self.v = (0.0, 0.0, 0.0)
         self.last_t = None
-        self.initialised = False        # pose seeded from the first /odom
+        self.initialised = False        # pose seeded from the first /robot/odometry
         self.truth = None               # (x, y) of the latest ground truth
 
         self.pub_odom = self.create_publisher(Odometry, '/wheel_odom', 10)
@@ -92,7 +92,7 @@ class WheelOdometry(Node):
                                    'conflicts with the ground-truth TF from Gazebo'
                                    % (self.odom_frame, self.base_frame))
         self.create_subscription(JointState, '/joint_states', self.on_joints, 20)
-        self.create_subscription(Odometry, '/odom', self.on_truth, 10)
+        self.create_subscription(Odometry, '/robot/odometry', self.on_truth, 10)
         self.get_logger().info('wheel_odometry up: drive=%s, r=%.3f m, modules +/-(%.2f, %.2f), %s -> %s'
                                % (self.drive, self.r, float(g('wheel_x')), float(g('wheel_y')),
                                   self.odom_frame, self.base_frame))
@@ -104,7 +104,7 @@ class WheelOdometry(Node):
             self.x, self.y = p.x, p.y
             self.yaw = yaw_from_quat(msg.pose.pose.orientation)
             self.initialised = True
-            self.get_logger().info('wheel odom seeded from /odom at (%.2f, %.2f, yaw %.2f)'
+            self.get_logger().info('wheel odom seeded from /robot/odometry at (%.2f, %.2f, yaw %.2f)'
                                    % (self.x, self.y, self.yaw))
 
     def on_joints(self, msg):

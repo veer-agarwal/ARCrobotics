@@ -61,8 +61,7 @@ selected deployment profile. `sentry_sim/test/test_odin1_mount.py` checks it.
 - The arm64 `ros_gz` source build and Harmonic GPU lidar rendering on the AGX
   Orin through the Jetson NVIDIA OpenGL stack are not yet verified.
 - The factory `imu -> lidar` extrinsic is not in Git. The model uses identity.
-- The simulated cloud is on `/odin1/points`. The real driver publishes
-  `/odin1/cloud_raw`. The project filters must use `input_topic:=/odin1/points`
-  against the simulation.
+- The Part 2 bridge now publishes `/odin1/cloud_raw` and `/robot/odometry`.
+  Matching topic names does not validate the live bridge or Nav2 integration.
 - The simulated TF tree and odometry differ from the real driver's
   `odom -> imu -> lidar` tree. Nav2 in simulation needs an adapter.

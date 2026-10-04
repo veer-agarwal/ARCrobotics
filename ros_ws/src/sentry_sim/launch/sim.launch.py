@@ -81,8 +81,8 @@ WHEEL_ODOM_PARAMS = {
     'odom_frame': 'odom', 'base_frame': 'base_footprint', 'publish_tf': False,
 }
 
-BAG_TOPICS = ['/clock', '/tf', '/tf_static', '/odom', '/wheel_odom', '/odom_error', '/joint_states',
-              '/cmd_vel', '/odin1/points', '/odin1/imu', '/swerve/state']
+BAG_TOPICS = ['/clock', '/tf', '/tf_static', '/robot/odometry', '/wheel_odom', '/odom_error', '/joint_states',
+              '/cmd_vel', '/odin1/cloud_raw', '/odin1/imu', '/swerve/state']
 
 
 def _as_bool(value):
@@ -257,10 +257,9 @@ def launch_setup(context, *args, **kwargs):
     ]))
 
     # ---- ROS <-> GZ bridge ------------------------------------------------------------------
-    actions.append(Node(package='ros_gz_bridge', executable='parameter_bridge',
-                        name='parameter_bridge', output='screen',
-                        parameters=[{'config_file': os.path.join(pkg, 'config', 'bridge.yaml'),
-                                     'use_sim_time': True}]))
+    actions.append(IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(
+            pkg, 'launch', 'gazebo_bridge.launch.py'))))
 
     # ---- controllers ------------------------------------------------------------------------
     actions.append(Node(package='sentry_sim', executable='swerve_controller.py',

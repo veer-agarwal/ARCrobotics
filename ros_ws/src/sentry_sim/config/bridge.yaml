@@ -1,3 +1,5 @@
+# Legacy configuration; not loaded by sim.launch.py.
+# Use gazebo_bridge.yaml for the supported Part 2 interface.
 # ros_gz_bridge topic map. Direction: GZ_TO_ROS, ROS_TO_GZ, BIDIRECTIONAL
 # /cmd_vel is ROS-only (teleop / Nav2 -> swerve_controller.py); nothing in Gazebo consumes it, so it is not bridged.
 - ros_topic_name: /clock

@@ -329,4 +329,5 @@ RGB mapping diagnostic; do not use it for the mapping-quality run.
 - [Planning](docs/navigation/PLANNING.md)
 - [Navigation](docs/navigation/NAVIGATION.md)
 - [New Jetson setup](docs/bringup/NEW_JETSON.md)
-- [Sentry and Odin1 Gazebo simulation](docs/simulation/ODIN1_SIM.md)
+- [Sentry and Odin1 Gazebo simulation](docs/simulation/ODIN1_SIM.md) — Part 2
+  bridge interfaces and `run-sim.sh check-interfaces` validation

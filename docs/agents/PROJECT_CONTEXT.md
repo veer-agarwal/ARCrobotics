@@ -123,9 +123,11 @@ path; robot movement remains unverified.
   `ros-humble-ros-gzharmonic` packages. The simulated Odin1 is on the yaw
   turret at the `shanghai_sentry.yaml` mount. It is a 240 by 180 GPU lidar
   with a 120 by 90 degree FOV, 0.20 m to 30 m range, and 15 Hz rate. It
-  publishes `/odin1/points` in `lidar` on ROS domain 42; the real driver uses
-  `/odin1/cloud_raw`, so the filters need `input_topic:=/odin1/points`. A test checks the mount against the profile. The static
-  checks pass; the Harmonic image and a live Gazebo run are not yet verified.
+  publishes `/odin1/cloud_raw` in `lidar` and ground-truth `/robot/odometry`
+  on ROS domain 42. `gazebo_bridge.launch.py` loads `gazebo_bridge.yaml`;
+  Gazebo source topics and TF behavior are unchanged. A passive Part 2 checker
+  validates cloud and odometry interfaces. Tests check the bridge contract and
+  the mount against the profile. Live Linux/AGX acceptance remains required.
   See [Sentry and Odin1 simulation](../simulation/ODIN1_SIM.md).
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can

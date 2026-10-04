@@ -85,7 +85,7 @@ ros2 run sentry_sim demo_drive.py                                               
 ros2 run sentry_sim diagnose.sh                                                    # if something looks broken
 ```
 
-Lidar comes out on `/odin1/points` (frame `lidar`), odom on `/odom`, drive commands go in on `/cmd_vel`. Frame names match `shanghai_sentry.yaml` in controls_odin1_nav.
+Lidar comes out on `/odin1/cloud_raw` (frame `lidar`), odom on `/robot/odometry`, drive commands go in on `/cmd_vel`. Frame names match `shanghai_sentry.yaml` in controls_odin1_nav.
 
 The Odin1 sensor is its own file, `urdf/odin1.urdf.xacro`, so you can change its specs or swap it out without touching the robot.
 
@@ -99,3 +99,21 @@ then launch again.
 
 More detail (every launch arg, physics, all the topics, tests, dimensions): `docs/DETAILS.md`
 Walkthrough for showing it at a meeting: `docs/DEMO.md`
+
+## Part 2 interface checks
+
+`sim.launch.py` includes `gazebo_bridge.launch.py`, which loads
+`config/gazebo_bridge.yaml`. Do not start a second bridge. The old
+`config/bridge.yaml` is retained only for legacy callers.
+
+From the **repository root on the Linux/AGX host**, with simulation running:
+
+```bash
+./scripts/run-sim.sh check
+./scripts/run-sim.sh check-interfaces --mode stopped
+```
+
+The second command passively checks `/odin1/cloud_raw` as PointCloud2 and
+`/robot/odometry` pose/twist. See the
+[Part 2 acceptance procedure](../../../docs/simulation/ODIN1_SIM.md#part-2-bridge-and-acceptance)
+for movement checks and remaining AGX validation.

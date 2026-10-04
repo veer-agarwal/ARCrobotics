@@ -13,6 +13,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile
 from rclpy.qos import ReliabilityPolicy
 from sensor_msgs.msg import PointCloud2
@@ -30,7 +31,8 @@ class CloudCheck(Node):
     """Collect clouds and compare them with the Odin1 model."""
 
     def __init__(self, topic, frames):
-        super().__init__("odin1_cloud_check")
+        super().__init__("odin1_cloud_check", parameter_overrides=[
+            Parameter("use_sim_time", value=True)])
         self.frames = frames
         self.messages = []
         # Best-effort delivery drops whole 1.4 MB clouds when one fragment is
@@ -112,7 +114,7 @@ def _evaluate(messages, arguments):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--topic", default="/odin1/points")
+    parser.add_argument("--topic", default="/odin1/cloud_raw")
     parser.add_argument("--frame", default="lidar")
     parser.add_argument("--frames", type=int, default=20)
     parser.add_argument("--timeout", type=float, default=30.0)
@@ -132,9 +134,9 @@ def main():
         help="Expected range in meters of the forward center ray.",
     )
     parser.add_argument("--center-tolerance", type=float, default=0.05)
-    arguments = parser.parse_args()
+    arguments, ros_args = parser.parse_known_args()
 
-    rclpy.init()
+    rclpy.init(args=ros_args)
     node = CloudCheck(arguments.topic, arguments.frames)
     deadline = time.monotonic() + arguments.timeout
     try:

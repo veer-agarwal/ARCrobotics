@@ -12,18 +12,20 @@ Usage:
   ./scripts/run-sim.sh teleop
   ./scripts/run-sim.sh pitch RADIANS
   ./scripts/run-sim.sh check [CHECK_ARGUMENTS...]
+  ./scripts/run-sim.sh check-interfaces [--mode any|forward|sideways|turn|stopped]
   ./scripts/run-sim.sh shell
 
 Commands:
   image   Build or rebuild the sim image for the current host user
   build   Build the sentry_sim package in the Gazebo Harmonic sim image
           (creates the image first if it does not exist)
-  test    Run the Odin1 mount test and the sentry_sim model check
+  test    Run the Odin1 mount, model, and Part 2 interface tests
   sim     Start ros2 launch sentry_sim sim.launch.py with the given arguments,
           for example: world:=test_arena start:=custom x:=0 y:=0
   teleop  Drive the running Sentry from the keyboard (see sentry_sim README)
   pitch   Command the gimbal pitch in radians (positive is nose down)
   check   Check the live Odin1 cloud (see check_odin1_cloud.py --help)
+  check-interfaces  Passively validate Part 2 cloud and odometry
   shell   Open a shell in the running simulation container
 
 Use "sim headless:=true" without a desktop, for example over SSH on the AGX.
@@ -116,7 +118,8 @@ case "${command_name}" in
             && cd /workspace/ros_ws/src/sentry_sim \
             && ${ros_setup} \
             && python3 -m pytest -q -p no:cacheprovider test/test_odin1_mount.py \
-            && python3 test/check_model.py"
+            && python3 test/check_model.py \
+            && python3 -m unittest discover -s test -p test_part2_interfaces.py"
         ;;
     sim)
         headless=false
@@ -157,14 +160,18 @@ case "${command_name}" in
             "${workspace_setup} && ros2 topic pub --rate 5 --times 10 /gimbal/pitch_cmd \
                 std_msgs/msg/Float64 '{data: $1}'"
         ;;
-    check)
+    check|check-interfaces)
+        checker=check_odin1_cloud.py
+        if [[ "${command_name}" == check-interfaces ]]; then
+            checker=check_part2_interfaces.py
+        fi
         require_running_sim
         quoted_arguments=""
         if [[ $# -gt 0 ]]; then
             quoted_arguments="$(printf ' %q' "$@")"
         fi
         "${docker_command[@]}" exec "${container_name}" bash -lc \
-            "${workspace_setup} && ros2 run sentry_sim check_odin1_cloud.py${quoted_arguments}"
+            "${workspace_setup} && ros2 run sentry_sim ${checker}${quoted_arguments}"
         ;;
     shell)
         require_running_sim

@@ -48,7 +48,7 @@ R and F tilt the shooter up and down. C recentres. Limits are 25 deg up / 28 deg
 ## 5. Odin1 (1 min)
 
 Point at RViz. Say: the dots are the simulated Odin1, 120 x 90 degree FOV, 0.5 degree resolution,
-15 Hz, 0.2 to 30 m, 3 cm noise, all from the datasheet. It's on `/odin1/points` in the `lidar`
+15 Hz, 0.2 to 30 m, 3 cm noise, all from the datasheet. It's on `/odin1/cloud_raw` in the `lidar`
 frame, which is what the nav stack subscribes to. The sensor is its own xacro file so Kaylie can
 tune it without touching the robot.
 
@@ -64,6 +64,6 @@ only the wheel module changes. For the future robots.
 ## 7. If someone asks
 
 - "Does it run on the AGX?" `headless:=true rviz:=false`, no window needed. (Say whether it has been tried yet.)
-- "How do we hook up nav?" Launch the nav stack with `use_sim_time:=true`; frames and topics already match.
+- "How do we hook up nav?" Part 2 topic names match; the simulation TF and ramp behavior still need a Nav2 integration step.
 - "How do we know the physics is right?" `test/pybullet_drive_test.py` runs 29 scenarios (ramps, rails, bumpy road, wall, tip-over on a 30 degree slope, pitch hold, wheel slip) and `test/check_model.py` runs 158 static checks. Both run without Gazebo.
 - "What's not realistic?" No suspension, no motor torque-speed curve, chassis and turret are one rigid body, collisions are boxes even when the CAD meshes are drawn, the lidar sees its own barrel. All listed in `docs/DETAILS.md`.
