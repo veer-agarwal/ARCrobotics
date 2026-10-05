@@ -11,3 +11,4 @@ x-gpu-cdi: &gpu-cdi
 services:
   sim-desktop: *gpu-cdi
   sim-jetson: *gpu-cdi
+  autoaim: *gpu-cdi

@@ -133,6 +133,43 @@ If the real-time factor is low on the Orin Nano:
 If `/odin1/cloud_raw` is missing, the container has no GPU rendering. Check the
 `GPU access` line that `bootstrap.sh` prints.
 
+## Auto-aim simulation
+
+The auto-aim simulation (`ros_ws/src/sentry_autoaim_sim`) is a separate stack: it
+runs CV_Detection's real tracker, processor and solver against a simulated
+target. It has its own launcher, and a Docker path of its own (ADR 0032), because
+it also builds two packages from a CV_Detection checkout.
+
+> **Status.** The native path is the verified one. The Docker path is complete
+> but **not yet run end to end**: the image build, the `yolo_cpp` build in the
+> container and the windows on the host display are unverified. Report the
+> result of the first run on each kind of machine.
+
+```bash
+git clone --branch gazebo-sim-CV <CV_Detection> ../CV_Detection   # next to this repository
+./scripts/run-autoaim-docker.sh build
+./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking
+./scripts/run-autoaim-docker.sh run headless:=true duration_s:=20   # one scored run, then exit
+./scripts/run-autoaim-docker.sh drive        # second terminal, while a tracking run is up
+./scripts/run-autoaim-docker.sh down
+```
+
+The wrapper detects GPU access the same way as `bootstrap.sh` and adds the same
+`docker/compose.sim.gpu-*.yaml` file, so a machine with no GPU access also runs
+(Gazebo renders in software, with a lower real-time factor). It opens the Gazebo
+and RViz windows on the host display, except with `headless:=true`.
+
+It runs `scripts/run-autoaim.sh` inside the container, unchanged, so the Docker
+and native paths take the same commands and arguments. The native path needs ROS
+2 Humble, Gazebo Harmonic and `ros_gz` on the host; use it on Ubuntu 22.04 with
+`./scripts/run-autoaim.sh`. Set `CV_DETECTION_DIR` when CV_Detection is not next
+to this repository. Results stay on the host in `~/sentry_autoaim_runs`
+(`summary.csv` and one `run_*.csv` per run). The container workspace builds into
+`ros_ws/docker_autoaim`, so it never touches the native build or `run-sim.sh`'s.
+
+The arguments, the scores and the limits of the model are in
+[sentry_autoaim_sim/README.md](../../ros_ws/src/sentry_autoaim_sim/README.md).
+
 ## Split-host runs (simulation and nodes on different machines)
 
 Every machine must use ROS domain 42 and must not set `ROS_LOCALHOST_ONLY=1`.

@@ -8,6 +8,10 @@
 #                ros_ws/build, install and log (paths differ between host and container).
 #   sim-desktop  Profile "desktop": prebuilt runtime image with the Gazebo GUI and RViz.
 #   sim-jetson   Profile "jetson": prebuilt runtime image, headless gz sim -s, no GUI.
+#   autoaim      The auto-aim simulation. run-autoaim-docker.sh uses this file
+#                and one GPU file, and runs scripts/run-autoaim.sh inside the
+#                container, with CV_Detection bind-mounted and workspace build
+#                directories of its own (ros_ws/docker_autoaim).
 #
 # bootstrap.sh starts the profiles and adds one docker/compose.sim.gpu-*.yaml
 # file for GPU access (runtime, cdi or wsl; see scripts/lib/targets.sh, D2).
@@ -76,3 +80,54 @@ services:
       ROS_DOMAIN_ID: ${ODIN1_SIM_ROS_DOMAIN_ID:-42}
     # Server only, rendering offscreen for the GPU lidar. No GUI, RViz or camera.
     command: ["bash", "-c", "ros2 launch sentry_sim sim.launch.py headless:=true rviz:=false ${SIM_LAUNCH_ARGS:-}"]
+
+  # Auto-aim simulation (ros_ws/src/sentry_autoaim_sim). scripts/run-autoaim-docker.sh
+  # exports the ${...} values and runs the native launcher, scripts/run-autoaim.sh,
+  # unchanged inside this container: the three bind mounts over ros_ws/build,
+  # install and log keep its default colcon directories container-only, so the
+  # native build (run-autoaim.sh on a Humble host) and the "sim" service's
+  # build_docker are both untouched. CV_Detection is mounted read-only; its branch
+  # stays the source of truth, so nothing is copied into the image.
+  autoaim:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.sim
+      target: autoaim
+      args:
+        SIM_BASE_IMAGE: "${SIM_BASE_IMAGE:?Use ./scripts/run-autoaim-docker.sh, or source config/targets.env first}"
+        ROS_GZ_VERSION: "${ROS_GZ_VERSION:?Use ./scripts/run-autoaim-docker.sh, or source config/targets.env first}"
+        USER_UID: "${ODIN1_SIM_UID:?Use ./scripts/run-autoaim-docker.sh or set ODIN1_SIM_UID to your id -u}"
+        USER_GID: "${ODIN1_SIM_GID:?Use ./scripts/run-autoaim-docker.sh or set ODIN1_SIM_GID to your id -g}"
+    image: robomaster-nav:humble-sim-autoaim
+    env_file: config/targets.env
+    # Host networking and IPC, as for the other simulation services: ROS 2 nodes
+    # on the host see the aim topics on the same domain, and Fast DDS shared
+    # memory works. No GPU runtime here: scripts/run-autoaim-docker.sh adds one
+    # docker/compose.sim.gpu-*.yaml when the host has GPU access, so a CPU-only
+    # machine still runs (software rendering, lower real-time factor).
+    network_mode: host
+    ipc: host
+    init: true
+    stop_grace_period: 10s
+    stdin_open: true
+    tty: true
+    environment:
+      # Both names: compose sets the domain, and run-autoaim.sh derives it again
+      # from ODIN1_SIM_ROS_DOMAIN_ID (and GZ_PARTITION=autoaim_<domain>) inside.
+      ROS_DOMAIN_ID: ${ODIN1_SIM_ROS_DOMAIN_ID:-42}
+      ODIN1_SIM_ROS_DOMAIN_ID: ${ODIN1_SIM_ROS_DOMAIN_ID:-42}
+      CV_DETECTION_DIR: /cv_detection
+      # The image user is "ros"; set HOME explicitly so ~/sentry_autoaim_runs is
+      # the mounted results directory whatever the user is resolved to.
+      HOME: /home/ros
+      QT_X11_NO_MITSHM: "1"
+    volumes:
+      - .:/workspace
+      # Defaults only so that run-sim.sh and bootstrap.sh, which read this file
+      # without setting them, still parse it. run-autoaim-docker.sh exports both,
+      # as absolute paths it has checked.
+      - ${AUTOAIM_CV_DIR:-../CV_Detection}:/cv_detection:ro
+      - ${AUTOAIM_RESULTS_DIR:-${HOME}/sentry_autoaim_runs}:/home/ros/sentry_autoaim_runs
+      - ./ros_ws/docker_autoaim/build:/workspace/ros_ws/build
+      - ./ros_ws/docker_autoaim/install:/workspace/ros_ws/install
+      - ./ros_ws/docker_autoaim/log:/workspace/ros_ws/log

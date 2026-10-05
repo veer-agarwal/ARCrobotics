@@ -8,6 +8,9 @@
 #   runtime  dev plus sentry_sim built into /opt/sim_ws. This is the image that
 #            scripts/build_image.sh publishes and bootstrap.sh pulls, so a
 #            Jetson runs the simulation without compiling anything.
+#   autoaim  dev plus OpenCV, for the auto-aim simulation, which builds
+#            CV_Detection's yolo_cpp in the bind-mounted workspace (target used
+#            by the "autoaim" compose service; scripts/run-autoaim-docker.sh).
 #
 # Base image and ros_gz release come from config/targets.env; run-sim.sh,
 # bootstrap.sh and build_image.sh pass them in. There are no defaults here.
@@ -127,4 +130,25 @@ ENV HOME=/tmp/sim-home \
 USER ${USERNAME}
 WORKDIR /opt/sim_ws
 ENTRYPOINT ["/usr/local/bin/sim-entrypoint.sh"]
+CMD ["bash"]
+
+# Auto-aim simulation (ros_ws/src/sentry_autoaim_sim): dev plus OpenCV, the only
+# hard build dependency of CV_Detection's yolo_cpp that ros-base does not ship.
+# Its TensorRT, CUDA, DeepStream, Pylon, RealSense and GStreamer backends are
+# optional and stay off: the simulation replaces the detector with ideal
+# detections, so nothing in it runs inference or opens a camera.
+# Kept out of "runtime" so the published image (ADR 0031) stays small.
+# scripts/run-autoaim-docker.sh builds this stage and bind-mounts CV_Detection.
+FROM dev AS autoaim
+
+ARG USERNAME=ros
+USER root
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        libopencv-dev \
+        python3-opencv \
+    && rm -rf /var/lib/apt/lists/*
+
+USER ${USERNAME}
+WORKDIR /workspace
 CMD ["bash"]

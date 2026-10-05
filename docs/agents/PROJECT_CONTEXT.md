@@ -114,8 +114,8 @@ path; robot movement remains unverified.
   `run.sh`,
   `save-map.sh`, `plan-path.sh`, `run-referee-sim.sh`,
   `set-mission-goal.sh`, `check-referee-sim.sh`, `set-game-state.sh`,
-  `set-robot-state.sh`, `run-mission-sim.sh`, `check-mission-sim.sh`, and
-  `run-sim.sh`.
+  `set-robot-state.sh`, `run-mission-sim.sh`, `check-mission-sim.sh`,
+  `run-sim.sh`, `run-autoaim.sh`, and `run-autoaim-docker.sh`.
 - The `sentry_sim` package simulates the Sentry, the arena, and the Odin1 in
   Gazebo Harmonic. Proposed ADR 0031 runs it in a separate
   `robomaster-nav:humble-sim` image; the hardware image is unchanged. On arm64
@@ -129,6 +129,17 @@ path; robot movement remains unverified.
   validates cloud and odometry interfaces. Tests check the bridge contract and
   the mount against the profile. Live Linux/AGX acceptance remains required.
   See [Sentry and Odin1 simulation](../simulation/ODIN1_SIM.md).
+- The `sentry_autoaim_sim` package is a second simulation stack. It runs
+  CV_Detection's real tracker, processor and aim solver (branch
+  `gazebo-sim-CV`, checked out next to this repository or at
+  `CV_DETECTION_DIR`) against a simulated moving armor plate, and scores each
+  run. It has two entry points with the same commands and arguments:
+  `scripts/run-autoaim.sh` natively, which needs ROS 2 Humble and Gazebo
+  Harmonic on the host, and `scripts/run-autoaim-docker.sh`, which runs that
+  same script in the `autoaim` stage of `docker/Dockerfile.sim` on any host
+  with Docker (proposed ADR 0032). The container build uses
+  `ros_ws/docker_autoaim`; results stay on the host in `~/sentry_autoaim_runs`.
+  See [auto-aim simulation](../../ros_ws/src/sentry_autoaim_sim/README.md).
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can
   start local RViz.

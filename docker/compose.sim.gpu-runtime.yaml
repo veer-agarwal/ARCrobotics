@@ -11,3 +11,4 @@ x-gpu-runtime: &gpu-runtime
 services:
   sim-desktop: *gpu-runtime
   sim-jetson: *gpu-runtime
+  autoaim: *gpu-runtime

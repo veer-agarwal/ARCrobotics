@@ -5,6 +5,8 @@ log/
 build_docker/
 install_docker/
 log_docker/
+# ... and the auto-aim container's own (scripts/run-autoaim-docker.sh build)
+/ros_ws/docker_autoaim/
 
 # Third-party ROS source is reproduced from ros_ws/dependencies.repos
 /ros_ws/src/odin_ros_driver/

@@ -322,18 +322,19 @@ RGB mapping diagnostic; do not use it for the mapping-quality run.
 
 ## Simulation builds: native and Docker
 
-The simulation has two independent builds of `ros_ws`; building one never
-touches the other.
+The simulation has three independent builds of `ros_ws`; building one never
+touches the others.
 
 | Build | Directories | Built by | Use it for |
 |---|---|---|---|
 | Docker (dev container) | `ros_ws/build_docker`, `install_docker`, `log_docker` | `./scripts/run-sim.sh build` | The Odin1 sim on any host with Docker, no local ROS install: `run-sim.sh sim`, `test`, `teleop`, `check` |
+| Docker (auto-aim container) | `ros_ws/docker_autoaim/{build,install,log}` | `./scripts/run-autoaim-docker.sh build` | The auto-aim sim on any host with Docker, no local ROS install (ADR 0032). Needs CV_Detection, which is bind-mounted |
 | Native | `ros_ws/build`, `install`, `log` | `./scripts/run-autoaim.sh build`, `./bootstrap.sh desktop --native` | The auto-aim sim (needs CV_Detection, ROS 2 Humble and Gazebo Harmonic on the host), and native sim runs |
 
 CMake caches hold absolute paths, which differ between the host and the
-container's `/workspace`, so the builds cannot share directories. Rebuild each
+container's `/workspace`, so the three builds cannot share directories. Rebuild each
 after source changes; `./bootstrap.sh desktop|jetson` (no `--native`) uses the
-prebuilt runtime image and neither directory. On WSL2, `run-sim.sh` gives the
+prebuilt runtime image and none of them. On WSL2, `run-sim.sh` gives the
 container the GPU through `docker/compose.sim.gpu-wsl.yaml`.
 
 ## Gazebo camera
@@ -364,6 +365,7 @@ rendering:
 ```bash
 ./scripts/run-sim.sh sim --lite          # or GAZEBO_LITE=1 ./scripts/run-sim.sh sim
 ./scripts/run-autoaim.sh run --lite trajectory:=strafe
+./scripts/run-autoaim-docker.sh run --lite trajectory:=strafe    # the Docker auto-aim path
 ```
 
 (`odin1-sim.bat --lite`, `autoaim-sim.bat --lite`, or a Windows environment

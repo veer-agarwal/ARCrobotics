@@ -18,3 +18,4 @@ x-wsl-gpu: &wsl-gpu
 services:
   sim-desktop: *wsl-gpu
   sim: *wsl-gpu
+  autoaim: *wsl-gpu
