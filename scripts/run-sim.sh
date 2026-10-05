@@ -8,7 +8,7 @@ Usage:
   ./scripts/run-sim.sh image
   ./scripts/run-sim.sh build
   ./scripts/run-sim.sh test
-  ./scripts/run-sim.sh sim [LAUNCH_ARGUMENTS...]
+  ./scripts/run-sim.sh sim [--lite] [LAUNCH_ARGUMENTS...]
   ./scripts/run-sim.sh teleop
   ./scripts/run-sim.sh drive [--legacy]
   ./scripts/run-sim.sh pitch RADIANS
@@ -23,6 +23,8 @@ Commands:
   test    Run the Odin1 mount, model, and Part 2 interface tests
   sim     Start ros2 launch sentry_sim sim.launch.py with the given arguments,
           for example: world:=test_arena start:=custom x:=0 y:=0
+          --lite (or GAZEBO_LITE=1): lighter rendering for WSL2/WSLg (lite:=true:
+          no shadows, no RViz, no robot camera; physics and sensor rates unchanged)
   teleop  Drive the running Sentry from the keyboard (see sentry_sim README)
   drive   Drive the running Sentry: W/S A/D Q/E (drive_teleop.py on /cmd_vel); C toggles the
           chase camera. --legacy uses teleop_twist_keyboard instead
@@ -150,7 +152,12 @@ case "${command_name}" in
         ;;
     sim)
         headless=false
+        launch_arguments=()
         for argument in "$@"; do
+            if [[ "${argument}" == --lite ]]; then
+                launch_arguments+=(lite:=true)
+                continue
+            fi
             if [[ ! "${argument}" =~ ^[A-Za-z_]+:=[A-Za-z0-9_.+-]+$ ]]; then
                 echo "Unsupported launch argument: ${argument}"
                 echo "Use NAME:=VALUE, for example world:=test_arena."
@@ -159,7 +166,11 @@ case "${command_name}" in
             if [[ "${argument}" == "headless:=true" ]]; then
                 headless=true
             fi
+            launch_arguments+=("${argument}")
         done
+        if [[ "${GAZEBO_LITE:-}" == 1 && ! " ${launch_arguments[*]} " == *" lite:="* ]]; then
+            launch_arguments+=(lite:=true)
+        fi
 
         run_arguments=(run --rm --name "${container_name}" --env "ARENA_VARIANT=${ARENA_VARIANT}")
         if [[ "${headless}" == false ]]; then
@@ -170,7 +181,7 @@ case "${command_name}" in
             )
         fi
         compose "${run_arguments[@]}" sim bash -lc \
-            "${require_harmonic} && ${workspace_setup} && ros2 launch sentry_sim sim.launch.py $*"
+            "${require_harmonic} && ${workspace_setup} && ros2 launch sentry_sim sim.launch.py ${launch_arguments[*]}"
         ;;
     teleop)
         require_running_sim

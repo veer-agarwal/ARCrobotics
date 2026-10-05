@@ -18,6 +18,8 @@ rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or e
 rem only if the clone is not at ~/arc/controls_odin1_nav. SENTRY_DRYRUN=1 prints the directory and the
 rem arguments instead of running.
 setlocal
+rem GAZEBO_LITE=1 (Windows environment) reaches WSL too: lighter rendering, as --lite.
+if defined GAZEBO_LITE if defined WSLENV (set "WSLENV=%WSLENV%:GAZEBO_LITE") else (set "WSLENV=GAZEBO_LITE")
 if not defined SENTRY_REPO set "SENTRY_REPO=~/arc/controls_odin1_nav"
 
 rem WSL distro: the first running one, else the default one, else Ubuntu-22.04 (docker-desktop skipped).
@@ -32,6 +34,7 @@ rem No arguments: the strafe trajectory with the gimbal emulation, so the Sentry
 set "CMD=run"
 set "DEFAULT="
 if "%~1"=="" set "DEFAULT=trajectory:=strafe gimbal_mode:=tracking"
+if "%~1"=="--lite" if "%~2"=="" set "DEFAULT=trajectory:=strafe gimbal_mode:=tracking"
 for %%C in (build run sweep drive drive-target -h --help) do if /i "%~1"=="%%C" set "CMD="
 set "RUN=exec"
 if "%SENTRY_DRYRUN%"=="1" set "RUN=pwd && printf {%%s}"

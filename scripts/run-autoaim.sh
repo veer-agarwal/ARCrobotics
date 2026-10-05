@@ -2,7 +2,8 @@
 # Build and run the auto-aim simulation (ros_ws/src/sentry_autoaim_sim) on this machine.
 #
 #   ./scripts/run-autoaim.sh build
-#   ./scripts/run-autoaim.sh run [LAUNCH_ARGUMENTS...]     e.g. trajectory:=strafe amplitude:=0.8
+#   ./scripts/run-autoaim.sh run [--lite] [LAUNCH_ARGUMENTS...]     e.g. trajectory:=strafe amplitude:=0.8
+#        --lite (or GAZEBO_LITE=1): lighter rendering for WSL2/WSLg (no shadows, no RViz).
 #        Default: gimbal_mode:=fixed (fixed camera; the gimbal never moves). gimbal_mode:=tracking runs the
 #        Type C gimbal emulation.
 #   ./scripts/run-autoaim.sh sweep KEY V1 V2 ... -- [LAUNCH_ARGUMENTS...]
@@ -29,7 +30,7 @@ cv_dir="${CV_DETECTION_DIR:-${repo_root}/../CV_Detection}"
 source "${repo_root}/scripts/lib/targets.sh"
 targets_load
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u
@@ -128,7 +129,13 @@ command_name="$1"
 shift
 case "${command_name}" in
     build) build ;;
-    run) launch "$@" ;;
+    run)
+        arguments=()
+        for argument in "$@"; do
+            if [[ "${argument}" == --lite ]]; then arguments+=(lite:=true); else arguments+=("${argument}"); fi
+        done
+        launch "${arguments[@]}"
+        ;;
     drive) drive "$@" ;;
     drive-target) drive_target "$@" ;;
     sweep)

@@ -353,6 +353,41 @@ it.
 - The layout is `ros_ws/src/sentry_sim/config/gui.config`; the camera is
   attached by `scripts/chase_cam.py` once the robot has spawned.
 
+## WSL2 rendering: lite mode
+
+On Windows the Gazebo GUI, RViz and the GPU lidar render through WSLg, which
+passes OpenGL to the GPU through Mesa's Direct3D 12 translation. Rendering is
+the bottleneck there, not the GPU (it sat at 33-46% against an idle level of
+about 30%) and not the CPU (16 cores, under 5 in use). `--lite` trims the
+rendering:
+
+```bash
+./scripts/run-sim.sh sim --lite          # or GAZEBO_LITE=1 ./scripts/run-sim.sh sim
+./scripts/run-autoaim.sh run --lite trajectory:=strafe
+```
+
+(`odin1-sim.bat --lite`, `autoaim-sim.bat --lite`, or a Windows environment
+variable `GAZEBO_LITE=1`, do the same from Windows.) Lite mode (`lite:=true`
+in `sim.launch.py`) turns off shadows (scene and lights, in a generated copy of
+the world), sends scene updates to the GUI at 30 Hz instead of 60, leaves out
+the GUI's entity tree and component inspector (`config/gui_lite.config`), skips
+RViz, and skips the robot camera unless `with_camera:=true`. Physics, the
+Odin1 lidar and IMU, and every topic rate are unchanged. Gazebo 8 has no
+setting for the 3D view's frame rate itself, so it is not capped; lite makes
+each frame cheaper instead.
+
+Measured on the RTX 2070 Super PC (native, GUI on, 30 s, robot standing):
+
+| Run | Real-time factor | GUI FPS | GPU | CPU (cores) | Physics steps / sim s | `/odin1/cloud_raw` |
+|---|---|---|---|---|---|---|
+| `arc_arena`, default (GUI + RViz) | 0.84 | 40.6 | 33% | 4.5 | 1000 | 15.1 Hz |
+| `arc_arena`, lite | 1.00 | 48.9 | 46% | 3.7 | 1000 | 15.2 Hz |
+| `test_arena` (shadows), default | 0.61 | 21.5 | 36% | 3.0 | 1000 | 15.1 Hz |
+| `test_arena`, lite | 1.00 | 48.0 | 37% | 3.6 | 1000 | 15.2 Hz |
+
+This is a WSLg limitation: the Jetson (headless) and native Linux desktops
+render directly and do not need lite mode.
+
 ## Windows (WSL)
 
 PC convenience only: on Linux and the Jetson, run `scripts/run-sim.sh` and

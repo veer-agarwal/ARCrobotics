@@ -23,6 +23,7 @@ Arguments (defaults in brackets):
          camera_intrinsics block, bridged to /image_raw and /camera_info (frame camera_optical_frame), with
          static TF odom -> aim_camera_link -> camera_optical_frame. Not wired to a detector.
   world [arc_arena]  headless [false]  rviz [true]
+  lite [auto]  lighter rendering for WSL2 (sentry_sim sim.launch.py lite; auto: GAZEBO_LITE=1); also skips RViz
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
                   point is hidden behind the field walls from the Red Starting Zone; -5.2 shows that.
@@ -99,7 +100,7 @@ FLOOR_TOP_Z = 0.012
 CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
-    'gimbal_mode': 'fixed', 'camera_mode': 'none', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'team': 'red', 'camera_standoff': '-2.0',
+    'gimbal_mode': 'fixed', 'camera_mode': 'none', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'lite': 'auto', 'team': 'red', 'camera_standoff': '-2.0',
     'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
     'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0', 'target_speed_scale': '0.5',
     'amplitude': '', 'frequency': '', 'spin_rate': '', 'start_delay_s': '3.0',
@@ -237,7 +238,7 @@ def launch_setup(context):
             launch_arguments={
                 'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
                 'yaw': f'{sentry_yaw:.6f}',
-                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'true',
+                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'true', 'lite': a['lite'],
                 'with_camera': 'false', 'gz_resource_path': model_root,
             }.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
@@ -335,7 +336,9 @@ def launch_setup(context):
     if float(a['duration_s']) > 0:
         actions.append(RegisterEventHandler(OnProcessExit(target_action=metrics, on_exit=[
             LogInfo(msg='run finished; shutting down'), EmitEvent(event=Shutdown(reason='run finished'))])))
-    if a['rviz'].lower() in ('true', '1', 'yes') and not headless:
+    lite_arg = a['lite'].strip().lower()
+    lite = os.environ.get('GAZEBO_LITE', '') == '1' if lite_arg in ('auto', '') else lite_arg in ('true', '1', 'yes')
+    if a['rviz'].lower() in ('true', '1', 'yes') and not headless and not lite:
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
                             arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))

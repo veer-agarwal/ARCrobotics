@@ -40,6 +40,10 @@ Launch arguments
               A larger step (0.002) raises the real-time factor on slower machines such as
               the Jetson Orin Nano, at some cost in contact accuracy.
   foxglove    run foxglove_bridge                          (false)
+  lite        lighter rendering for WSL2 / WSLg: shadows off, the GUI scene updated at 30 Hz, a GUI
+              without the entity tree and component inspector, no RViz, no robot camera unless
+              with_camera:=true. Physics, the Odin1 lidar and every topic rate are unchanged.
+              (auto: true iff the environment has GAZEBO_LITE=1)
   chase       third-person chase camera in the Gazebo GUI  (true; ignored when headless / gui:=false)
               V in the teleop cycles third -> first (rqt_image_view on /camera/image) -> free.
   gz_resource_path  extra ':'-separated directories for Gazebo model:// lookups   ('')
@@ -59,6 +63,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
@@ -272,12 +277,42 @@ def _wait_for_world_script(world_name, physics_step, timeout_s=120):
             f'echo "Gazebo did not offer {service} within {timeout_s} s; spawning anyway"; exit 1')
 
 
+LITE_STATE_HZ = 30   # SceneBroadcaster updates sent to the GUI per second in lite mode (default 60)
+
+
+def _lite_world(world_path):
+    """Copy of the world for lite:=true: shadows off (scene and every light) and the GUI scene updates
+    capped at LITE_STATE_HZ. Physics, sensors and models are untouched; models still resolve through
+    GZ_SIM_RESOURCE_PATH. Returns the path of the copy."""
+    with open(world_path, encoding='utf-8') as f:
+        sdf = f.read()
+    sdf = sdf.replace('<cast_shadows>true</cast_shadows>', '<cast_shadows>false</cast_shadows>')
+    if '<scene>' in sdf:
+        if '<shadows>' in sdf:
+            sdf = re.sub(r'<shadows>\s*true\s*</shadows>', '<shadows>false</shadows>', sdf)
+        else:
+            sdf = sdf.replace('<scene>', '<scene>\n      <shadows>false</shadows>', 1)
+    else:
+        sdf = sdf.replace('</world>', '  <scene><shadows>false</shadows></scene>\n  </world>', 1)
+    sdf, n = re.subn(r'(<plugin filename="gz-sim-scene-broadcaster-system"[^>]*?)\s*/>',
+                     rf'\1><state_hertz>{LITE_STATE_HZ}</state_hertz></plugin>', sdf, count=1)
+    if n == 0:
+        sdf = re.sub(r'(<plugin filename="gz-sim-scene-broadcaster-system"[^>]*>)',
+                     rf'\1<state_hertz>{LITE_STATE_HZ}</state_hertz>', sdf, count=1)
+    out_dir = os.path.join(tempfile.gettempdir(), f'sentry_sim_lite_{os.getuid()}')
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, os.path.basename(world_path))
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write(sdf)
+    return out
+
+
 def launch_setup(context, *args, **kwargs):
     pkg = get_package_share_directory('sentry_sim')
     lc = {name: LaunchConfiguration(name).perform(context) for name in (
         'world', 'drive', 'start', 'x', 'y', 'yaw', 'headless', 'gui', 'rviz', 'with_odin1', 'with_camera',
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
-        'aim_gimbal', 'gz_resource_path')}
+        'aim_gimbal', 'gz_resource_path', 'lite')}
 
     world = lc['world']
     drive = lc['drive'].strip().lower()
@@ -288,7 +323,11 @@ def launch_setup(context, *args, **kwargs):
     rviz = _as_bool(lc['rviz']) and not headless
     with_odin1 = _as_bool(lc['with_odin1'])
     cam_arg = str(lc['with_camera']).strip().lower()
-    with_camera = gui if cam_arg in ('auto', '') else _as_bool(cam_arg)
+    lite_arg = str(lc['lite']).strip().lower()
+    lite = os.environ.get('GAZEBO_LITE', '') == '1' if lite_arg in ('auto', '') else _as_bool(lite_arg)
+    with_camera = gui and not lite if cam_arg in ('auto', '') else _as_bool(cam_arg)
+    if lite:
+        rviz = False
     record = _as_bool(lc['record'])
     kill_stale = _as_bool(lc['kill_stale'])
     foxglove = _as_bool(lc['foxglove'])
@@ -356,13 +395,16 @@ def launch_setup(context, *args, **kwargs):
         except ValueError:
             raise RuntimeError(f'physics_step:={physics_step} must be a step in seconds, '
                                'greater than 0 and at most 0.01') from None
+    if lite:
+        world_path = _lite_world(world_path)
     if headless:
         gz_args = '-r -s --headless-rendering ' + world_path
     elif not gui:
         gz_args = '-r -s ' + world_path
     else:
         # GUI layout: the chase camera follows the Sentry from the start (config/gui.config).
-        gz_args = f"-r --gui-config {os.path.join(pkg, 'config', 'gui.config')} {world_path}"
+        gui_config = os.path.join(pkg, 'config', 'gui_lite.config' if lite else 'gui.config')
+        gz_args = f'-r --gui-config {gui_config} {world_path}'
     actions.append(LogInfo(msg=f'gz sim {gz_args}'))
     actions.append(IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -447,7 +489,7 @@ def launch_setup(context, *args, **kwargs):
 
     actions.append(LogInfo(msg=f'sentry_sim: world={world} drive={drive} start={start} pose=({x}, {y}, {yaw}) '
                                f'headless={headless} gui={gui} rviz={rviz} odin1={with_odin1} '
-                               f'camera={with_camera} record={record} foxglove={foxglove} chase={chase} '
+                               f'camera={with_camera} record={record} foxglove={foxglove} chase={chase} lite={lite} '
                                f'cad_visuals={cad_visuals} physics_step={physics_step or "world default"}'))
     # Record every process this launch starts, then its descendants once Gazebo has spawned them.
     own_pids = set()
@@ -525,6 +567,8 @@ def generate_launch_description():
                               description="extra ':'-separated Gazebo resource directories"),
         DeclareLaunchArgument('aim_gimbal', default_value='false',
                               description='add the gimbal yaw joint and kinematic yaw/pitch (auto-aim sim)'),
+        DeclareLaunchArgument('lite', default_value='auto',
+                              description='lighter rendering for WSL2 (auto: GAZEBO_LITE=1); physics and sensors unchanged'),
         DeclareLaunchArgument('physics_step', default_value='',
                               description="physics step (s) applied after start; empty keeps the world's"),
         DeclareLaunchArgument('cad_visuals', default_value='auto',

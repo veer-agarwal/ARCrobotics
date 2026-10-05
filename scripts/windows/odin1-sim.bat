@@ -15,6 +15,8 @@ rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or e
 rem only if the clone is not at ~/arc/controls_odin1_nav. SENTRY_DRYRUN=1 prints the directory and the
 rem arguments instead of running.
 setlocal
+rem GAZEBO_LITE=1 (Windows environment) reaches WSL too: lighter rendering, as --lite.
+if defined GAZEBO_LITE if defined WSLENV (set "WSLENV=%WSLENV%:GAZEBO_LITE") else (set "WSLENV=GAZEBO_LITE")
 if not defined SENTRY_REPO set "SENTRY_REPO=~/arc/controls_odin1_nav"
 
 rem WSL distro: the first running one, else the default one, else Ubuntu-22.04 (docker-desktop skipped).
