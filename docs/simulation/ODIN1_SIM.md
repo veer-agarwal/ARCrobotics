@@ -91,8 +91,11 @@ Run the static checks:
 Expected result: the Odin1 mount test passes and `check_model.py` prints
 `ALL ... CHECKS PASSED`.
 
-`ros_ws/build` and `ros_ws/install` are shared through the repository bind
-mount. Do not copy them between the workstation and a Jetson.
+The container builds into `ros_ws/build_docker`, `install_docker` and
+`log_docker` through the repository bind mount. Native builds
+(`run-autoaim.sh`, `bootstrap.sh --native`) use `ros_ws/build`, `install` and
+`log`, so the two never share a CMake cache. Do not copy either between the
+workstation and a Jetson.
 
 ## Run
 

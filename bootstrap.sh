@@ -222,7 +222,9 @@ if [[ "${profile}" == desktop ]]; then
         echo "No DISPLAY for the Gazebo and RViz windows. Use ./bootstrap.sh jetson for a headless run." >&2
         exit 1
     fi
-    if command -v xhost >/dev/null 2>&1; then
+    # shellcheck source=scripts/lib/display.sh
+    source "${repo_root}/scripts/lib/display.sh"
+    if ! display_access_open && command -v xhost >/dev/null 2>&1; then
         xhost "+SI:localuser:$(id -un)" >/dev/null || true
     fi
 fi

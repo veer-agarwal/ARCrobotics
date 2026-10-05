@@ -1,8 +1,8 @@
 # GPU access on WSL2 (scripts/lib/targets.sh, D2). The Windows driver exposes
 # the GPU as /dev/dxg with its libraries in /usr/lib/wsl/lib. OpenGL goes through
 # Mesa's d3d12 driver, and windows open through WSLg.
-services:
-  sim-desktop:
+# run-sim.sh adds this file for the development service "sim" on WSL2 as well.
+x-wsl-gpu: &wsl-gpu
     devices:
       - /dev/dxg:/dev/dxg
     volumes:
@@ -14,3 +14,7 @@ services:
       MESA_D3D12_DEFAULT_ADAPTER_NAME: NVIDIA
       WAYLAND_DISPLAY: ${WAYLAND_DISPLAY:-wayland-0}
       XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir
+
+services:
+  sim-desktop: *wsl-gpu
+  sim: *wsl-gpu

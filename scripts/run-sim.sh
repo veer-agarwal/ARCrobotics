@@ -38,13 +38,29 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # Base image, ros_gz release and arena come from config/targets.env.
 # shellcheck source=lib/targets.sh
 source "${repo_root}/scripts/lib/targets.sh"
+# shellcheck source=lib/display.sh
+source "${repo_root}/scripts/lib/display.sh"
 targets_load
 compose_files=(-f "${repo_root}/compose.yaml" -f "${repo_root}/compose.sim.yaml")
+# On WSL2 the nvidia runtime gives CUDA but not OpenGL; without the d3d12 mounts the GPU lidar and the
+# windows render in software (real-time factor ~0.3). Linux and Jetson keep the runtime from compose.sim.yaml.
+targets_detect_platform
+if [[ "${HOST_KIND}" == wsl && -e /dev/dxg ]]; then
+    compose_files+=(-f "${repo_root}/docker/compose.sim.gpu-wsl.yaml")
+fi
 container_name="ultraviolet-sentry-sim"
 # /opt/ros_gz exists only in the arm64 image, where ros_gz is built from source.
 ros_setup="source /opt/ros/humble/setup.bash \
     && if [[ -f /opt/ros_gz/install/setup.bash ]]; then source /opt/ros_gz/install/setup.bash; fi"
-workspace_setup="${ros_setup} && source /workspace/ros_ws/install/setup.bash"
+# The container builds into its own build_docker / install_docker / log_docker, so it never touches
+# the native ros_ws/build, install and log (run-autoaim.sh, bootstrap.sh --native): CMake caches
+# record absolute paths, which differ between the host and /workspace.
+docker_build="colcon --log-base log_docker build --build-base build_docker --install-base install_docker"
+docker_install=/workspace/ros_ws/install_docker
+workspace_setup="${ros_setup} \
+    && if [[ ! -f ${docker_install}/setup.bash ]]; then \
+        echo 'The container workspace is not built. Run: ./scripts/run-sim.sh build'; exit 1; fi \
+    && source ${docker_install}/setup.bash"
 # An image built before ADR 0031 has Gazebo Fortress, which cannot load the
 # sentry_sim Harmonic world and hangs without an error.
 require_harmonic="if ! command -v gz >/dev/null 2>&1; then \
@@ -91,6 +107,9 @@ add_display_access() {
         echo "Use: ./scripts/run-sim.sh sim headless:=true"
         exit 1
     fi
+    if display_access_open; then
+        return
+    fi
     if ! command -v xhost >/dev/null 2>&1; then
         echo "The host xhost command is required for Gazebo and RViz windows."
         exit 1
@@ -115,7 +134,7 @@ case "${command_name}" in
             "${require_harmonic} \
             && cd /workspace/ros_ws \
             && ${ros_setup} \
-            && colcon build --packages-select sentry_sim --symlink-install"
+            && ${docker_build} --packages-select sentry_sim --symlink-install"
         ;;
     test)
         compose run --rm sim bash -lc \

@@ -3,7 +3,9 @@
 #
 #   sim          Development container. run-sim.sh uses it together with
 #                compose.yaml: docker compose -f compose.yaml -f compose.sim.yaml
-#                It bind-mounts the repository and builds the workspace at run time.
+#                It bind-mounts the repository and builds the workspace at run time into
+#                ros_ws/build_docker, install_docker and log_docker, never the native
+#                ros_ws/build, install and log (paths differ between host and container).
 #   sim-desktop  Profile "desktop": prebuilt runtime image with the Gazebo GUI and RViz.
 #   sim-jetson   Profile "jetson": prebuilt runtime image, headless gz sim -s, no GUI.
 #

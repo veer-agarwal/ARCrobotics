@@ -320,6 +320,22 @@ Use these instead of systemd for a short foreground test:
 Press `Ctrl+C` to stop a foreground mode. `--camera` enables a short high-load
 RGB mapping diagnostic; do not use it for the mapping-quality run.
 
+## Simulation builds: native and Docker
+
+The simulation has two independent builds of `ros_ws`; building one never
+touches the other.
+
+| Build | Directories | Built by | Use it for |
+|---|---|---|---|
+| Docker (dev container) | `ros_ws/build_docker`, `install_docker`, `log_docker` | `./scripts/run-sim.sh build` | The Odin1 sim on any host with Docker, no local ROS install: `run-sim.sh sim`, `test`, `teleop`, `check` |
+| Native | `ros_ws/build`, `install`, `log` | `./scripts/run-autoaim.sh build`, `./bootstrap.sh desktop --native` | The auto-aim sim (needs CV_Detection, ROS 2 Humble and Gazebo Harmonic on the host), and native sim runs |
+
+CMake caches hold absolute paths, which differ between the host and the
+container's `/workspace`, so the builds cannot share directories. Rebuild each
+after source changes; `./bootstrap.sh desktop|jetson` (no `--native`) uses the
+prebuilt runtime image and neither directory. On WSL2, `run-sim.sh` gives the
+container the GPU through `docker/compose.sim.gpu-wsl.yaml`.
+
 ## Windows (WSL)
 
 PC convenience only: on Linux and the Jetson, run `scripts/run-sim.sh` and

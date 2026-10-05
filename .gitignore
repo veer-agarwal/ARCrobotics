@@ -1,7 +1,10 @@
-# ROS 2 / colcon build outputs
+# ROS 2 / colcon build outputs (native), and the sim container's own (scripts/run-sim.sh build)
 build/
 install/
 log/
+build_docker/
+install_docker/
+log_docker/
 
 # Third-party ROS source is reproduced from ros_ws/dependencies.repos
 /ros_ws/src/odin_ros_driver/

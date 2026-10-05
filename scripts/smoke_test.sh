@@ -46,9 +46,11 @@ if [[ "${mode}" == auto ]]; then
     fi
 fi
 
-# The check script is run straight from its source or install location, so it works before
-# and after a colcon build of the workspace.
+# The check script is run straight from its install or source location, so it works before
+# and after a colcon build of the workspace: the runtime image's /opt/sim_ws, the dev container's
+# install_docker (run-sim.sh build), else the bind-mounted source. Never the native ros_ws/install.
 find_check='for f in /opt/sim_ws/install/sentry_sim/lib/sentry_sim/smoke_check.py \
+    /workspace/ros_ws/install_docker/sentry_sim/lib/sentry_sim/smoke_check.py \
     /workspace/ros_ws/src/sentry_sim/scripts/smoke_check.py; do \
     if [[ -f "$f" ]]; then echo "$f"; break; fi; done'
 ros_setup='source /opt/ros/humble/setup.bash; \
