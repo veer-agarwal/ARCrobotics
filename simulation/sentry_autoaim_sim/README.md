@@ -31,8 +31,26 @@ aim_metrics        --> /aim/markers, /aim/error, /aim/command_error, /aim/hit, C
 
 ## Run it
 
-Needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed natively, and CV_Detection (branch
-`gazebo-sim-CV`) checked out next to this repository (or `CV_DETECTION_DIR`).
+Both paths need CV_Detection (branch `gazebo-sim-CV`) checked out next to this repository (or
+`CV_DETECTION_DIR`), and take the same commands and launch arguments.
+
+**Docker** (any Linux host; nothing but Docker is needed, ADR 0032):
+
+```bash
+./scripts/run-autoaim-docker.sh build
+./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking
+./scripts/run-autoaim-docker.sh run headless:=true duration_s:=20
+./scripts/run-autoaim-docker.sh drive            # second terminal
+./scripts/run-autoaim-docker.sh down
+```
+
+It runs `scripts/run-autoaim.sh` inside the container, so every command below works the same way.
+CV_Detection is bind-mounted read-only. The workspace builds into `ros_ws/docker_autoaim`, never the
+native `ros_ws/build`. Results stay on the host in `~/sentry_autoaim_runs`. GPU access is detected and
+optional; without it Gazebo renders in software, which is slower but works. Use `headless:=true` on a
+machine with no display.
+
+**Native**, which needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed on the host (Ubuntu 22.04):
 
 ```bash
 ./scripts/run-autoaim.sh build
