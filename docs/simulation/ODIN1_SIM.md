@@ -171,14 +171,16 @@ Keep the simulation running. Run each command from a second **host** terminal.
    Use `W`/`S`, `Q`/`E`, and `A`/`D`. In RViz with fixed frame `odom`, the
    walls stay in place while the robot and the `lidar` axes move and turn.
 
-   Or use the standard ROS keyboard teleop, `teleop_twist_keyboard` on
-   `/cmd_vel` (rebuild an older image first with `./scripts/run-sim.sh image`):
+   Or drive with `drive_teleop.py` on `/cmd_vel`, which ramps the speed:
 
    ```bash
    ./scripts/run-sim.sh drive
    ```
 
-   `i`/`,` forward and back, `J`/`L` strafe, `j`/`l` turn, `k` stop.
+   `W`/`S` forward and back, `A`/`D` strafe, `Q`/`E` rotate, Shift boost,
+   Space stop, `+`/`-` speed, `C` chase/free camera, Esc quit.
+   `drive --legacy` runs `teleop_twist_keyboard` instead (rebuild an older
+   image first with `./scripts/run-sim.sh image`).
 
 6. Check the required interfaces while stopped:
 

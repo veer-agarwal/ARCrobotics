@@ -46,16 +46,16 @@ Needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed natively, and CV_Detect
 ./scripts/run-autoaim.sh drive-target                           # second terminal: drive the target
 ```
 
-`drive` runs `teleop_twist_keyboard` on `/cmd_vel` (needs `ros-humble-teleop-twist-keyboard`) to
-move the Sentry while the gimbal emulation keeps aiming; `i`/`,` forward/back, `J`/`L` strafe,
-`j`/`l` turn, `k` stop. It refuses a `gimbal_mode:=fixed` run, where the camera is the fixed
+`drive` runs `sentry_sim`'s `drive_teleop.py` on `/cmd_vel` to move the Sentry while the gimbal
+emulation keeps aiming: `W`/`S` forward/back, `A`/`D` strafe, `Q`/`E` rotate, Shift boost, Space
+stop, `+`/`-` speed, `C` chase/free camera, Esc quit (`drive --legacy`: `teleop_twist_keyboard`). It refuses a `gimbal_mode:=fixed` run, where the camera is the fixed
 `camera_pose` and would not follow the robot.
 
 `drive-target` drives the target the same way during a `trajectory:=keyboard` run, in either gimbal
-mode: teleop on `/aim_target/cmd_vel`, read by `aim_target_driver.py`. `i`/`,` move it along the
-direction its plate faces (towards / away from the Sentry at the start), `J`/`L` sideways, `j`/`l`
-turn it (the plate leaves the camera's view past 75 deg), `k` stops it, and it stops on its own 0.5 s
-after the last key. Speeds are teleop's (`q`/`z` to change; `target_speed_scale` does not apply).
+mode: the same keys on `/aim_target/cmd_vel`, read by `aim_target_driver.py`. `W`/`S` move it along
+the direction its plate faces (towards / away from the Sentry at the start), `A`/`D` sideways, `Q`/`E`
+turn it (the plate leaves the camera's view past 75 deg), Space stops it, and it stops on its own
+0.5 s after the last command. Speeds are the teleop's (`+`/`-`; `target_speed_scale` does not apply).
 Commands before the run starts (`start_delay_s`) are ignored. The target's centre stays 0.6 m
 inside the arena's outer walls; it has no collisions, so it passes through inner walls and blocks.
 Runs are scored like any other (`trajectory` = `keyboard` in the summary).

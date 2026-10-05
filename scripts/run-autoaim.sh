@@ -9,11 +9,11 @@
 #        one scored headless run per value. KEY is a launch argument (plant_tau_s, latency_s, ...) or a
 #        CV_Detection parameter as NODE.PARAM, e.g.
 #        sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
-#   ./scripts/run-autoaim.sh drive      drive the Sentry from the keyboard (teleop_twist_keyboard on
-#        /cmd_vel) while a gimbal_mode:=tracking run is up (drive-target moves the target). In fixed
-#        mode the camera is camera_pose, so driving the robot would not move it.
-#   ./scripts/run-autoaim.sh drive-target   drive the target from the keyboard during a
-#        trajectory:=keyboard run (any gimbal_mode): teleop_twist_keyboard on /aim_target/cmd_vel.
+#   ./scripts/run-autoaim.sh drive [--legacy]   drive the Sentry from the keyboard (W/S A/D Q/E,
+#        sentry_sim drive_teleop.py on /cmd_vel; --legacy: teleop_twist_keyboard) while a
+#        gimbal_mode:=tracking run is up. In fixed mode the camera is camera_pose and would not follow.
+#   ./scripts/run-autoaim.sh drive-target [--legacy]   the same for the target, on /aim_target/cmd_vel,
+#        during a trajectory:=keyboard run (any gimbal_mode).
 #
 # The simulation runs CV_Detection's real tracker, processor and solver, so it builds CV_Detection's
 # cv_auto_aim_interfaces and yolo_cpp from a checkout of branch gazebo-sim-CV next to this repository
@@ -64,13 +64,24 @@ launch() {
     ros2 launch sentry_autoaim_sim autoaim_sim.launch.py "$@"
 }
 
+# teleop TOPIC [--legacy]: keyboard teleop publishing Twist on TOPIC. The camera key (C) talks to this
+# run's Gazebo GUI, which uses the partition autoaim_<domain>.
+teleop() {
+    local topic="$1"
+    export GZ_PARTITION="autoaim_${ROS_DOMAIN_ID}"
+    if [[ "${2:-}" == --legacy ]]; then
+        if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then
+            echo "teleop_twist_keyboard is missing: sudo apt install ros-${ROS_DISTRO}-teleop-twist-keyboard" >&2
+            exit 1
+        fi
+        exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:="${topic}"
+    fi
+    exec ros2 run sentry_sim drive_teleop.py --ros-args -r cmd_vel:="${topic}"
+}
+
 drive() {
     ros_source
     export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
-    if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then
-        echo "teleop_twist_keyboard is missing: sudo apt install ros-${ROS_DISTRO}-teleop-twist-keyboard" >&2
-        exit 1
-    fi
     local mode
     mode="$(ros2 param get /typec_gimbal_emulator mode 2>/dev/null | sed -n 's/^String value is: //p' || true)"
     if [[ -z "${mode}" ]]; then
@@ -85,16 +96,12 @@ drive() {
         exit 1
     fi
     # swerve_controller.py drives the chassis from /cmd_vel; the gimbal holds its world heading.
-    exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel
+    teleop /cmd_vel "$@"
 }
 
 drive_target() {
     ros_source
     export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
-    if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then
-        echo "teleop_twist_keyboard is missing: sudo apt install ros-${ROS_DISTRO}-teleop-twist-keyboard" >&2
-        exit 1
-    fi
     local trajectory
     trajectory="$(ros2 param get /aim_target_driver trajectory 2>/dev/null \
         | sed -n 's/^String value is: //p' || true)"
@@ -108,9 +115,9 @@ drive_target() {
         echo "Restart it with: ./scripts/run-autoaim.sh run trajectory:=keyboard" >&2
         exit 1
     fi
-    # aim_target_driver.py integrates these in the target frame: i/, toward/away along the plate's facing,
-    # J/L sideways, j/l turn, k stop.
-    exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/aim_target/cmd_vel
+    # aim_target_driver.py integrates these in the target frame: W/S along the plate's facing, A/D
+    # sideways, Q/E turn.
+    teleop /aim_target/cmd_vel "$@"
 }
 
 if [[ $# -lt 1 ]]; then
@@ -122,8 +129,8 @@ shift
 case "${command_name}" in
     build) build ;;
     run) launch "$@" ;;
-    drive) drive ;;
-    drive-target) drive_target ;;
+    drive) drive "$@" ;;
+    drive-target) drive_target "$@" ;;
     sweep)
         key="${1:?sweep needs a parameter name}"
         shift

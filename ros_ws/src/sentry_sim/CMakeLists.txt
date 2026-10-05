@@ -16,6 +16,7 @@ install(PROGRAMS
   scripts/swerve_controller.py
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py
+  scripts/drive_teleop.py
   scripts/demo_drive.py
   scripts/build_model.py
   scripts/chase_cam.py
@@ -32,6 +33,7 @@ install(PROGRAMS
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)
+  ament_add_pytest_test(test_drive_teleop test/test_drive_teleop.py TIMEOUT 60)
   ament_add_test(check_model
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/check_model.py
