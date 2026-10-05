@@ -228,7 +228,9 @@ What is physically simulated and roughly right:
 - tyre friction mu 1.0 with small DART slip compliance, so the wheels can scrub sideways while
   re-steering and creep under drive torque; pushing a wall is bounded by motor torque and friction
 - 100 Hz control loop with 20 ms command latency, 0.3 rad/s wheel deadband, wheel speed scaled by
-  cos(steer error) while a module re-steers, 0.5 s command timeout to zero
+  cos(steer error) while a module re-steers, 0.5 s command timeout to zero (`control_rate:=<Hz>`
+  changes the loop rate; the physics step is `physics_step` and the speed of simulated time against
+  the wall clock is `real_time_factor`)
 - pitch joint: force-mode PID (Kp 15, Ki 2, Kd 1, output clamped to 3 N*m) holding against gravity,
   limits 25 deg up / 28 deg down (Type C firmware)
 

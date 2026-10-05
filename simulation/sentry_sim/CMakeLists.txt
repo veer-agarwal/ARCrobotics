@@ -34,6 +34,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)
   ament_add_pytest_test(test_drive_teleop test/test_drive_teleop.py TIMEOUT 60)
+  # standalone / enable_* resolution and the sensor toggles, from the rules and the xacro (no Gazebo).
+  ament_add_pytest_test(test_components test/test_components.py TIMEOUT 60)
+  ament_add_pytest_test(test_sensor_toggles test/test_sensor_toggles.py TIMEOUT 120)
   ament_add_test(check_model
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/check_model.py

@@ -101,6 +101,11 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `detector_rate`, `latency_s`, `position_noise_m`, `angle_noise_deg`, `dropout` | 100 Hz, 0, 0, 0, 0 | detection degradation; 0 = ideal |
 | `duration_s`, `log_dir`, `run_label` | 0 (until Ctrl+C), `~/sentry_autoaim_runs`, | run length and output |
 | `world`, `headless`, `rviz` | arc_arena, false, true | scene |
+| `standalone` | true | false: a master launch owns the Gazebo world, the robot spawn, `robot_state_publisher`, `/clock` and RViz (passed down to `sim.launch.py`). Nothing spawns the Sentry then |
+| `enable_autoaim` | true | false: the scene only (Gazebo, the target, its driver, the bridge, the armor truth). No detector, no CV_Detection nodes, no emulator, no scoring, and no CV_Detection build needed |
+| `detection_source` | ideal | `ideal`: the ground-truth detector. `rendered`: also spawn the Gazebo camera with its CameraInfo (as `camera_mode:=gazebo`), for developing a rendered-image detector; detections still come from the ground-truth detector |
+| `armor_truth` | auto | publish exact armor-panel poses on `/sim/armor_truth`. auto: on when `vision_msgs` is installed |
+| `truth_eval` | auto | measure the aim solution against that truth (`/aim/truth_error` and a log summary). auto: on with `armor_truth` and the aim stack |
 
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in
@@ -133,9 +138,25 @@ What assumes the gimbal moves, and what happens in fixed mode:
 
 ## Gazebo camera (optional)
 
-`camera_mode:=gazebo` (fixed mode only) adds a Gazebo camera at `camera_pose` with the
-`camera_intrinsics` block, bridged to the real camera's topics `/image_raw` and `/camera_info` (frame
-`camera_optical_frame`), with static TF `odom -> aim_camera_link -> camera_optical_frame`. Nothing
+`detection_source:=rendered` (or the older `camera_mode:=gazebo`; fixed mode only) adds a Gazebo camera
+at `camera_pose` with the `camera_intrinsics` block, bridged to the real camera's topics `/image_raw`
+and `/camera_info` (frame `camera_optical_frame`), with static TF
+`odom -> aim_camera_link -> camera_optical_frame`.
+
+**One calibration.** `config/camera.yaml` is the only place the lens is written down. The image size,
+the `horizontal_fov` and the explicit `<lens><intrinsics>` of the generated SDF all come from that one
+block, so the `K` matrix in `/camera_info` cannot drift from the rendered resolution.
+`test/test_camera_calibration.py` checks that on the generated SDF (no Gazebo), and
+`scripts/check_camera_info.py` checks the live topics against the same file:
+
+```bash
+ros2 run sentry_autoaim_sim check_camera_info.py       # while a rendered run is up
+```
+
+The calibration source is recorded in the header of `config/camera.yaml`: CV_Detection's solver FOVs
+(79.2 deg x 63.78 deg) as a 640 x 480 image with square pixels. It is not yet the Basler's measured
+calibration. The Sentry's own operator-view camera in `sentry_sim` is a **different** camera (68.8 deg)
+and is not the solver's; see that package's README. Nothing
 subscribes; the detector is not wired in. The near clip plane is 0.35 m because the Sentry model's camera
 mount (`pitch_to_camera`, 0.05 m ahead of the pitch axis) is surrounded by CAD gimbal parts: the optical
 axis is clear, but 47% of the image hits gimbal parts within 0.166 m. `scripts/save_camera_frame.py` saves a frame and finds both light bars.
@@ -145,6 +166,61 @@ axis is clear, but 47% of the image hits gimbal parts within 0.166 m. `scripts/s
 RViz (fixed frame `odom`): **yellow** camera -> true plate centre now; **cyan** the commanded aim; in
 tracking mode **white** the barrel. `/aim/error` (Vector3Stamped, degrees: x yaw, y pitch, z total) and
 `/aim/hit` (Bool) are published per scored solution; `/aim/plate_visible` per detector tick.
+
+## Armor ground truth
+
+Gazebo knows exactly where every armor panel is, so the simulation publishes it instead of making every
+tool reconstruct it:
+
+```bash
+ros2 topic echo /sim/armor_truth --once        # ROS_DOMAIN_ID=42
+```
+
+`armor_truth_publisher.py` turns the plate pose Gazebo publishes (`/aim_target/plate_pose`, 200 Hz, from
+the `OdometryPublisher` in the per-colour plate copy) into **`vision_msgs/msg/Detection3DArray`**, one
+`Detection3D` per panel:
+
+| Field | Meaning |
+|---|---|
+| `header.stamp` | simulation time of the pose (never a wall clock) |
+| `header.frame_id` | the simulation world frame, published as `odom` |
+| `detections[i].id` | `<robot>/armor_<index>`, stable and unique, e.g. `aim_target/armor_0` |
+| `detections[i].results[0].hypothesis` | `class_id` `<team>:<armor_number>`, `score` 1.0 (it is ground truth) |
+| `detections[i].bbox.center` | the panel pose: CV_Detection's plate frame (x right, y down, +z into the robot, origin at the front face centre) |
+| `detections[i].bbox.size` | plate body width, height and thickness, read from `armor_plate/model.sdf` |
+
+It is an array of identified panels, so more panels or more robots add entries and never fields or
+topics. The simulated target carries **one** panel today, so the array has one entry; nothing invents
+panels the simulator does not have.
+
+Chassis, turret, camera and LiDAR poses are already exact: Gazebo publishes TF for every link and
+`/robot/odometry` is ground truth, so the truth channel only adds what TF does not carry.
+
+`vision_msgs` is a run-time dependency (`sudo apt install ros-$ROS_DISTRO-vision-msgs`; the Docker
+image has it). Without it the launch logs a warning and leaves the truth nodes out, and everything else
+runs exactly as before.
+
+## Aim error against ground truth
+
+`aim_truth_eval.py` compares the **production** aim solution with the published truth and answers in
+units you can act on. It complements `aim_metrics.py`, which still writes the per-run CSV and the
+summary row:
+
+| Metric | Meaning |
+|---|---|
+| angular error | angle between the line the solver aimed along and the direction to the true panel centre at t* (solution stamp + `prediction_horizon_s`), the same convention the scorer uses |
+| miss distance | where that line crosses the panel plane, measured from the panel centre, in metres. "0.4 deg" becomes "2.1 cm at 3 m", against a 140 x 125 mm plate |
+| range error | `solution.range` minus the true distance: how well the solver knows how far the target is |
+| panel selection | `solution.selected_slot` (the plate slot CV_Detection's robot-state estimator chose) next to the truth panel the aim line points at, and the panel facing the camera most squarely |
+
+Gravity compensation is removed before the comparison, so the error is the aiming error and not the
+intended ballistic lift. Live numbers are on `/aim/truth_error` (`geometry_msgs/Vector3Stamped`: x
+angular error deg, y miss distance m, z range error m), with a running line in the log every 5 s and one
+`TRUTH EVAL SUMMARY` line at the end.
+
+> With one simulated panel and a four-slot estimator model, `selected_slot` and the truth panel index
+> are not the same index space. Both are reported, neither is judged; the check becomes meaningful when
+> the target gains panels.
 
 ## Scores
 

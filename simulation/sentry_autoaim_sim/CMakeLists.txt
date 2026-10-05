@@ -16,6 +16,9 @@ install(PROGRAMS
   scripts/gt_armor_detector.py
   scripts/typec_gimbal_emulator.py
   scripts/aim_metrics.py
+  scripts/armor_truth_publisher.py
+  scripts/aim_truth_eval.py
+  scripts/check_camera_info.py
   scripts/check_plate_frame.py
   scripts/check_gt_detections.py
   scripts/measure_target_speed.py
@@ -26,6 +29,11 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_geometry test/test_geometry.py TIMEOUT 60)
   ament_add_pytest_test(test_typec_fixture test/test_typec_fixture.py TIMEOUT 120)
+  # No Gazebo and no ROS graph: the ground-truth maths, the launch component rules and the camera
+  # calibration are all checked from the model and config files.
+  ament_add_pytest_test(test_truth test/test_truth.py TIMEOUT 60)
+  ament_add_pytest_test(test_components test/test_components.py TIMEOUT 60)
+  ament_add_pytest_test(test_camera_calibration test/test_camera_calibration.py TIMEOUT 60)
 endif()
 
 ament_package()
