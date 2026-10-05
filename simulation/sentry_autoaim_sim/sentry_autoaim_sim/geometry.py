@@ -170,10 +170,12 @@ class Trajectory:
       strafe    lateral sinusoid: amplitude `amplitude`, frequency `frequency` Hz
       circle    circle of radius `amplitude` through the start point, `frequency` revolutions/s
       spin      static centre, spinning at `spin_rate` (the spinning top)
+      keyboard  starts like static; aim_target_driver.py then moves it from velocity commands
+                (KeyboardTarget, /aim_target/cmd_vel)
     `spin_rate` (rad/s) adds body rotation to any kind.
     """
 
-    KINDS = ('static', 'constant', 'strafe', 'circle', 'spin')
+    KINDS = ('static', 'constant', 'strafe', 'circle', 'spin', 'keyboard')
 
     def __init__(self, kind, origin_x, origin_y, heading, distance=3.0, z=0.35, speed=1.0,
                  amplitude=1.0, frequency=0.5, spin_rate=0.0, yaw0=None):
@@ -398,6 +400,56 @@ def point_box_distance(box, point):
     local = box.rotation.T @ (point - box.center)
     outside = np.maximum(np.abs(local) - box.half, 0.0)
     return float(np.linalg.norm(outside))
+
+
+def field_bounds(boxes, margin):
+    """(x_min, x_max, y_min, y_max) of the arena's collision boxes (axis-aligned hull), shrunk by margin."""
+    if not boxes:
+        raise ValueError('no collision boxes')
+    corners = np.array([box.center + box.rotation @ (box.half * (2 * np.array(index) - 1))
+                        for box in boxes for index in np.ndindex(2, 2, 2)])
+    return (float(corners[:, 0].min() + margin), float(corners[:, 0].max() - margin),
+            float(corners[:, 1].min() + margin), float(corners[:, 1].max() - margin))
+
+
+class KeyboardTarget:
+    """Target pose driven by velocity commands (trajectory:=keyboard).
+
+    Commands are geometry_msgs/Twist in the target body frame: linear.x along the direction the plate
+    faces, linear.y to its left, angular.z counter-clockwise. A command holds for `timeout` seconds,
+    then the target stops (teleop_twist_keyboard repeats while a key is held). The centre stays inside
+    `bounds` (x_min, x_max, y_min, y_max), if given.
+    """
+
+    def __init__(self, x, y, yaw, bounds=None, timeout=0.5):
+        self.x, self.y, self.yaw = x, y, yaw
+        self.bounds = bounds
+        self.timeout = timeout
+        self.velocity = (0.0, 0.0, 0.0)
+        self.command_time = None
+        self.time = None
+
+    def command(self, t, vx, vy, wz):
+        self.velocity = (vx, vy, wz)
+        self.command_time = t
+
+    def step(self, t):
+        """Advance to time t; returns (x, y, yaw)."""
+        if self.time is not None and t > self.time:
+            dt = t - self.time
+            vx, vy, wz = self.velocity
+            if self.command_time is None or t - self.command_time > self.timeout:
+                vx = vy = wz = 0.0
+            c, s = math.cos(self.yaw), math.sin(self.yaw)
+            self.x += (c * vx - s * vy) * dt
+            self.y += (s * vx + c * vy) * dt
+            self.yaw += wz * dt
+            if self.bounds is not None:
+                x_min, x_max, y_min, y_max = self.bounds
+                self.x = min(max(self.x, x_min), x_max)
+                self.y = min(max(self.y, y_min), y_max)
+        self.time = t
+        return self.x, self.y, self.yaw
 
 
 def trajectory_envelope(trajectory, duration, boxes, body_radius, keypoints_at=None, camera=None,

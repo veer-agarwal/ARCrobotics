@@ -42,13 +42,23 @@ Needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed natively, and CV_Detect
 ./scripts/run-autoaim.sh run headless:=true duration_s:=20      # one scored run, then exit
 ./scripts/run-autoaim.sh sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
 ./scripts/run-autoaim.sh drive      # second terminal, during a gimbal_mode:=tracking run
+./scripts/run-autoaim.sh run trajectory:=keyboard               # the target waits for the keyboard
+./scripts/run-autoaim.sh drive-target                           # second terminal: drive the target
 ```
 
 `drive` runs `teleop_twist_keyboard` on `/cmd_vel` (needs `ros-humble-teleop-twist-keyboard`) to
 move the Sentry while the gimbal emulation keeps aiming; `i`/`,` forward/back, `J`/`L` strafe,
 `j`/`l` turn, `k` stop. It refuses a `gimbal_mode:=fixed` run, where the camera is the fixed
-`camera_pose` and would not follow the robot. The target always follows its trajectory and cannot be
-driven.
+`camera_pose` and would not follow the robot.
+
+`drive-target` drives the target the same way during a `trajectory:=keyboard` run, in either gimbal
+mode: teleop on `/aim_target/cmd_vel`, read by `aim_target_driver.py`. `i`/`,` move it along the
+direction its plate faces (towards / away from the Sentry at the start), `J`/`L` sideways, `j`/`l`
+turn it (the plate leaves the camera's view past 75 deg), `k` stops it, and it stops on its own 0.5 s
+after the last key. Speeds are teleop's (`q`/`z` to change; `target_speed_scale` does not apply).
+Commands before the run starts (`start_delay_s`) are ignored. The target's centre stays 0.6 m
+inside the arena's outer walls; it has no collisions, so it passes through inner walls and blocks.
+Runs are scored like any other (`trajectory` = `keyboard` in the summary).
 
 Everything runs on ROS domain 42, separate from the robot's vision stack (domain 37).
 
@@ -57,7 +67,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | Argument | Default | Meaning |
 |---|---|---|
 | `gimbal_mode` | fixed | `fixed` (camera does not move; tracker/predictor only) or `tracking` (gimbal emulation) |
-| `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top) |
+| `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top), `keyboard` (starts like `static`, then `drive-target`) |
 | `team` | red | `red` or `blue`: the Sentry's side; the target's light bars take the enemy colour |
 | `camera_standoff` | -2.0 | world x of the Sentry camera on the red side (mirrored for blue). From the Red Starting Zone (`-5.2`) the field walls hide the capture point |
 | `plate_height` | 0.192 | world z of the target plate centre (0.18 m above the 0.012 m floor top; the Sentry's armor band is 0.11-0.25 m) |
