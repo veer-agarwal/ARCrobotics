@@ -320,6 +320,31 @@ Use these instead of systemd for a short foreground test:
 Press `Ctrl+C` to stop a foreground mode. `--camera` enables a short high-load
 RGB mapping diagnostic; do not use it for the mapping-quality run.
 
+## Windows (WSL)
+
+PC convenience only: on Linux and the Jetson, run `scripts/run-sim.sh` and
+`scripts/run-autoaim.sh` directly.
+
+Double-click a launcher in `scripts\windows\` (or copy it to the desktop; it
+does not depend on its own location):
+
+| Launcher | Runs in WSL | With no arguments |
+|---|---|---|
+| `run-odin1-sim.bat` | `scripts/run-sim.sh` | `sim` |
+| `run-autoaim.bat` | `scripts/run-autoaim.sh` | `run trajectory:=strafe` |
+
+Arguments pass through from a Command Prompt, for example
+`run-odin1-sim.bat world:=test_arena` or `run-autoaim.bat sweep latency_s 0 0.05 -- trajectory:=constant`;
+launch arguments alone mean `sim` / `run`. Each launcher uses the first running
+WSL distribution, else the default one, else `Ubuntu-22.04`, and pauses on an
+error so the message stays visible.
+
+The clone is expected at `~/arc/controls_odin1_nav` inside WSL. Only if it is
+elsewhere, set the Windows environment variable `SENTRY_REPO` (or edit its
+default at the top of the `.bat`) to the WSL path, for example `~/src/controls_odin1_nav`.
+Opened from `\\wsl.localhost\...`, cmd prints "UNC paths are not supported";
+that warning is harmless.
+
 ## More information
 
 - [Deployment profile fields](docs/integration/DEPLOYMENT_PROFILE.md)
