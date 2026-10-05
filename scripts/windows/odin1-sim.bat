@@ -1,11 +1,15 @@
 @echo off
-rem Run the Sentry + Odin1 Gazebo simulation (scripts/run-sim.sh) in WSL.
+rem Start the Sentry + Odin1 Gazebo simulation (Docker, scripts/run-sim.sh) in WSL, with a drive window.
 rem PC convenience only: on Linux or a Jetson, run scripts/run-sim.sh directly.
 rem
-rem   run-odin1-sim.bat                      = run-sim.sh sim
-rem   run-odin1-sim.bat world:=test_arena    = run-sim.sh sim world:=test_arena (launch arguments)
-rem   run-odin1-sim.bat build                any run-sim.sh command (image, build, test, sim, teleop,
-rem                                          drive, pitch, check, check-interfaces, shell) passes through
+rem   odin1-sim.bat                       = run-sim.sh sim, then run-sim.sh drive in a second window
+rem   odin1-sim.bat world:=test_arena     = run-sim.sh sim world:=test_arena (launch arguments)
+rem   odin1-sim.bat build                 any run-sim.sh command (image, build, test, sim, teleop, drive,
+rem                                       pitch, check, check-interfaces, shell) passes through
+rem
+rem When the simulation is up, a second window opens and drives the Sentry (W/S A/D Q/E, Shift boost,
+rem Space stop, C chase/free camera). Closing that window ends only the driver; when the simulation
+rem ends, the drive window closes. scripts/windows/with-drive-window.sh does both.
 rem
 rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or edit the default below,
 rem only if the clone is not at ~/arc/controls_odin1_nav. SENTRY_DRYRUN=1 prints the directory and the
@@ -29,7 +33,7 @@ set "RUN=exec"
 if "%SENTRY_DRYRUN%"=="1" set "RUN=pwd && printf {%%s}"
 echo WSL distro [%DISTRO%], repository %SENTRY_REPO%
 rem bash gets the repository as $0 and the arguments as "$@"; a leading ~ is the WSL home directory.
-wsl.exe -d %DISTRO% -e bash -lc "cd -- \"${0/#\~/$HOME}\" && %RUN% ./scripts/run-sim.sh \"$@\"" "%SENTRY_REPO%" %CMD% %* %DEFAULT%
+wsl.exe -d %DISTRO% -e bash -lc "cd -- \"${0/#\~/$HOME}\" && %RUN% ./scripts/windows/with-drive-window.sh odin1 \"$@\"" "%SENTRY_REPO%" %CMD% %* %DEFAULT%
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
     echo.

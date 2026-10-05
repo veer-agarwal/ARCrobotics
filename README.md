@@ -344,18 +344,23 @@ PC convenience only: on Linux and the Jetson, run `scripts/run-sim.sh` and
 Double-click a launcher in `scripts\windows\` (or copy it to the desktop; it
 does not depend on its own location):
 
-| Launcher | Runs in WSL | With no arguments |
-|---|---|---|
-| `run-odin1-sim.bat` | `scripts/run-sim.sh` | `sim` |
-| `run-autoaim.bat` | `scripts/run-autoaim.sh` | `run trajectory:=strafe` |
-| `run-odin1-drive.bat` | `scripts/run-sim.sh drive` | keyboard teleop for a running `run-odin1-sim.bat` |
-| `run-autoaim-drive.bat` | `scripts/run-autoaim.sh drive` | keyboard teleop for a running `gimbal_mode:=tracking` auto-aim run |
+| Launcher | Starts in WSL | With no arguments | Drive window |
+|---|---|---|---|
+| `odin1-sim.bat` | `scripts/run-sim.sh` (Docker) | `sim` | `run-sim.sh drive`, once the container is up and `/clock`, `/robot/odometry` and `/odin1/cloud_raw` publish |
+| `autoaim-sim.bat` | `scripts/run-autoaim.sh` (native) | `run trajectory:=strafe gimbal_mode:=tracking` | `run-autoaim.sh drive` once the aim stack is up; `drive-target` for `trajectory:=keyboard`; none for `gimbal_mode:=fixed` (not drivable) |
+
+The drive window takes the WASD keys (W/S forward/back, A/D strafe, Q/E rotate,
+Shift boost, Space stop, `+`/`-` speed, C chase/free camera). Closing it ends
+only the driver; when the simulation ends or its window is closed, the drive
+window closes too.
 
 Arguments pass through from a Command Prompt, for example
-`run-odin1-sim.bat world:=test_arena` or `run-autoaim.bat sweep latency_s 0 0.05 -- trajectory:=constant`;
-launch arguments alone mean `sim` / `run`. Each launcher uses the first running
-WSL distribution, else the default one, else `Ubuntu-22.04`, and pauses on an
-error so the message stays visible.
+`odin1-sim.bat world:=test_arena` or `autoaim-sim.bat sweep latency_s 0 0.05 -- trajectory:=constant`;
+launch arguments alone mean `sim` / `run`, and only those open a drive window.
+Each launcher uses the first running WSL distribution, else the default one,
+else `Ubuntu-22.04`, and pauses when the simulation exits with an error so the
+message stays visible. `scripts/windows/with-drive-window.sh` does the waiting
+and the second window.
 
 The clone is expected at `~/arc/controls_odin1_nav` inside WSL. Only if it is
 elsewhere, set the Windows environment variable `SENTRY_REPO` (or edit its
