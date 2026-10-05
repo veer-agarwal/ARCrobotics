@@ -23,6 +23,24 @@ Arguments (defaults in brackets):
          camera_intrinsics block, bridged to /image_raw and /camera_info (frame camera_optical_frame), with
          static TF odom -> aim_camera_link -> camera_optical_frame. Not wired to a detector.
   world [arc_arena]  headless [false]  rviz [true]
+  standalone [true]  false: a master launch owns the Gazebo world, the robot spawn,
+         robot_state_publisher, /clock and RViz; this run starts only its own parts and passes
+         standalone:=false to sentry_sim's sim.launch.py. Nothing spawns the Sentry then, so the
+         caller must.
+  enable_autoaim [true]  false: the scene only (Gazebo, the target and its driver, the bridge, the
+         armor ground truth). No ground-truth detector, no CV_Detection nodes, no gimbal emulator and
+         no scoring, so the gimbal does not move and the run needs no CV_Detection build.
+  detection_source [ideal] | rendered   where detections come from. ideal: the ground-truth detector
+         (gt_armor_detector.py), as before. rendered: also spawn the Gazebo camera at camera_pose with
+         its CameraInfo (the same thing camera_mode:=gazebo does), for developing a rendered-image
+         detector; detections still come from the ground-truth detector until one exists.
+  armor_truth [auto]  publish exact armor-panel poses on /sim/armor_truth
+         (vision_msgs/Detection3DArray, one entry per panel, simulation time). auto: on when
+         ros-$ROS_DISTRO-vision-msgs is installed, off with a warning when it is not.
+  truth_eval [auto]  measure the production aim solution against that truth: angular error, miss
+         distance in metres at the plate plane, range error, which panel was selected
+         (/aim/truth_error, and a summary in the log). auto: on with armor_truth and the aim stack.
+         It complements aim_metrics.py, which still writes the CSVs and the summary row.
   lite [auto]  lighter rendering for WSL2 (sentry_sim sim.launch.py lite; auto: GAZEBO_LITE=1); also skips RViz
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
@@ -67,7 +85,9 @@ from launch_ros.actions import Node
 
 import numpy as np
 
+from sentry_autoaim_sim import components
 from sentry_autoaim_sim import geometry as g
+from sentry_autoaim_sim import truth as truth_module
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.geometry import Trajectory
 from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME, PLATE_FACE_X, camera_sdf,
@@ -101,6 +121,8 @@ CAPTURE_POINT = (0.0, 0.0)
 
 ARGUMENTS = {
     'gimbal_mode': 'fixed', 'camera_mode': 'none', 'world': 'arc_arena', 'headless': 'false', 'rviz': 'true', 'lite': 'auto', 'team': 'red', 'camera_standoff': '-2.0',
+    'standalone': 'true', 'enable_autoaim': 'true', 'detection_source': 'ideal', 'armor_truth': 'auto',
+    'truth_eval': 'auto',
     'camera_pose': '', 'target_offset_x': '0.0', 'target_offset_y': '0.0',
     'plate_height': '0.192', 'trajectory': 'static', 'speed': '1.0', 'target_speed_scale': '0.5',
     'amplitude': '', 'frequency': '', 'spin_rate': '', 'start_delay_s': '3.0',
@@ -118,6 +140,19 @@ def _world_name(world_path):
 
 
 CV_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
+# The number painted on the target's plate. The ground-truth detector reports it in its detections and
+# the ground-truth publisher puts it in the panel's class_id, so both read it from here.
+TARGET_ARMOR_NUMBER = 3
+
+
+def _has_vision_msgs():
+    """True when vision_msgs is installed, which the armor ground-truth array needs. A host without it
+    runs exactly as before: armor_truth:=auto then resolves to false with a warning."""
+    try:
+        import vision_msgs.msg  # noqa: F401
+    except ImportError:
+        return False
+    return True
 
 
 def _parse_value(text):
@@ -171,12 +206,21 @@ def launch_setup(context):
     a = {name: LaunchConfiguration(name).perform(context) for name in ARGUMENTS}
     share = get_package_share_directory('sentry_autoaim_sim')
     sim_share = get_package_share_directory('sentry_sim')
-    headless = a['headless'].lower() in ('true', '1', 'yes')
-    aim_params = a['aim_params'] or os.path.join(
-        get_package_share_directory('yolo_cpp'), 'config', 'aim_params.yaml')
-    if not os.path.isfile(aim_params):
-        raise RuntimeError(f'aim_params file not found: {aim_params}. Build CV_Detection (branch '
-                           'gazebo-sim-CV) in this workspace, or pass aim_params:=<file>.')
+    # Which parts this run starts (sentry_autoaim_sim/components.py).
+    flags = components.resolve(
+        standalone=a['standalone'], rviz=a['rviz'], headless=a['headless'], lite=a['lite'],
+        enable_autoaim=a['enable_autoaim'], detection_source=a['detection_source'],
+        camera_mode=a['camera_mode'], armor_truth=a['armor_truth'], truth_eval=a['truth_eval'],
+        lite_env=os.environ.get('GAZEBO_LITE', '') == '1', vision_msgs_available=_has_vision_msgs())
+    aim_stack = flags['aim_stack']
+    # The parameters under test live in CV_Detection, so only a run with the aim stack needs it built.
+    aim_params = ''
+    if aim_stack:
+        aim_params = a['aim_params'] or os.path.join(
+            get_package_share_directory('yolo_cpp'), 'config', 'aim_params.yaml')
+        if not os.path.isfile(aim_params):
+            raise RuntimeError(f'aim_params file not found: {aim_params}. Build CV_Detection (branch '
+                               'gazebo-sim-CV) in this workspace, or pass aim_params:=<file>.')
     if a['firmware_variant'] not in ('accel_limited', 'rate_limited'):
         raise RuntimeError('firmware_variant must be accel_limited or rate_limited')
     sim = {'use_sim_time': True}
@@ -188,9 +232,11 @@ def launch_setup(context):
     solver_set = overrides['aim_solver_node']
     if fixed and 'compensate_gravity' not in solver_set:
         solver_set['compensate_gravity'] = False   # straight-line scoring in fixed mode; launch-level only
-    with open(aim_params, encoding='utf-8') as f:
-        yaml_gravity = (yaml.safe_load(f) or {}).get('aim_solver_node', {}).get('ros__parameters', {}).get(
-            'compensate_gravity', True)
+    yaml_gravity = True
+    if aim_params:
+        with open(aim_params, encoding='utf-8') as f:
+            yaml_gravity = (yaml.safe_load(f) or {}).get('aim_solver_node', {}).get('ros__parameters', {}).get(
+                'compensate_gravity', True)
     gravity_comp = bool(solver_set.get('compensate_gravity', yaml_gravity))
 
     # Team: red looks along +X from the red side, blue along -X from the blue side; the camera is
@@ -240,6 +286,7 @@ def launch_setup(context):
                 'yaw': f'{sentry_yaw:.6f}',
                 'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'true', 'lite': a['lite'],
                 'with_camera': 'false', 'gz_resource_path': model_root,
+                'standalone': 'true' if flags['sim_standalone'] else 'false',
             }.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
              parameters=[{'config_file': os.path.join(share, 'config', 'autoaim_bridge.yaml')}, sim]),
@@ -282,9 +329,10 @@ def launch_setup(context):
     camera_mode = a['camera_mode'].lower()
     if camera_mode not in ('none', 'gazebo'):
         raise RuntimeError('camera_mode must be none or gazebo')
-    if camera_mode == 'gazebo':
+    if flags['camera_gazebo']:
         if not fixed:
-            raise RuntimeError('camera_mode:=gazebo needs gimbal_mode:=fixed (the camera sits at camera_pose)')
+            raise RuntimeError('a rendered camera needs gimbal_mode:=fixed (it sits at camera_pose): '
+                               'camera_mode:=gazebo / detection_source:=rendered')
         intrinsics, _, _ = load_camera_config(os.path.join(share, 'config', 'camera.yaml'))
         cam_x, cam_y, cam_z, cam_yaw = (float(v) for v in camera_pose.split())
         camera_file = os.path.join(model_root, 'aim_camera.sdf')
@@ -304,43 +352,66 @@ def launch_setup(context):
         ]
     actions += [wait, RegisterEventHandler(OnProcessExit(target_action=wait, on_exit=spawns))]
 
-    actions += [
+    actions.append(
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
              output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s']),
-                                                       'keyboard_bounds': keyboard_bounds}, sim]),
-        Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
-             output='screen', parameters=[{
-                 'camera_source': 'fixed' if fixed else 'gimbal', 'camera_pose': camera_pose,
-                 'world_sdf': world_path,
-                 'rate': float(a['detector_rate']),
-                 'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
-                 'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
-        # The real auto-aim nodes from CV_Detection, unchanged, with the parameters under test.
-    ] + [Node(package='yolo_cpp', executable=node, name=node, output='screen',
-              parameters=[aim_params, overrides[node], sim]) for node in CV_NODES]
-    typec = [os.path.join(share, 'config', 'typec_sentry.yaml')]
-    if a['firmware_variant'] == 'rate_limited':
-        typec.append(os.path.join(share, 'config', 'typec_sentry_main.yaml'))
-    actions.append(Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
-                        name='typec_gimbal_emulator', output='screen',
-                        parameters=typec + [{'plant_tau_s': float(a['plant_tau_s']), 'mode': gimbal_mode,
-                                             'camera_pose': camera_pose}, sim]))
-    metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
-                   output='screen', parameters=[{
-                       'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
-                       'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
-                       'target_speed_scale': speed_scale,
-                       'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
-                       'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
-    actions.append(metrics)
-    if float(a['duration_s']) > 0:
-        actions.append(RegisterEventHandler(OnProcessExit(target_action=metrics, on_exit=[
-            LogInfo(msg='run finished; shutting down'), EmitEvent(event=Shutdown(reason='run finished'))])))
-    lite_arg = a['lite'].strip().lower()
-    lite = os.environ.get('GAZEBO_LITE', '') == '1' if lite_arg in ('auto', '') else lite_arg in ('true', '1', 'yes')
-    if a['rviz'].lower() in ('true', '1', 'yes') and not headless and not lite:
+                                                       'keyboard_bounds': keyboard_bounds}, sim]))
+    # Exact armor-panel poses straight from Gazebo, for validators, plots and tests. Independent of the
+    # aim stack: the scene alone (enable_autoaim:=false) still publishes truth.
+    if flags['armor_truth']:
+        actions.append(Node(package='sentry_autoaim_sim', executable='armor_truth_publisher.py',
+                            name='armor_truth_publisher', output='screen',
+                            parameters=[{'team': enemy, 'world_frame': 'odom',
+                                         'armor_number': TARGET_ARMOR_NUMBER}, sim]))
+    if aim_stack:
+        actions += [
+            Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
+                 output='screen', parameters=[{
+                     'camera_source': 'fixed' if fixed else 'gimbal', 'camera_pose': camera_pose,
+                     'world_sdf': world_path, 'armor_number': TARGET_ARMOR_NUMBER,
+                     'rate': float(a['detector_rate']),
+                     'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
+                     'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
+            # The real auto-aim nodes from CV_Detection, unchanged, with the parameters under test.
+        ] + [Node(package='yolo_cpp', executable=node, name=node, output='screen',
+                  parameters=[aim_params, overrides[node], sim]) for node in CV_NODES]
+        typec = [os.path.join(share, 'config', 'typec_sentry.yaml')]
+        if a['firmware_variant'] == 'rate_limited':
+            typec.append(os.path.join(share, 'config', 'typec_sentry_main.yaml'))
+        actions.append(Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
+                            name='typec_gimbal_emulator', output='screen',
+                            parameters=typec + [{'plant_tau_s': float(a['plant_tau_s']), 'mode': gimbal_mode,
+                                                 'camera_pose': camera_pose}, sim]))
+        metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
+                       output='screen', parameters=[{
+                           'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
+                           'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
+                           'target_speed_scale': speed_scale,
+                           'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
+                           'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
+        actions.append(metrics)
+        # The same solution measured against the published armor truth, in degrees and in metres.
+        if flags['truth_eval']:
+            actions.append(Node(package='sentry_autoaim_sim', executable='aim_truth_eval.py',
+                                name='aim_truth_eval', output='screen',
+                                parameters=[{'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose,
+                                             'gravity_comp': gravity_comp}, sim]))
+        if float(a['duration_s']) > 0:
+            actions.append(RegisterEventHandler(OnProcessExit(target_action=metrics, on_exit=[
+                LogInfo(msg='run finished; shutting down'), EmitEvent(event=Shutdown(reason='run finished'))])))
+    else:
+        actions.append(LogInfo(msg='enable_autoaim:=false: scene only. No ground-truth detector, no '
+                                   'CV_Detection nodes, no gimbal emulator and no scoring, so the gimbal '
+                                   'does not move and no run CSV is written.'))
+    if flags['rviz']:
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
                             arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
+    for warning in flags['warnings']:
+        actions.append(LogInfo(msg='WARNING: autoaim: ' + warning))
+    actions.append(LogInfo(msg=f"autoaim: standalone={flags['sim_standalone']} aim_stack={aim_stack} "
+                               f"detection_source={flags['detection_source']} "
+                               f"armor_truth={flags['armor_truth']} ({truth_module.PANEL_TRUTH_TOPIC}) "
+                               f"truth_eval={flags['truth_eval']}"))
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
     actions.append(LogInfo(msg=f'autoaim: gimbal_mode {gimbal_mode}, gravity_comp {int(gravity_comp)}, '
                                f'camera_pose {camera_pose}'))

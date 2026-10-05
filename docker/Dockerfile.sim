@@ -147,6 +147,7 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         libopencv-dev \
         python3-opencv \
+        ros-humble-vision-msgs \
     && rm -rf /var/lib/apt/lists/*
 
 USER ${USERNAME}

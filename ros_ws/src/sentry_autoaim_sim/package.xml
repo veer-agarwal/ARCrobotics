@@ -19,6 +19,9 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
+  <!-- Detection3DArray carries the armor-panel ground truth (/sim/armor_truth). Optional at run time:
+       autoaim_sim.launch.py leaves the truth nodes out, with a warning, when it is not installed. -->
+  <exec_depend>vision_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>python3-numpy</exec_depend>

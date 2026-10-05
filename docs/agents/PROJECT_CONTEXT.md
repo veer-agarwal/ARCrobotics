@@ -140,6 +140,19 @@ path; robot movement remains unverified.
   with Docker (proposed ADR 0032). The container build uses
   `ros_ws/docker_autoaim`; results stay on the host in `~/sentry_autoaim_runs`.
   See [auto-aim simulation](../../ros_ws/src/sentry_autoaim_sim/README.md).
+- Simulation ground truth is published, not reconstructed. Gazebo's TF and
+  `/robot/odometry` are exact for every link, and proposed ADR 0033 adds
+  `/sim/armor_truth` (`vision_msgs/Detection3DArray`, one identified entry per
+  armor panel, simulation time) for the target's armor panels.
+  `aim_truth_eval.py` measures the production aim solution against it in
+  degrees and in metres; `aim_metrics.py` stays the scorer that writes the run
+  CSVs. The simulated target has one armor panel, so the array has one entry.
+- Both simulation stacks take `standalone:=false`, which gives up the shared,
+  one-per-machine pieces (Gazebo world and server, robot spawn,
+  `robot_state_publisher`, `/clock` in the bridge, RViz, chase camera,
+  `kill_stale`) so they can later run inside one master launch. No master launch
+  exists yet. The resolution rules are in `sentry_sim/components.py` and
+  `sentry_autoaim_sim/components.py`, which are unit-tested without Gazebo.
 - The run modes are mapping, saved-map localization, planner-only operation,
   standard navigation, offline map view, and odometry. Hardware modes can
   start local RViz.

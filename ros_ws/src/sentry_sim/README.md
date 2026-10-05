@@ -81,6 +81,10 @@ ros2 launch sentry_sim sim.launch.py with_odin1:=false                          
 ros2 launch sentry_sim sim.launch.py chase:=false                                  # normal Gazebo camera, no follow
 ros2 launch sentry_sim sim.launch.py with_camera:=false                            # no robot camera (saves GPU)
 ros2 launch sentry_sim sim.launch.py record:=true                                  # rosbag to ~/sentry_bags/<timestamp>
+ros2 launch sentry_sim sim.launch.py enable_lidar:=false enable_camera:=true        # same as with_odin1 / with_camera
+ros2 launch sentry_sim sim.launch.py physics_step:=0.002 real_time_factor:=2.0      # bigger step, twice real time
+ros2 launch sentry_sim sim.launch.py control_rate:=200                              # swerve_controller at 200 Hz
+ros2 launch sentry_sim sim.launch.py standalone:=false                              # no world/robot/RSP/RViz of its own
 ros2 run sentry_sim demo_drive.py                                                  # scripted drive for the video
 ros2 run sentry_sim diagnose.sh                                                    # if something looks broken
 ```
@@ -88,6 +92,31 @@ ros2 run sentry_sim diagnose.sh                                                 
 Lidar comes out on `/odin1/cloud_raw` (frame `lidar`), odom on `/robot/odometry`, drive commands go in on `/cmd_vel`. Frame names match `shanghai_sentry.yaml` in controls_odin1_nav.
 
 The Odin1 sensor is its own file, `urdf/odin1.urdf.xacro`, so you can change its specs or swap it out without touching the robot.
+
+Turning a sensor off (`with_odin1:=false`, `enable_lidar:=false`, `with_camera:=false`,
+`enable_camera:=false`) leaves it out of the robot description, so Gazebo never creates the sensor and
+nothing renders for it. `enable_lidar`, `enable_camera` and `enable_rviz` are aliases of `with_odin1`,
+`with_camera` and `rviz`: `auto` follows the older argument, an explicit value wins, and neither
+spelling carries its own default (`sentry_sim/components.py`).
+
+### Rates
+
+| Argument | What it changes |
+|---|---|
+| `physics_step` | the physics step in seconds (world default 0.001). A bigger step is cheaper and less accurate |
+| `real_time_factor` | how fast simulated time runs against the wall clock: 1.0 real time, 2.0 twice as fast, 0 as fast as the machine manages. Timestamps and sensor rates are in simulated time, so they do not change |
+| `control_rate` | how often `swerve_controller.py` turns `/cmd_vel` into module commands (100 Hz by default). Not physics |
+
+`physics_step` and `real_time_factor` are applied together through the world's `set_physics` service
+once Gazebo is up, so the value that was not asked for is sent as the world's own.
+
+### Running inside another launch
+
+`standalone:=false` says another launch owns the shared, one-per-machine pieces: the Gazebo world and
+server, the robot spawn, `robot_state_publisher`, `/clock` in the bridge, RViz, the chase camera and
+`kill_stale`. This run then starts only its own bridge, controller and odometry. Nothing spawns the
+robot in that mode, so the caller must. The sensors and the GUI are unchanged either way. There is no
+master launch in the tree yet; this prepares both simulation stacks for one.
 
 ## If it acts weird
 
