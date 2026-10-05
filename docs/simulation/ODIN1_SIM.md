@@ -171,6 +171,15 @@ Keep the simulation running. Run each command from a second **host** terminal.
    Use `W`/`S`, `Q`/`E`, and `A`/`D`. In RViz with fixed frame `odom`, the
    walls stay in place while the robot and the `lidar` axes move and turn.
 
+   Or use the standard ROS keyboard teleop, `teleop_twist_keyboard` on
+   `/cmd_vel` (rebuild an older image first with `./scripts/run-sim.sh image`):
+
+   ```bash
+   ./scripts/run-sim.sh drive
+   ```
+
+   `i`/`,` forward and back, `J`/`L` strafe, `j`/`l` turn, `k` stop.
+
 6. Check the required interfaces while stopped:
 
    ```bash

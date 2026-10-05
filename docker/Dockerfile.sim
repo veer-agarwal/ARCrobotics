@@ -60,6 +60,7 @@ RUN apt-get update \
         ros-humble-rqt-image-view \
         ros-humble-rviz2 \
         ros-humble-sensor-msgs-py \
+        ros-humble-teleop-twist-keyboard \
         ros-humble-tf2-tools \
         ros-humble-xacro \
     && rm -rf /var/lib/apt/lists/*

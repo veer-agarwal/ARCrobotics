@@ -6,6 +6,7 @@ rem   run-autoaim.bat                              = run-autoaim.sh run trajecto
 rem   run-autoaim.bat build                        = run-autoaim.sh build
 rem   run-autoaim.bat run trajectory:=circle       = run-autoaim.sh run trajectory:=circle
 rem   run-autoaim.bat sweep latency_s 0 0.05 -- trajectory:=constant
+rem   run-autoaim.bat drive                        = run-autoaim.sh drive (gimbal_mode:=tracking runs)
 rem   run-autoaim.bat trajectory:=spin             launch arguments alone mean "run"
 rem
 rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or edit the default below,
@@ -23,11 +24,11 @@ if not defined DISTRO set "DISTRO=Ubuntu-22.04"
 wsl.exe -d %DISTRO% -e true >nul 2>&1 || set "DISTRO=Ubuntu-22.04"
 
 rem No arguments: run the strafe trajectory. Launch arguments alone mean "run"; a run-autoaim.sh
-rem command (build, run, sweep) passes through unchanged.
+rem command (build, run, sweep, drive) passes through unchanged.
 set "CMD=run"
 set "DEFAULT="
 if "%~1"=="" set "DEFAULT=trajectory:=strafe"
-for %%C in (build run sweep -h --help) do if /i "%~1"=="%%C" set "CMD="
+for %%C in (build run sweep drive -h --help) do if /i "%~1"=="%%C" set "CMD="
 set "RUN=exec"
 if "%SENTRY_DRYRUN%"=="1" set "RUN=pwd && printf {%%s}"
 echo WSL distro [%DISTRO%], repository %SENTRY_REPO%

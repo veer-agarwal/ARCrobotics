@@ -10,6 +10,7 @@ Usage:
   ./scripts/run-sim.sh test
   ./scripts/run-sim.sh sim [LAUNCH_ARGUMENTS...]
   ./scripts/run-sim.sh teleop
+  ./scripts/run-sim.sh drive
   ./scripts/run-sim.sh pitch RADIANS
   ./scripts/run-sim.sh check [CHECK_ARGUMENTS...]
   ./scripts/run-sim.sh check-interfaces [--mode any|forward|sideways|turn|stopped]
@@ -23,6 +24,7 @@ Commands:
   sim     Start ros2 launch sentry_sim sim.launch.py with the given arguments,
           for example: world:=test_arena start:=custom x:=0 y:=0
   teleop  Drive the running Sentry from the keyboard (see sentry_sim README)
+  drive   Drive the running Sentry with teleop_twist_keyboard on /cmd_vel
   pitch   Command the gimbal pitch in radians (positive is nose down)
   check   Check the live Odin1 cloud (see check_odin1_cloud.py --help)
   check-interfaces  Passively validate Part 2 cloud and odometry
@@ -173,6 +175,16 @@ case "${command_name}" in
         require_running_sim
         "${docker_command[@]}" exec -it "${container_name}" bash -lc \
             "${workspace_setup} && ros2 run sentry_sim wasd_teleop.py"
+        ;;
+    drive)
+        # swerve_controller.py drives the chassis from /cmd_vel (geometry_msgs/Twist, body frame).
+        require_running_sim
+        "${docker_command[@]}" exec -it "${container_name}" bash -lc \
+            "${ros_setup} \
+            && if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then \
+                echo 'The sim image has no teleop_twist_keyboard. Rebuild it on the host: ./scripts/run-sim.sh image'; \
+                exit 1; fi \
+            && exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel"
         ;;
     pitch)
         if [[ $# -ne 1 || ! "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then

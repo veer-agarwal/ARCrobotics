@@ -5,7 +5,7 @@ rem
 rem   run-odin1-sim.bat                      = run-sim.sh sim
 rem   run-odin1-sim.bat world:=test_arena    = run-sim.sh sim world:=test_arena (launch arguments)
 rem   run-odin1-sim.bat build                any run-sim.sh command (image, build, test, sim, teleop,
-rem                                          pitch, check, check-interfaces, shell) passes through
+rem                                          drive, pitch, check, check-interfaces, shell) passes through
 rem
 rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or edit the default below,
 rem only if the clone is not at ~/arc/controls_odin1_nav. SENTRY_DRYRUN=1 prints the directory and the
@@ -24,7 +24,7 @@ wsl.exe -d %DISTRO% -e true >nul 2>&1 || set "DISTRO=Ubuntu-22.04"
 rem Launch arguments alone mean "sim"; a run-sim.sh command passes through unchanged.
 set "CMD=sim"
 set "DEFAULT="
-for %%C in (image build test sim teleop pitch check check-interfaces shell -h --help) do if /i "%~1"=="%%C" set "CMD="
+for %%C in (image build test sim teleop drive pitch check check-interfaces shell -h --help) do if /i "%~1"=="%%C" set "CMD="
 set "RUN=exec"
 if "%SENTRY_DRYRUN%"=="1" set "RUN=pwd && printf {%%s}"
 echo WSL distro [%DISTRO%], repository %SENTRY_REPO%

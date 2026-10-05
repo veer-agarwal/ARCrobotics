@@ -41,7 +41,14 @@ Needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed natively, and CV_Detect
 ./scripts/run-autoaim.sh run trajectory:=spin spin_rate:=6.0
 ./scripts/run-autoaim.sh run headless:=true duration_s:=20      # one scored run, then exit
 ./scripts/run-autoaim.sh sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
+./scripts/run-autoaim.sh drive      # second terminal, during a gimbal_mode:=tracking run
 ```
+
+`drive` runs `teleop_twist_keyboard` on `/cmd_vel` (needs `ros-humble-teleop-twist-keyboard`) to
+move the Sentry while the gimbal emulation keeps aiming; `i`/`,` forward/back, `J`/`L` strafe,
+`j`/`l` turn, `k` stop. It refuses a `gimbal_mode:=fixed` run, where the camera is the fixed
+`camera_pose` and would not follow the robot. The target always follows its trajectory and cannot be
+driven.
 
 Everything runs on ROS domain 42, separate from the robot's vision stack (domain 37).
 

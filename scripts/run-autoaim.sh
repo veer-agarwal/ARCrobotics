@@ -9,6 +9,9 @@
 #        one scored headless run per value. KEY is a launch argument (plant_tau_s, latency_s, ...) or a
 #        CV_Detection parameter as NODE.PARAM, e.g.
 #        sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
+#   ./scripts/run-autoaim.sh drive      drive the Sentry from the keyboard (teleop_twist_keyboard on
+#        /cmd_vel) while a gimbal_mode:=tracking run is up. The target follows its trajectory and is not
+#        driven; in fixed mode the camera is camera_pose, so driving the robot would not move it.
 #
 # The simulation runs CV_Detection's real tracker, processor and solver, so it builds CV_Detection's
 # cv_auto_aim_interfaces and yolo_cpp from a checkout of branch gazebo-sim-CV next to this repository
@@ -24,7 +27,7 @@ cv_dir="${CV_DETECTION_DIR:-${repo_root}/../CV_Detection}"
 source "${repo_root}/scripts/lib/targets.sh"
 targets_load
 
-usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u
@@ -59,6 +62,30 @@ launch() {
     ros2 launch sentry_autoaim_sim autoaim_sim.launch.py "$@"
 }
 
+drive() {
+    ros_source
+    export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
+    if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then
+        echo "teleop_twist_keyboard is missing: sudo apt install ros-${ROS_DISTRO}-teleop-twist-keyboard" >&2
+        exit 1
+    fi
+    local mode
+    mode="$(ros2 param get /typec_gimbal_emulator mode 2>/dev/null | sed -n 's/^String value is: //p' || true)"
+    if [[ -z "${mode}" ]]; then
+        echo "No auto-aim simulation is running on ROS domain ${ROS_DOMAIN_ID}." >&2
+        echo "Start one first: ./scripts/run-autoaim.sh run gimbal_mode:=tracking" >&2
+        exit 1
+    fi
+    if [[ "${mode}" != tracking ]]; then
+        echo "The running auto-aim simulation uses gimbal_mode:=${mode}: the camera is the fixed camera_pose," >&2
+        echo "so driving the Sentry would move the robot away from the camera being scored." >&2
+        echo "Restart it with: ./scripts/run-autoaim.sh run gimbal_mode:=tracking" >&2
+        exit 1
+    fi
+    # swerve_controller.py drives the chassis from /cmd_vel; the gimbal holds its world heading.
+    exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel
+}
+
 if [[ $# -lt 1 ]]; then
     usage
     exit 2
@@ -68,6 +95,7 @@ shift
 case "${command_name}" in
     build) build ;;
     run) launch "$@" ;;
+    drive) drive ;;
     sweep)
         key="${1:?sweep needs a parameter name}"
         shift

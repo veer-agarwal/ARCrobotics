@@ -348,6 +348,8 @@ does not depend on its own location):
 |---|---|---|
 | `run-odin1-sim.bat` | `scripts/run-sim.sh` | `sim` |
 | `run-autoaim.bat` | `scripts/run-autoaim.sh` | `run trajectory:=strafe` |
+| `run-odin1-drive.bat` | `scripts/run-sim.sh drive` | keyboard teleop for a running `run-odin1-sim.bat` |
+| `run-autoaim-drive.bat` | `scripts/run-autoaim.sh drive` | keyboard teleop for a running `gimbal_mode:=tracking` auto-aim run |
 
 Arguments pass through from a Command Prompt, for example
 `run-odin1-sim.bat world:=test_arena` or `run-autoaim.bat sweep latency_s 0 0.05 -- trajectory:=constant`;
