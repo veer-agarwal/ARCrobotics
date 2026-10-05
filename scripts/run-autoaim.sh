@@ -10,8 +10,10 @@
 #        CV_Detection parameter as NODE.PARAM, e.g.
 #        sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
 #   ./scripts/run-autoaim.sh drive      drive the Sentry from the keyboard (teleop_twist_keyboard on
-#        /cmd_vel) while a gimbal_mode:=tracking run is up. The target follows its trajectory and is not
-#        driven; in fixed mode the camera is camera_pose, so driving the robot would not move it.
+#        /cmd_vel) while a gimbal_mode:=tracking run is up (drive-target moves the target). In fixed
+#        mode the camera is camera_pose, so driving the robot would not move it.
+#   ./scripts/run-autoaim.sh drive-target   drive the target from the keyboard during a
+#        trajectory:=keyboard run (any gimbal_mode): teleop_twist_keyboard on /aim_target/cmd_vel.
 #
 # The simulation runs CV_Detection's real tracker, processor and solver, so it builds CV_Detection's
 # cv_auto_aim_interfaces and yolo_cpp from a checkout of branch gazebo-sim-CV next to this repository
@@ -27,7 +29,7 @@ cv_dir="${CV_DETECTION_DIR:-${repo_root}/../CV_Detection}"
 source "${repo_root}/scripts/lib/targets.sh"
 targets_load
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u
@@ -86,6 +88,31 @@ drive() {
     exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel
 }
 
+drive_target() {
+    ros_source
+    export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
+    if ! ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1; then
+        echo "teleop_twist_keyboard is missing: sudo apt install ros-${ROS_DISTRO}-teleop-twist-keyboard" >&2
+        exit 1
+    fi
+    local trajectory
+    trajectory="$(ros2 param get /aim_target_driver trajectory 2>/dev/null \
+        | sed -n 's/^String value is: //p' || true)"
+    if [[ -z "${trajectory}" ]]; then
+        echo "No auto-aim simulation is running on ROS domain ${ROS_DOMAIN_ID}." >&2
+        echo "Start one first: ./scripts/run-autoaim.sh run trajectory:=keyboard" >&2
+        exit 1
+    fi
+    if [[ "${trajectory}" != keyboard ]]; then
+        echo "The running auto-aim simulation moves the target along trajectory:=${trajectory}." >&2
+        echo "Restart it with: ./scripts/run-autoaim.sh run trajectory:=keyboard" >&2
+        exit 1
+    fi
+    # aim_target_driver.py integrates these in the target frame: i/, toward/away along the plate's facing,
+    # J/L sideways, j/l turn, k stop.
+    exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/aim_target/cmd_vel
+}
+
 if [[ $# -lt 1 ]]; then
     usage
     exit 2
@@ -96,6 +123,7 @@ case "${command_name}" in
     build) build ;;
     run) launch "$@" ;;
     drive) drive ;;
+    drive-target) drive_target ;;
     sweep)
         key="${1:?sweep needs a parameter name}"
         shift

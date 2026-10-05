@@ -126,3 +126,38 @@ def test_speed_scale_keeps_the_shape(kind):
     full, half = make(1.0), make(0.5)
     for t in np.linspace(0.0, 12.0, 61):
         assert np.allclose(full.state(t), half.state(2.0 * t), atol=1e-9)
+
+
+def test_keyboard_target_moves_in_its_own_frame_and_stops():
+    # Facing -x (towards a red Sentry): "forward" is world -x, "left" is world -y.
+    target = g.KeyboardTarget(0.0, 0.0, math.pi)
+    target.step(0.0)
+    target.command(0.0, 0.5, 0.0, 0.0)
+    for k in range(1, 41):
+        x, y, yaw = target.step(0.01 * k)
+    assert (x, y) == pytest.approx((-0.2, 0.0), abs=1e-9)
+    target.command(0.4, 0.0, 0.5, 1.0)
+    for k in range(41, 81):
+        x, y, yaw = target.step(0.01 * k)
+    assert yaw == pytest.approx(math.pi + 0.4)
+    assert y < -0.18 and x == pytest.approx(-0.2, abs=0.05)
+    # No command for longer than the timeout: the target holds still.
+    before = target.step(1.4)
+    assert target.step(3.0) == pytest.approx(before)
+
+
+def test_keyboard_target_stays_inside_the_bounds():
+    target = g.KeyboardTarget(0.0, 0.0, 0.0, bounds=(-1.0, 1.0, -0.5, 0.5))
+    target.step(0.0)
+    for t in np.arange(0.1, 10.0, 0.1):
+        target.command(t, 2.0, 2.0, 0.0)
+        x, y, _ = target.step(t)
+    assert (x, y) == pytest.approx((1.0, 0.5))
+
+
+def test_field_bounds_are_inside_the_arena_walls():
+    root = Path(__file__).resolve().parents[2] / 'sentry_sim' / 'worlds'
+    x_min, x_max, y_min, y_max = g.field_bounds(g.world_collision_boxes(str(root / 'arc_arena.sdf')), 0.6)
+    # The ARC 2026 field's perimeter walls are 0.169 m thick with inner faces at x = +-6.0, y = +-4.0.
+    assert (x_min, x_max, y_min, y_max) == pytest.approx((-5.569, 5.569, -3.569, 3.569))
+    assert x_max + math.hypot(0.2, 0.2) < 6.0 and y_max + math.hypot(0.2, 0.2) < 4.0

@@ -31,7 +31,8 @@ Arguments (defaults in brackets):
                   the metrics and the Gazebo camera. Lens and gate: config/camera.yaml.
   target_offset_x, target_offset_y [0 0]  world offset of the target's whole trajectory
   plate_height [0.192] world z of the target plate centre (0.18 m above the 0.012 m floor top)
-  trajectory [static] static | constant | strafe | circle | spin   (the target starts at the capture point)
+  trajectory [static] static | constant | strafe | circle | spin | keyboard   (the target starts at the capture
+         point; keyboard: then ./scripts/run-autoaim.sh drive-target moves it, inside the arena walls)
   speed [1.0] m/s (constant), amplitude [per trajectory, TRAJECTORY_DEFAULTS], frequency [per trajectory]
   Hz or rev/s, spin_rate [6 for spin, else 0] rad/s, start_delay_s [3.0]
   target_speed_scale [0.5] multiplies speed, spin_rate and frequency: same shapes, slower
@@ -86,7 +87,11 @@ TRAJECTORY_DEFAULTS = {
     'strafe': {'amplitude': 1.3, 'frequency': 0.5, 'spin_rate': 0.0},
     'circle': {'amplitude': 0.8, 'frequency': 0.25, 'spin_rate': 0.0},
     'spin': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 6.0},
+    'keyboard': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 0.0},
 }
+# trajectory:=keyboard keeps the target centre this far inside the arena's outer walls: wall thickness,
+# the chassis half-diagonal and 0.1 m.
+KEYBOARD_MARGIN_M = 0.6
 TARGET_BODY_RADIUS = math.hypot(0.20, 0.20)   # half-diagonal of the 0.40 m chassis box
 
 # Floor top of the ARC 2026 field (worlds/arc_arena.sdf header); the Sentry stands on it.
@@ -253,6 +258,7 @@ def launch_setup(context):
                                spin_rate=spin * speed_scale)
     envelope_traj.center0 = start.center0
     start = start.state(0.0)
+    keyboard_bounds = list(g.field_bounds(g.world_collision_boxes(world_path), KEYBOARD_MARGIN_M))
     envelope = _envelope(envelope_traj, world_path, camera_pose, os.path.join(share, 'config', 'camera.yaml'),
                          os.path.join(plate_source, 'model.sdf'))
     # Spawned by file NAME through Gazebo's create service. ros_gz_sim create (-string, and -file, which
@@ -299,7 +305,8 @@ def launch_setup(context):
 
     actions += [
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
-             output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s'])}, sim]),
+             output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s']),
+                                                       'keyboard_bounds': keyboard_bounds}, sim]),
         Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
              output='screen', parameters=[{
                  'camera_source': 'fixed' if fixed else 'gimbal', 'camera_pose': camera_pose,
@@ -337,6 +344,10 @@ def launch_setup(context):
     actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
                                f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
                                f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
+    if a['trajectory'] == 'keyboard':
+        actions.append(LogInfo(msg='autoaim: trajectory keyboard: drive the target with ./scripts/run-autoaim.sh '
+                                   'drive-target; centre kept inside x [{:.2f}, {:.2f}] y [{:.2f}, {:.2f}] m'
+                                   .format(*keyboard_bounds)))
     warn = '' if envelope['in_view'] and envelope['clearance_m'] >= 0.5 else 'WARNING: '
     actions.append(LogInfo(msg=f"{warn}autoaim: trajectory {a['trajectory']} amplitude {trajectory['amplitude']} "
                                f"x [{envelope['x'][0]:.2f}, {envelope['x'][1]:.2f}] y [{envelope['y'][0]:.2f}, "
