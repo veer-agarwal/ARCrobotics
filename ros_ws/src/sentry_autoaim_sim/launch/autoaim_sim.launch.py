@@ -237,7 +237,7 @@ def launch_setup(context):
             launch_arguments={
                 'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
                 'yaw': f'{sentry_yaw:.6f}',
-                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'false',
+                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'true',
                 'with_camera': 'false', 'gz_resource_path': model_root,
             }.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',

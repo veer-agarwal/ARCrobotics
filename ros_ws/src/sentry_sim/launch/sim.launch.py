@@ -361,7 +361,8 @@ def launch_setup(context, *args, **kwargs):
     elif not gui:
         gz_args = '-r -s ' + world_path
     else:
-        gz_args = '-r ' + world_path
+        # GUI layout: the chase camera follows the Sentry from the start (config/gui.config).
+        gz_args = f"-r --gui-config {os.path.join(pkg, 'config', 'gui.config')} {world_path}"
     actions.append(LogInfo(msg=f'gz sim {gz_args}'))
     actions.append(IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(

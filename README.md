@@ -336,6 +336,23 @@ after source changes; `./bootstrap.sh desktop|jetson` (no `--native`) uses the
 prebuilt runtime image and neither directory. On WSL2, `run-sim.sh` gives the
 container the GPU through `docker/compose.sim.gpu-wsl.yaml`.
 
+## Gazebo camera
+
+With the Gazebo GUI, both simulations start in a chase camera: the view
+follows the Sentry from 0.8 m behind and 2.4 m above its base, looking at the
+middle of the robot, and turns with it. The follow and look-at gains are 1.0,
+so the camera snaps to the robot every frame with no lag or smoothing. The
+view is steep on purpose: the line of sight clears 1.5 m within 0.44 m of the
+robot, so the field's 1.42 m panels and `test_arena`'s 1.5 m walls never hide
+it.
+
+- `C` in the drive window (`run-sim.sh drive`, `run-autoaim.sh drive`)
+  toggles between the chase camera and the free camera.
+- `chase:=false` starts in the free camera.
+- `chase_cam.py --offset X Y Z` sets another offset, in the robot frame.
+- The layout is `ros_ws/src/sentry_sim/config/gui.config`; the camera is
+  attached by `scripts/chase_cam.py` once the robot has spawned.
+
 ## Windows (WSL)
 
 PC convenience only: on Linux and the Jetson, run `scripts/run-sim.sh` and

@@ -2,15 +2,18 @@
 """Camera modes for the Gazebo GUI: third-person chase, first-person, free.
 
 Modes (state kept in /tmp/sentry_chase_cam: first line = mode name)
-  third   Gazebo GUI follows "sentry" from a fixed offset in the robot frame (default -2.5 m behind,
-          1.2 m up), so the view stays behind the robot and swings round when it turns.
+  third   Gazebo GUI follows "sentry" from a fixed offset in the robot frame and looks at its centre
+          (default 0.8 m behind, 2.4 m up, looking at 0.4 m up), so the view stays behind the robot and
+          swings round when it turns. Follow and look-at gains are 1.0: the camera snaps to the robot
+          every frame, with no lag or smoothing (the GUI's /gui/follow default gain is 0.01). The view
+          is steep on purpose: the line of sight clears 1.5 m within 0.44 m of the robot, so the
+          field's 1.42 m panels (or test_arena's 1.5 m walls) never come between camera and robot.
   first   GUI follow off + a first-person window showing the robot camera (/camera/image) via
           `ros2 run rqt_image_view rqt_image_view /camera/image`. The window is a detached child;
           its PID is stored on the second line of the state file and it is killed when leaving the
           mode. Needs the sim launched with the camera (with_camera defaults to true with the GUI).
-          With --gz-track the gz-sim 8 `/gui/track` service (gz.msgs.CameraTrack, FOLLOW_LOOK_AT
-          from a point on the turret) is tried first and rqt is only the fallback. The CameraTrack
-          field names are not verified here, so this is off by default.
+          With --gz-track the GUI camera is instead put on the turret through /gui/track
+          (FOLLOW_LOOK_AT from a point on the turret) and rqt is not started.
   free    follow off, no window (the normal Gazebo camera).
 
   chase_cam.py                       third mode (follow sentry)
@@ -18,7 +21,7 @@ Modes (state kept in /tmp/sentry_chase_cam: first line = mode name)
   chase_cam.py --cycle               third -> first -> free -> third ...   (bound to V in the teleop)
   chase_cam.py --toggle              third <-> free
   chase_cam.py --off                 same as --mode free
-  chase_cam.py --offset -3 0 1.5     further back / higher (third mode)
+  chase_cam.py --offset -3 0 1.5     further back / lower (third mode; can then be blocked by walls)
 
 Needs a running `gz sim` with the GUI open. ROS is needed only for the rqt window in first mode.
 """
@@ -32,6 +35,8 @@ import time
 STATE_FILE = '/tmp/sentry_chase_cam'
 MODES = ['third', 'first', 'free']
 FIRST_PERSON_OFFSET = (0.15, 0.0, 0.62)   # robot frame: on the turret, just ahead of the yaw axis
+CHASE_OFFSET = (-0.8, 0.0, 2.4)           # robot frame, from base_footprint
+LOOK_AT_OFFSET = (0.0, 0.0, 0.4)          # robot frame: about the middle of the robot
 RQT_CMD = ['ros2', 'run', 'rqt_image_view', 'rqt_image_view', '/camera/image']
 
 
@@ -76,8 +81,25 @@ def write_state(mode, pid=None):
 
 
 # ---- gz GUI follow ---------------------------------------------------------------------------
+def track(target, follow_offset, look_at_offset):
+    """FOLLOW_LOOK_AT through the CameraTracking plugin's /gui/track topic (gz.msgs.CameraTrack), with
+    follow and look-at P gains of 1.0 so the camera snaps to the target every frame."""
+    req = ('track_mode: FOLLOW_LOOK_AT follow_target {name: "%s"} follow_offset {x: %g y: %g z: %g} '
+           'track_target {name: "%s"} track_offset {x: %g y: %g z: %g} follow_pgain: 1.0 track_pgain: 1.0'
+           % ((target,) + tuple(follow_offset) + (target,) + tuple(look_at_offset)))
+    cmd = ['gz', 'topic', '-t', '/gui/track', '-m', 'gz.msgs.CameraTrack', '-p', req]
+    for _ in range(3):   # a one-shot publish can go out before the subscription is matched
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        time.sleep(0.3)
+    return True
+
+
 def follow(target, offset, retries=20, delay=1.0):
-    """Start following. Retries while the GUI / model is still coming up."""
+    """Start following. The /gui/follow service answers once the GUI and the model exist (retried
+    while they come up); /gui/track then sets the look-at target and the gains."""
     out = ''
     for _ in range(max(1, retries)):
         ok, out = gz_service('/gui/follow', 'gz.msgs.StringMsg', 'gz.msgs.Boolean',
@@ -85,6 +107,9 @@ def follow(target, offset, retries=20, delay=1.0):
         if ok:
             gz_service('/gui/follow/offset', 'gz.msgs.Vector3d', 'gz.msgs.Boolean',
                        f'x: {offset[0]} y: {offset[1]} z: {offset[2]}')
+            if not track(target, offset, LOOK_AT_OFFSET):
+                print('chase cam: /gui/track publish failed; following with the GUI default gain',
+                      file=sys.stderr)
             return True
         time.sleep(delay)
     print(f'chase cam: could not start following {target} ({out})', file=sys.stderr)
@@ -99,15 +124,8 @@ def unfollow():
 
 
 def gz_track_first_person(target, offset):
-    """Optional gz-sim 8 /gui/track attempt (gz.msgs.CameraTrack). Field names unverified; returns ok."""
-    req = ('track_mode: FOLLOW_LOOK_AT follow_target: "%s" follow_offset {x: %g y: %g z: %g} '
-           'track_target: "%s" track_offset {x: 1.0 y: 0 z: 0} follow_pgain: 1.0 track_pgain: 1.0'
-           % (target, offset[0], offset[1], offset[2], target))
-    ok, out = gz_service('/gui/track', 'gz.msgs.CameraTrack', 'gz.msgs.Boolean', req)
-    if not ok:
-        print(f'chase cam: /gui/track not available or rejected ({out}); using rqt_image_view',
-              file=sys.stderr)
-    return ok
+    """GUI camera on the turret looking forward (/gui/track); returns ok."""
+    return track(target, offset, (offset[0] + 1.0, offset[1], offset[2]))
 
 
 # ---- first-person window ----------------------------------------------------------------------
@@ -171,14 +189,14 @@ def set_mode(mode, target, offset, retries, gz_track=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--target', default='sentry', help='model name to follow')
-    ap.add_argument('--offset', nargs=3, type=float, default=[-2.5, 0.0, 1.2],
+    ap.add_argument('--offset', nargs=3, type=float, default=list(CHASE_OFFSET),
                     metavar=('X', 'Y', 'Z'), help='third-person camera offset in the robot frame (m); -x is behind')
     ap.add_argument('--mode', choices=MODES, default=None, help='pick a mode (default: third)')
     ap.add_argument('--cycle', action='store_true', help='next mode: third -> first -> free -> third')
     ap.add_argument('--toggle', action='store_true', help='third <-> free')
     ap.add_argument('--off', action='store_true', help='same as --mode free')
     ap.add_argument('--gz-track', action='store_true',
-                    help='first mode: try the gz-sim 8 /gui/track service (gz.msgs.CameraTrack) before rqt_image_view')
+                    help='first mode: put the GUI camera on the turret (/gui/track) instead of rqt_image_view')
     ap.add_argument('--retries', type=int, default=20, help='attempts while waiting for the GUI (third mode)')
     # launch_ros appends --ros-args ...; ignore it like wasd_teleop.py and demo_drive.py do.
     a, _ros_args = ap.parse_known_args()
