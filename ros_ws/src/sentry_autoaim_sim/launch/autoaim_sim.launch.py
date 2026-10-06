@@ -89,6 +89,7 @@ from sentry_autoaim_sim import components
 from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim import truth as truth_module
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
+from sentry_autoaim_sim.params import TRAJECTORY_DEFAULTS
 from sentry_autoaim_sim.geometry import Trajectory
 from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME, PLATE_FACE_X, camera_sdf,
                                              light_bar_keypoints, plate_body_size, prepare_plate_model,
@@ -97,19 +98,6 @@ from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME,
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
 CAMERA_MOUNT = (0.05, 0.0, 0.542)
-# Per-trajectory defaults for the default scene (camera at x = -2.0, z 0.554, 79.2 deg HFOV; target body
-# 0.40 m square): lateral motion within +-1.3 m keeps the plate 0.25 m inside the image at 2 m
-# (half-width 2.0 tan 39.6 deg = 1.65 m, minus the plate half-width 0.07 m) and >= 0.5 m from the
-# centre block (y <= -2.3); the 0.8 m circle (through the start point, x 0..1.6) stays >= 0.5 m from the
-# short walls (x = +-2.41). Frequencies are at target_speed_scale 1.
-TRAJECTORY_DEFAULTS = {
-    'static': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 0.0},
-    'constant': {'amplitude': 1.3, 'frequency': 0.0, 'spin_rate': 0.0},
-    'strafe': {'amplitude': 1.3, 'frequency': 0.5, 'spin_rate': 0.0},
-    'circle': {'amplitude': 0.8, 'frequency': 0.25, 'spin_rate': 0.0},
-    'spin': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 6.0},
-    'keyboard': {'amplitude': 0.0, 'frequency': 0.0, 'spin_rate': 0.0},
-}
 # trajectory:=keyboard keeps the target centre this far inside the arena's outer walls: wall thickness,
 # the chassis half-diagonal and 0.1 m.
 KEYBOARD_MARGIN_M = 0.6

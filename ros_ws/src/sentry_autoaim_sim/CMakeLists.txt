@@ -19,6 +19,7 @@ install(PROGRAMS
   scripts/armor_truth_publisher.py
   scripts/aim_truth_eval.py
   scripts/check_camera_info.py
+  scripts/autoaim_control.py
   scripts/check_plate_frame.py
   scripts/check_gt_detections.py
   scripts/measure_target_speed.py
@@ -34,6 +35,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_truth test/test_truth.py TIMEOUT 60)
   ament_add_pytest_test(test_components test/test_components.py TIMEOUT 60)
   ament_add_pytest_test(test_camera_calibration test/test_camera_calibration.py TIMEOUT 60)
+  ament_add_pytest_test(test_control test/test_control.py TIMEOUT 60)
+  ament_add_pytest_test(test_target_motion test/test_target_motion.py TIMEOUT 60)
 endif()
 
 ament_package()

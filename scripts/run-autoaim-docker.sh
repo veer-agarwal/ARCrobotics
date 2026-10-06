@@ -5,9 +5,16 @@
 #
 #   ./scripts/run-autoaim-docker.sh image                    build or rebuild the image for this user
 #   ./scripts/run-autoaim-docker.sh build                    build the workspace, CV_Detection included
-#   ./scripts/run-autoaim-docker.sh run [--lite] [LAUNCH_ARGUMENTS...]
+#   ./scripts/run-autoaim-docker.sh run [--lite] [--control] [LAUNCH_ARGUMENTS...]
 #        e.g. run gimbal_mode:=tracking trajectory:=strafe, or run headless:=true duration_s:=20
+#        --control: one command, one terminal. The launch runs in the background with its output in a
+#        log file under ~/sentry_autoaim_runs/logs, and the interactive controller takes this terminal
+#        (TAB actor, WASD/QE drive, P pause, M manual, 1-5 trajectory, H help). Ctrl-C or ESC stops
+#        both. Without it the launch keeps the terminal, exactly as before.
 #   ./scripts/run-autoaim-docker.sh sweep KEY V1 V2 ... -- [LAUNCH_ARGUMENTS...]
+#   ./scripts/run-autoaim-docker.sh control                  ONE interactive controller: drive the
+#        Sentry and the target and switch the target's automatic trajectories from one terminal
+#        (TAB actor, P pause, M manual, 1-5 trajectory, H help, ESC quit)
 #   ./scripts/run-autoaim-docker.sh drive [--legacy]         second terminal, during a tracking run
 #   ./scripts/run-autoaim-docker.sh drive-target [--legacy]  second terminal, trajectory:=keyboard run
 #   ./scripts/run-autoaim-docker.sh shell                    a shell in the running container
@@ -31,7 +38,7 @@ source "${repo_root}/scripts/lib/targets.sh"
 # shellcheck source=lib/display.sh
 source "${repo_root}/scripts/lib/display.sh"
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 cv_branch_expected=gazebo-sim-CV
 container_name=ultraviolet-sentry-autoaim
@@ -217,6 +224,10 @@ case "${command_name}" in
         require_workspace
         require_image
         run_in_container sweep "$@"
+        ;;
+    control)
+        setup_docker
+        exec_in_container control "$@"
         ;;
     drive)
         setup_docker

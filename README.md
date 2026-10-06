@@ -328,7 +328,7 @@ touches the others.
 | Build | Directories | Built by | Use it for |
 |---|---|---|---|
 | Docker (dev container) | `ros_ws/build_docker`, `install_docker`, `log_docker` | `./scripts/run-sim.sh build` | The Odin1 sim on any host with Docker, no local ROS install: `run-sim.sh sim`, `test`, `teleop`, `check` |
-| Docker (auto-aim container) | `ros_ws/docker_autoaim/{build,install,log}` | `./scripts/run-autoaim-docker.sh build` | The auto-aim sim on any host with Docker, no local ROS install (ADR 0032). Needs CV_Detection, which is bind-mounted |
+| Docker (auto-aim container) | `ros_ws/docker_autoaim/{build,install,log}` | `./scripts/run-autoaim-docker.sh build` | The auto-aim sim on any host with Docker, no local ROS install (ADR 0032). Needs CV_Detection, which is bind-mounted. `run-autoaim-docker.sh control` drives the Sentry and the target from one terminal |
 | Native | `ros_ws/build`, `install`, `log` | `./scripts/run-autoaim.sh build`, `./bootstrap.sh desktop --native` | The auto-aim sim (needs CV_Detection, ROS 2 Humble and Gazebo Harmonic on the host), and native sim runs |
 
 CMake caches hold absolute paths, which differ between the host and the

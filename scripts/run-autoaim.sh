@@ -2,14 +2,25 @@
 # Build and run the auto-aim simulation (ros_ws/src/sentry_autoaim_sim) on this machine.
 #
 #   ./scripts/run-autoaim.sh build
-#   ./scripts/run-autoaim.sh run [--lite] [LAUNCH_ARGUMENTS...]     e.g. trajectory:=strafe amplitude:=0.8
+#   ./scripts/run-autoaim.sh run [--lite] [--control] [LAUNCH_ARGUMENTS...]   e.g. trajectory:=strafe amplitude:=0.8
 #        --lite (or GAZEBO_LITE=1): lighter rendering for WSL2/WSLg (no shadows, no RViz).
+#        --control: one terminal for everything. The launch runs in the background with its output in a
+#        log file, and the interactive controller takes this terminal: drive the Sentry, drive the
+#        target, switch the target's trajectory, pause it (TAB actor, WASD/QE drive, P pause, M manual,
+#        1-5 trajectory, H help). Ctrl-C or ESC stops the controller and the simulation together, and
+#        the log path and its last lines are printed. Without it the launch keeps this terminal, exactly
+#        as before. A headless or timed (duration_s) run, or a run whose stdin is not a terminal, stays
+#        non-interactive and says so.
 #        Default: gimbal_mode:=fixed (fixed camera; the gimbal never moves). gimbal_mode:=tracking runs the
 #        Type C gimbal emulation.
 #   ./scripts/run-autoaim.sh sweep KEY V1 V2 ... -- [LAUNCH_ARGUMENTS...]
 #        one scored headless run per value. KEY is a launch argument (plant_tau_s, latency_s, ...) or a
 #        CV_Detection parameter as NODE.PARAM, e.g.
 #        sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
+#   ./scripts/run-autoaim.sh control   ONE interactive controller for a running simulation: drive the
+#        Sentry, drive the target, and switch the target between manual driving and its automatic
+#        trajectories, from a single terminal. TAB switches actor, P pauses the target, M manual,
+#        1-5 trajectory, H help, ESC quit. (drive and drive-target below still work.)
 #   ./scripts/run-autoaim.sh drive [--legacy]   drive the Sentry from the keyboard (W/S A/D Q/E,
 #        sentry_sim drive_teleop.py on /cmd_vel; --legacy: teleop_twist_keyboard) while a
 #        gimbal_mode:=tracking run is up. In fixed mode the camera is camera_pose and would not follow.
@@ -28,9 +39,11 @@ repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cv_dir="${CV_DETECTION_DIR:-${repo_root}/../CV_Detection}"
 # shellcheck source=lib/targets.sh
 source "${repo_root}/scripts/lib/targets.sh"
+# shellcheck source=lib/control_mode.sh
+source "${repo_root}/scripts/lib/control_mode.sh"
 targets_load
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u
@@ -78,6 +91,148 @@ teleop() {
         exec ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:="${topic}"
     fi
     exec ros2 run sentry_sim drive_teleop.py --ros-args -r cmd_vel:="${topic}"
+}
+
+# ---- run --control: the launch in the background, the controller in this terminal -------------------
+# Both run in this shell's process group, so one Ctrl-C from the terminal reaches the controller and the
+# launch together. ESC quits the controller, and then the launch is stopped here. The controller reads
+# the keyboard in cbreak mode, which leaves SIGINT and output processing alone.
+launch_pid=""
+control_log=""
+
+# Where the launch output goes: the log directory under the run directory, which is on the host in
+# Docker (the ~/sentry_autoaim_runs mount), next to summary.csv and the per-run CSVs.
+control_log_file() {
+    local directory="${HOME}/sentry_autoaim_runs" argument
+    for argument in "$@"; do
+        if [[ "${argument}" == log_dir:=* ]]; then
+            directory="${argument#log_dir:=}"
+        fi
+    done
+    directory="${directory/#\~/${HOME}}/logs"
+    mkdir -p "${directory}"
+    echo "${directory}/autoaim_$(date +%Y%m%d_%H%M%S).log"
+}
+
+stop_launch() {
+    local pid="${launch_pid}" watchdog
+    launch_pid=""
+    [[ -n "${pid}" ]] || return 0
+    # The launch is its own process group leader (set -m above), so interrupt the whole group: the
+    # launch, its nodes and the Gazebo server it spawned, the same way bootstrap.sh stops a native run.
+    kill -INT -- "-${pid}" 2>/dev/null || kill -INT "${pid}" 2>/dev/null || true
+    # `wait` is what reaps the launch, so it is also the only reliable way to know it is gone: a child
+    # that has exited but not been waited for still answers kill -0. A detached watchdog escalates to
+    # SIGTERM if the shutdown hangs (sim.launch.py stops Gazebo itself, which takes a moment).
+    { sleep "${CONTROL_STOP_S:-15}"
+      if kill -0 "${pid}" 2>/dev/null; then kill -TERM -- "-${pid}" 2>/dev/null || true; fi
+    } >/dev/null 2>&1 &
+    watchdog=$!
+    wait "${pid}" 2>/dev/null || true
+    kill "${watchdog}" 2>/dev/null || true
+    wait "${watchdog}" 2>/dev/null || true
+}
+
+# Wait until aim_target_driver answers, which means Gazebo loaded the world, the robot and the target
+# spawned and the aim stack is up. Fails if the launch dies first.
+wait_for_simulation() {
+    local log="$1" deadline=$((SECONDS + ${CONTROL_WAIT_S:-180}))
+    printf 'starting the simulation (Gazebo, the target and the aim stack) ...'
+    while [[ "${SECONDS}" -lt "${deadline}" ]]; do
+        if ! kill -0 "${launch_pid}" 2>/dev/null; then
+            printf ' failed\n'
+            echo "The launch exited before the simulation was ready; see ${log}" >&2
+            return 1
+        fi
+        if ros2 param get /aim_target_driver trajectory >/dev/null 2>&1; then
+            printf ' ready\n'
+            return 0
+        fi
+        printf '.'
+        sleep 1
+    done
+    printf ' timed out\n'
+    echo "aim_target_driver did not answer within ${CONTROL_WAIT_S:-180} s; see ${log}" >&2
+    echo "(CONTROL_WAIT_S raises the wait; a slow machine or software rendering needs longer)" >&2
+    return 1
+}
+
+run_with_control() {
+    ros_source
+    export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
+    # The controller's camera key talks to this run's Gazebo, which uses this partition.
+    export GZ_PARTITION="autoaim_${ROS_DOMAIN_ID}"
+    local status=0
+    control_log="$(control_log_file "$@")"
+    echo "launch log: ${control_log}"
+    echo "            follow it elsewhere with: tail -f ${control_log}"
+    # Job control for this one command. Without it, bash starts an asynchronous command in a
+    # non-interactive shell with SIGINT set to IGNORE, and then neither Ctrl-C nor an explicit kill -INT
+    # reaches the launch (measured: the handler never runs). With it, the launch is its own process
+    # group leader with the default disposition, so stop_launch can interrupt the group - the launch,
+    # its nodes and the Gazebo server it spawned.
+    # stdin goes to /dev/null: only the controller reads the keyboard, and a background process that
+    # tried to would be stopped with SIGTTIN.
+    set -m
+    ros2 launch sentry_autoaim_sim autoaim_sim.launch.py "$@" >"${control_log}" 2>&1 </dev/null &
+    launch_pid=$!
+    set +m
+    # However this shell ends, the simulation is stopped and the log is pointed at.
+    trap 'stop_launch; log_tail "${control_log}"' EXIT
+    # Ctrl-C reaches every process in the terminal's foreground group, this shell included. Turning it
+    # into a normal exit lets the EXIT trap finish: without this, the shell dies with SIGINT still
+    # pending and the stop-and-report can be cut off part way. 130 is the usual status for Ctrl-C.
+    trap 'exit 130' INT
+    if ! wait_for_simulation "${control_log}"; then
+        return 1
+    fi
+    # Not exec: this shell has to outlive the controller to stop the launch.
+    resolve_control_command
+    "${control_cmd[@]}" || status=$?
+    stop_launch
+    return "${status}"
+}
+
+log_tail() {
+    local log="$1"
+    [[ -f "${log}" ]] || return 0
+    echo
+    echo "launch log: ${log} (last 8 lines)"
+    tail -n 8 "${log}" | sed 's/^/  /'
+}
+
+# One controller for both actors (sentry_autoaim_sim/scripts/autoaim_control.py). It connects to a
+# running simulation and never starts or stops nodes; the target's automatic trajectories stay with
+# aim_target_driver.py, which it drives through that node's parameters.
+# The command that runs autoaim_control.py, into control_cmd.
+# colcon installs the scripts it knew about at build time, so a workspace built before this one existed
+# makes "ros2 run" report "No executable found". Fall back to the source copy then, and say what to
+# rebuild; the script adds the source tree to its own import path for the same reason.
+control_cmd=()
+resolve_control_command() {
+    local installed source_copy
+    installed="${repo_root}/ros_ws/install/sentry_autoaim_sim/lib/sentry_autoaim_sim/autoaim_control.py"
+    source_copy="${repo_root}/ros_ws/src/sentry_autoaim_sim/scripts/autoaim_control.py"
+    if [[ -x "${installed}" ]]; then
+        control_cmd=(ros2 run sentry_autoaim_sim autoaim_control.py)
+        return 0
+    fi
+    if [[ -f "${source_copy}" ]]; then
+        echo "autoaim_control.py is not in the built workspace yet, so this runs the source copy." >&2
+        echo "Install it with: ./scripts/run-autoaim.sh build" >&2
+        control_cmd=(python3 "${source_copy}")
+        return 0
+    fi
+    echo "autoaim_control.py not found in ${installed} or ${source_copy}." >&2
+    exit 1
+}
+
+control() {
+    ros_source
+    export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
+    export GZ_PARTITION="autoaim_${ROS_DOMAIN_ID}"
+    resolve_control_command
+    exec "${control_cmd[@]}" "$@"
 }
 
 drive() {
@@ -131,11 +286,27 @@ case "${command_name}" in
     build) build ;;
     run)
         arguments=()
+        want_control=0
         for argument in "$@"; do
-            if [[ "${argument}" == --lite ]]; then arguments+=(lite:=true); else arguments+=("${argument}"); fi
+            case "${argument}" in
+                --lite) arguments+=(lite:=true) ;;
+                --control) want_control=1 ;;
+                *) arguments+=("${argument}") ;;
+            esac
         done
-        launch "${arguments[@]}"
+        if [[ "${want_control}" -eq 1 ]]; then
+            reason="$(control_mode_reason "$(interactive_stdin)" "${arguments[@]}")"
+            if [[ -n "${reason}" ]]; then
+                echo "--control: ${reason}; running the launch in this terminal instead." >&2
+                launch "${arguments[@]}"
+            else
+                run_with_control "${arguments[@]}"
+            fi
+        else
+            launch "${arguments[@]}"
+        fi
         ;;
+    control) control "$@" ;;
     drive) drive "$@" ;;
     drive-target) drive_target "$@" ;;
     sweep)

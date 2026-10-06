@@ -18,6 +18,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
   <!-- Detection3DArray carries the armor-panel ground truth (/sim/armor_truth). Optional at run time:
        autoaim_sim.launch.py leaves the truth nodes out, with a warning, when it is not installed. -->

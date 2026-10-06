@@ -147,6 +147,16 @@ path; robot movement remains unverified.
   `aim_truth_eval.py` measures the production aim solution against it in
   degrees and in metres; `aim_metrics.py` stays the scorer that writes the run
   CSVs. The simulated target has one armor panel, so the array has one entry.
+- One interactive controller drives a running auto-aim simulation, either in
+  the launch terminal itself (`run --control`, which puts the launch in the
+  background with its output in a log file under the run directory) or attached
+  to a running simulation from a second terminal (`control`).
+  It drives the Sentry on `/cmd_vel`, the target on `/aim_target/cmd_vel`, and
+  switches the target's trajectory and pause through the `trajectory` and
+  `paused` parameters of `aim_target_driver.py`, which stays the only publisher
+  of the target's joint commands. `drive` and `drive-target` are unchanged.
+  `gimbal_mode` and the auto-aim stack stay launch-time: `gimbal_mode` selects
+  the gimbal yaw joint in the spawned model and is cached by three other nodes.
 - Both simulation stacks take `standalone:=false`, which gives up the shared,
   one-per-machine pieces (Gazebo world and server, robot spawn,
   `robot_state_publisher`, `/clock` in the bridge, RViz, chase camera,
