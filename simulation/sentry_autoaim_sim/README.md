@@ -40,7 +40,8 @@ Both paths need CV_Detection (branch `gazebo-sim-CV`) checked out next to this r
 ./scripts/run-autoaim-docker.sh build
 ./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking
 ./scripts/run-autoaim-docker.sh run headless:=true duration_s:=20
-./scripts/run-autoaim-docker.sh drive            # second terminal
+./scripts/run-autoaim-docker.sh control         # second terminal: one controller for everything
+./scripts/run-autoaim-docker.sh drive            # second terminal: the Sentry only (still supported)
 ./scripts/run-autoaim-docker.sh down
 ```
 
@@ -85,7 +86,7 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | Argument | Default | Meaning |
 |---|---|---|
 | `gimbal_mode` | fixed | `fixed` (camera does not move; tracker/predictor only) or `tracking` (gimbal emulation) |
-| `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top), `keyboard` (starts like `static`, then `drive-target`) |
+| `trajectory` | static | `static`, `constant` (triangle wave at `speed`, `+-amplitude`), `strafe` (sinusoid, `amplitude`, `frequency` Hz), `circle` (radius `amplitude`, `frequency` rev/s), `spin` (spinning top), `keyboard` (manual: `drive-target` or the controller). Also settable while the simulation runs, as is `paused`: see "One controller" above |
 | `team` | red | `red` or `blue`: the Sentry's side; the target's light bars take the enemy colour |
 | `camera_standoff` | -2.0 | world x of the Sentry camera on the red side (mirrored for blue). From the Red Starting Zone (`-5.2`) the field walls hide the capture point |
 | `plate_height` | 0.192 | world z of the target plate centre (0.18 m above the 0.012 m floor top; the Sentry's armor band is 0.11-0.25 m) |
@@ -110,6 +111,137 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in
 `aim_params.yaml`).
+
+## One controller for a running simulation
+
+One terminal, one command: `--control` puts the launch in the background with its output in a log file
+and gives the terminal to the controller, which drives the Sentry, drives the target, and switches the
+target between manual driving and its automatic trajectories.
+
+```bash
+./scripts/run-autoaim-docker.sh run --control gimbal_mode:=tracking trajectory:=strafe
+```
+
+```
+launch log: /home/ros/sentry_autoaim_runs/logs/autoaim_20261005_193918.log
+            follow it elsewhere with: tail -f /home/ros/.../autoaim_20261005_193918.log
+starting the simulation (Gazebo, the target and the aim stack) ..... ready
+```
+
+Ctrl-C or `ESC` stops the controller and the simulation together and prints the log path with its last
+eight lines. Plain `run` is unchanged: the launch keeps the terminal and its output streams there.
+A headless or timed (`duration_s`) run, and any run whose stdin is not a terminal (a sweep, CI), stays
+non-interactive: `--control` says so and runs the launch in the terminal as usual.
+
+The controller can also attach to a simulation that is already running, in a second terminal, which is
+what the separate `control` command does:
+
+```bash
+./scripts/run-autoaim-docker.sh control
+```
+
+```
+AUTOAIM SIM CONTROL
+
+Active actor:  SENTRY   (speed x1.00)
+Target mode:   STRAFE
+Target paused: NO
+Gimbal:        TRACKING (launch-time)
+
+          vx      vy      wz
+  Sentry  +0.50   +0.00   +0.00
+  Target  +0.00   +0.00   +0.00   (trajectory drives it)
+
+TAB actor | P pause | M manual | 1-5 trajectory | H help | ESC exit
+```
+
+| Key | Does |
+|---|---|
+| `TAB` | switch which actor WASD drives: Sentry <-> Target. The one left behind decelerates to zero |
+| `W`/`S` `A`/`D` `Q`/`E` | forward/back, strafe, rotate the active actor (`Shift` boosts, `+`/`-` scales) |
+| `SPACE` | stop the active actor now |
+| `SPACE` | stop the active actor now. Velocity only: no pose is moved and nothing is respawned |
+| `P` | pause / resume the target: freezes it **where it is**, resets nothing, and resumes the same sweep from the same place |
+| `M` | target to manual driving **from the base pose**, clearing a pause, so it is drivable at once |
+| `1` `2` `3` `4` `5` | target trajectory: static, constant, strafe, circle, spin. Each one **returns the target to the base pose and heading first**, then starts at phase 0 |
+| `R` | the same return to base, keeping the current mode. The Sentry is untouched |
+| `C` | chase / free camera in the Gazebo GUI |
+| `H` | help |
+| `ESC` | quit; both actors are stopped first, the simulation keeps running |
+
+`TAB` and the mode keys are independent: `TAB` only moves the keyboard between actors and never touches
+the target's mode or pause, and a mode key never moves the keyboard. While the target is in an automatic
+mode, `WASD` does not reach it — the status block says which mode has it and that `M` takes it back.
+
+One demo, no restarts: drive the Sentry, `TAB` to the target, drive it by hand, press `3` for a strafe
+(it goes home first, then sweeps), `P` to freeze it mid-sweep, `P` again to continue, `M` to take it back
+by hand from base, `TAB` to the Sentry.
+
+### Where a mode starts: the base pose
+
+**Choosing a mode starts it from the canonical base pose.** `M` and `1`-`5` stop the target, put it back
+at the position and heading it spawned with, drop everything from the mode before (position, the yaw a
+spin accumulated, the trajectory phase, any manual velocity) and start the chosen mode at phase 0.
+Pressing the mode that is already running does the same, so a mode key always re-arms the demo.
+
+The base pose is not a constant anywhere: it is `Trajectory.state(0.0)` for the parameters the launch
+gave the driver, which is exactly what `autoaim_sim.launch.py` writes into the spawned model's joints
+(`target_model.target_sdf`, `initial_position`). One source, used by both.
+
+Going home is a commanded jump that the joint position controllers follow at their velocity limits
+(`target_model.CMD_MAX`), so the trajectory phase starts only after the target has had time to arrive
+(`settle_time`, the distance divided by those limits plus a small margin). A strafe therefore does not
+begin sweeping while the target is still travelling home. The yaw goal is always the equivalent of the
+base yaw nearest the current one, so a spin that wound up 47 radians turns back by at most half a
+revolution instead of unwinding every turn.
+
+Entering a mode also takes that kind's motion parameters and **zeroes the ones it does not use**
+(`params.scaled_params_for`), so a spin rate cannot survive into `static` and keep the target turning. A
+value still at zero takes the kind's default from `params.TRAJECTORY_DEFAULTS`, so `3` really does strafe
+on a run launched as `static`.
+
+**Pause is the exception and resets nothing.** `P` freezes the target exactly where it is and stops the
+trajectory phase; `P` again resumes the same sweep from the same place. `TAB` resets nothing either: it
+only moves the keyboard between actors.
+
+**Why nothing fights over the target.** `aim_target_driver.py` is the only publisher of the target's
+joint commands in every mode, and `TargetMotion` accepts a manual command only in manual mode and only
+while not paused. The controller adds a second guarantee: it publishes a target command only in manual
+mode, and sends zeros before leaving it.
+
+### Stop and reset
+
+| Action | Does | Does not |
+|---|---|---|
+| `SPACE` | zero the active actor's velocity | move anything, reset any pose |
+| `M`, `1`-`5` | stop the target, return it to base, start the chosen mode at phase 0 | touch the Sentry, respawn a model, reset the world or simulation time |
+| `R` | the same, keeping the current mode | touch the Sentry or anything in Gazebo |
+| `P` | hold the target's pose and freeze its trajectory phase | reset anything: resuming continues the same sweep |
+
+There is deliberately **no Sentry reset and no world reset** in the controller. The Sentry is
+physics-driven, so teleporting it mid-run would leave its wheels turning and can upset the contact
+solver; `SPACE` stops it instead. Gazebo's own world reset (`Ctrl+R` in its window) also resets
+**simulation time**, which desyncs the aim stack and the scorer — do not use it during a run; stop the
+run instead.
+
+`R` is the `reset_target` service, so it works from a script too:
+
+```bash
+ros2 service call /aim_target_driver/reset_target std_srvs/srv/Trigger
+```
+
+`drive` and `drive-target` still work exactly as before, and `trajectory` / `paused` can also be set by
+hand:
+
+```bash
+ros2 param set /aim_target_driver trajectory strafe
+ros2 param set /aim_target_driver paused true
+```
+
+**Not in the controller:** `gimbal_mode` and the auto-aim stack stay launch-time arguments.
+`gimbal_mode` decides whether the spawned robot model has the gimbal yaw joint at all, and it is also
+cached by the Type C emulator, the ground-truth detector and the scorer; switching it at run time would
+desync four nodes and the model. The controller shows the mode and does not pretend to change it.
 
 ## Modes
 

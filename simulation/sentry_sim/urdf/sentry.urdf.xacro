@@ -53,10 +53,14 @@
   <xacro:arg name="drive" default="swerve"/>
   <xacro:arg name="with_odin1" default="true"/>
   <xacro:arg name="with_camera" default="false"/>
-  <!-- Operator-view camera calibration. One source for the lens: the intrinsics below are computed from
-       these three values, so the CameraInfo gz publishes can never drift from the rendered image size.
-       These are NOT the solver's calibration: the auto-aim simulation's camera is
-       sentry_autoaim_sim/config/camera.yaml (79.2 deg, the FOV CV_Detection's solver uses). -->
+  <!-- Operator-view camera. This is a SEPARATE camera from the auto-aim simulation's, on purpose:
+       it exists for the first-person view in the Gazebo GUI and for bags, not for the aim solver.
+       One source for its lens: the <lens><intrinsics> further down are computed from these three
+       values, so the CameraInfo gz publishes can never drift from the rendered image size.
+       Its 1.2 rad (68.8 deg) is NOT the solver's 79.2 deg
+       (sentry_autoaim_sim/config/camera.yaml, which the ground-truth detector, the metrics and the
+       rendered auto-aim camera all read). Do NOT unify the two until the real Basler calibration is
+       measured; changing this FOV changes every rendered first-person view and every recorded bag. -->
   <xacro:arg name="camera_hfov" default="1.2"/>
   <xacro:arg name="camera_width" default="640"/>
   <xacro:arg name="camera_height" default="480"/>

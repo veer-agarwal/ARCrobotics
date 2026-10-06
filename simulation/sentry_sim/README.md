@@ -99,6 +99,20 @@ nothing renders for it. `enable_lidar`, `enable_camera` and `enable_rviz` are al
 `with_camera` and `rviz`: `auto` follows the older argument, an explicit value wins, and neither
 spelling carries its own default (`sentry_sim/components.py`).
 
+### Camera
+
+`with_camera:=true` adds the operator-view camera on the pitch link: the first-person view in the Gazebo
+GUI (`V` in the teleop) and `/camera/image` + `/camera/camera_info` for bags. Its lens is three
+arguments, `camera_hfov` (1.2 rad = 68.8 deg), `camera_width` (640) and `camera_height` (480); the
+`<lens><intrinsics>` block in the URDF is computed from them, so the `K` matrix in `/camera/camera_info`
+cannot drift from the rendered resolution.
+
+This is deliberately **not** the auto-aim simulation's camera. That one is
+`sentry_autoaim_sim/config/camera.yaml` at 79.2 deg, the FOV CV_Detection's solver uses, and it is what
+the ground-truth detector, the metrics and the rendered auto-aim camera read. The two are kept separate
+until the real Basler calibration is measured: changing this one would change every rendered
+first-person view and every recorded bag.
+
 ### Rates
 
 | Argument | What it changes |

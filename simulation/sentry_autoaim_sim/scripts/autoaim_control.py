@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""One interactive controller for a running auto-aim simulation: drive the Sentry, drive the target, and
+switch the target between manual driving and its automatic trajectories, from a single terminal.
+
+    ./scripts/run-autoaim-docker.sh control        # Docker
+    ./scripts/run-autoaim.sh control               # native
+    ros2 run sentry_autoaim_sim autoaim_control.py # directly, with ROS_DOMAIN_ID set
+
+It connects to a simulation that is already running; it never starts or stops nodes. What it does:
+
+  Sentry        geometry_msgs/Twist on /cmd_vel, the same topic and the same ramping as
+                sentry_sim's drive_teleop.py (its DriveLogic is reused, not copied).
+  Target manual geometry_msgs/Twist on /aim_target/cmd_vel, read by aim_target_driver.py while its
+                trajectory is 'keyboard'.
+  Target auto   the `trajectory` and `paused` parameters of aim_target_driver.py, set through its
+                parameter service. That node stays the only publisher of the target's joint commands,
+                so automatic motion and manual driving never fight; see sentry_autoaim_sim/control.py.
+
+Keys: TAB switch actor, WASD + Q/E drive, Shift boost, SPACE stop, +/- speed, P pause/resume the
+target, M manual, 1-5 trajectory, R reset the target to its spawn pose, C chase/free camera, H help,
+ESC quit (both actors are stopped). TAB changes only which actor the keys reach, and the mode keys
+change only the target: the two never interfere.
+
+gimbal_mode and the auto-aim stack stay launch-time arguments: gimbal_mode decides the yaw joint of the
+spawned robot model, and changing it at run time would desync the Type C emulator, the ground-truth
+detector and the scorer. The controller shows the mode and does not pretend to switch it.
+"""
+import argparse
+import importlib.util
+import os
+import select
+import subprocess
+import sys
+import time
+
+# colcon --symlink-install symlinks each file that existed at build time, so a module added since the
+# last build is missing from the installed package even though this script can see it. Run from the
+# source tree in that case instead of failing on the import.
+if importlib.util.find_spec('sentry_autoaim_sim') is None or \
+        importlib.util.find_spec('sentry_autoaim_sim.control') is None:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+CONTROL_RATE_HZ = 30.0
+DRIVER_NODE = 'aim_target_driver'
+EMULATOR_NODE = 'typec_gimbal_emulator'
+SENTRY_TOPIC = '/cmd_vel'
+TARGET_TOPIC = '/aim_target/cmd_vel'
+RESET_SERVICE = 'reset_target'
+
+
+def load_drive_logic():
+    """DriveLogic from sentry_sim's scripts/drive_teleop.py.
+
+    It is installed as an executable, not as an importable module, so it is loaded from its file the way
+    sim.launch.py finds build_model.py: the installed lib directory first, then the source tree.
+    """
+    candidates = []
+    try:
+        from ament_index_python.packages import get_package_prefix
+        candidates.append(os.path.join(get_package_prefix('sentry_sim'), 'lib', 'sentry_sim',
+                                       'drive_teleop.py'))
+    except Exception:
+        pass
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(here, '..', '..', 'sentry_sim', 'scripts', 'drive_teleop.py'))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            spec = importlib.util.spec_from_file_location('drive_teleop', candidate)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.DriveLogic
+    raise RuntimeError('drive_teleop.py not found; tried ' + ', '.join(candidates))
+
+
+def toggle_camera():
+    """chase_cam.py --toggle, next to drive_teleop.py in sentry_sim."""
+    try:
+        from ament_index_python.packages import get_package_prefix
+        script = os.path.join(get_package_prefix('sentry_sim'), 'lib', 'sentry_sim', 'chase_cam.py')
+    except Exception:
+        return
+    if os.path.isfile(script):
+        try:
+            subprocess.Popen([sys.executable, script, '--toggle'], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
+
+
+class DriverParameters:
+    """aim_target_driver.py's `trajectory` and `paused` parameters, and its reset service."""
+
+    def __init__(self, node, name=DRIVER_NODE, timeout_s=5.0):
+        from rcl_interfaces.srv import GetParameters, SetParameters
+        from std_srvs.srv import Trigger
+        self.node = node
+        self.timeout_s = timeout_s
+        self.get = node.create_client(GetParameters, f'/{name}/get_parameters')
+        self.set = node.create_client(SetParameters, f'/{name}/set_parameters')
+        self.reset = node.create_client(Trigger, f'/{name}/{RESET_SERVICE}')
+        self.name = name
+        self._get_request = GetParameters.Request
+        self._set_request = SetParameters.Request
+        self._trigger_request = Trigger.Request
+
+    def wait(self):
+        return self.get.wait_for_service(timeout_sec=self.timeout_s)
+
+    def read(self, names):
+        """{name: value} for the parameters that answered, or {} on timeout."""
+        import rclpy
+        future = self.get.call_async(self._get_request(names=list(names)))
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout_s)
+        if not future.done() or future.result() is None:
+            return {}
+        values = {}
+        for name, value in zip(names, future.result().values):
+            if value.type == 4:          # PARAMETER_STRING
+                values[name] = value.string_value
+            elif value.type == 1:        # PARAMETER_BOOL
+                values[name] = value.bool_value
+        return values
+
+    def write(self, name, value):
+        """Set one parameter; returns (ok, reason). Does not block for long: the controller keeps running
+        either way, and the status line shows what happened."""
+        import rclpy
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        if isinstance(value, bool):
+            parameter_value = ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=value)
+        else:
+            parameter_value = ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=str(value))
+        request = self._set_request(parameters=[Parameter(name=name, value=parameter_value)])
+        future = self.set.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout_s)
+        if not future.done() or future.result() is None:
+            return False, f'{self.name} did not answer'
+        result = future.result().results[0]
+        return result.successful, result.reason
+
+    def reset_target(self):
+        """Ask the driver to put the target back at its spawn pose. Returns (ok, message)."""
+        import rclpy
+        if not self.reset.service_is_ready():
+            return False, f'{self.name} has no {RESET_SERVICE} service (rebuild the workspace?)'
+        future = self.reset.call_async(self._trigger_request())
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout_s)
+        if not future.done() or future.result() is None:
+            return False, f'{self.name} did not answer'
+        return future.result().success, future.result().message
+
+
+def read_gimbal_mode(node, timeout_s=2.0):
+    """The Type C emulator's mode, for the status block; '' when it does not answer."""
+    try:
+        return DriverParameters(node, EMULATOR_NODE, timeout_s).read(['mode']).get('mode', '')
+    except Exception:
+        return ''
+
+
+def redraw(lines, previous):
+    """Draw the status block in place. Returns the number of lines drawn."""
+    out = f'\033[{previous}A' if previous else ''
+    for line in lines:
+        out += '\033[2K' + line + '\n'
+    sys.stdout.write(out)
+    sys.stdout.flush()
+    return len(lines)
+
+
+def main():
+    import rclpy
+    from geometry_msgs.msg import Twist
+    from rclpy.utilities import remove_ros_args
+
+    from sentry_autoaim_sim import control
+
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--linear-speed', type=float, default=1.0)
+    parser.add_argument('--yaw-rate', type=float, default=1.5)
+    parser.add_argument('--boost', type=float, default=2.0)
+    parser.add_argument('--rate', type=float, default=CONTROL_RATE_HZ)
+    parser.add_argument('--no-wait', action='store_true',
+                        help='start even when aim_target_driver is not answering yet')
+    args = parser.parse_args(remove_ros_args(sys.argv)[1:])
+    if not sys.stdin.isatty():
+        print('autoaim_control.py needs an interactive terminal (docker exec -it, or a terminal).',
+              file=sys.stderr)
+        return 1
+
+    import termios
+    import tty
+    drive_logic = load_drive_logic()
+    rclpy.init(args=sys.argv)
+    node = rclpy.create_node('autoaim_control')
+    sentry_pub = node.create_publisher(Twist, SENTRY_TOPIC, 10)
+    target_pub = node.create_publisher(Twist, TARGET_TOPIC, 10)
+    driver = DriverParameters(node)
+
+    print('connecting to the running auto-aim simulation ...', flush=True)
+    if not driver.wait() and not args.no_wait:
+        print(f'No {DRIVER_NODE} on ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}.\n'
+              'Start a simulation first, for example:\n'
+              '  ./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking trajectory:=strafe',
+              file=sys.stderr)
+        node.destroy_node()
+        rclpy.try_shutdown()
+        return 1
+    current = driver.read(['trajectory', 'paused'])
+    state = control.ControlState(
+        lambda: drive_logic(args.linear_speed, args.yaw_rate, args.boost),
+        target_mode=control.mode_of_kind(current.get('trajectory', 'keyboard')),
+        paused=bool(current.get('paused', False)))
+    gimbal_mode = read_gimbal_mode(node)
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    period = 1.0 / args.rate
+    last = time.monotonic()
+    drawn = 0
+    show_help = False
+
+    def publish(publisher, velocity):
+        message = Twist()
+        message.linear.x, message.linear.y, message.angular.z = velocity
+        publisher.publish(message)
+
+    try:
+        tty.setcbreak(fd)
+        while rclpy.ok():
+            ready, _, _ = select.select([fd], [], [], period)
+            now = time.monotonic()
+            if ready:
+                try:
+                    data = os.read(fd, 64).decode(errors='ignore')
+                except OSError:
+                    data = ''
+                if not data:            # the terminal or the docker exec client went away
+                    break
+                if data.startswith('\x1b') and len(data) > 1:
+                    continue            # an arrow or function key, not Esc
+                action = None
+                for char in data:
+                    action = state.press(char, now) or action
+                if action == 'quit':
+                    break
+                if action == 'help':
+                    show_help = not show_help
+                if action == 'camera':
+                    toggle_camera()
+            for request in state.take_requests():
+                if request[0] == control.PARAM:
+                    _, name, value = request
+                    ok, reason = driver.write(name, value)
+                    if not ok:
+                        state.message = f'{name} -> {value} refused: {reason}'
+                elif request[0] == control.RESET_TARGET:
+                    ok, reason = driver.reset_target()
+                    state.message = reason if reason else state.message
+            if now - last >= period:
+                velocities = state.step(now, now - last)
+                last = now
+                publish(sentry_pub, velocities[control.ACTOR_SENTRY])
+                if velocities[control.ACTOR_TARGET] is not None:
+                    publish(target_pub, velocities[control.ACTOR_TARGET])
+                lines = state.status(gimbal_mode=gimbal_mode)
+                if show_help:
+                    lines += [''] + control.HELP.splitlines()
+                drawn = redraw(lines, drawn)
+            rclpy.spin_once(node, timeout_sec=0.0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # Never leave an actor driving: zero both, whatever mode the target is in.
+        state.stop_all()
+        for _ in range(3):
+            publish(sentry_pub, (0.0, 0.0, 0.0))
+            publish(target_pub, (0.0, 0.0, 0.0))
+            time.sleep(0.02)
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        print('\nboth actors stopped; the simulation keeps running', flush=True)
+        node.destroy_node()
+        rclpy.try_shutdown()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
