@@ -83,9 +83,9 @@ import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription,
-                            LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
-                            TimerAction)
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, GroupAction,
+                            IncludeLaunchDescription, LogInfo, OpaqueFunction, RegisterEventHandler,
+                            SetEnvironmentVariable, TimerAction)
 from launch.events import Shutdown
 from launch.event_handlers import OnProcessExit, OnProcessStart, OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -482,20 +482,31 @@ def launch_setup(context, *args, **kwargs):
         control_rate = float(control_rate)
     if lite:
         world_path = _lite_world(world_path)
+    # The server and the GUI are always two processes (-s, -g). A combined `gz sim -r FILE` makes the
+    # server wait, without a timeout, for the GUI to publish the world once on /gazebo/starting_world
+    # (cmdsim8.rb wait_gui). When gz-transport discovery is slow, that one message is lost and the server
+    # never loads the world: 4 of 9 auto-aim container launches hung that way. -s and -g turn the
+    # handshake off. The GUI starts only after wait_for_gz_world sees the world (with the Sentry spawn):
+    # a -g GUI that comes up before the world exists can segfault at startup (2 of 17 container launches).
     if headless:
         gz_args = '-r -s --headless-rendering ' + world_path
-    elif not gui:
-        gz_args = '-r -s ' + world_path
     else:
+        gz_args = '-r -s ' + world_path
+    gz_sim_launch = PythonLaunchDescriptionSource(os.path.join(
+        get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py'))
+    gz_gui = []
+    if gui and not headless:
         # GUI layout: the chase camera follows the Sentry from the start (config/gui.config).
         gui_config = os.path.join(pkg, 'config', 'gui_lite.config' if lite else 'gui.config')
-        gz_args = f'-r --gui-config {gui_config} {world_path}'
+        gui_args = f'-g --gui-config {gui_config}'
+        # Scoped, so this include reads its own gz_args.
+        gz_gui = [LogInfo(msg=f'gz sim {gui_args}'),
+                  GroupAction([IncludeLaunchDescription(gz_sim_launch,
+                                                        launch_arguments={'gz_args': gui_args}.items())])]
     if flags['gz_server']:
         actions.append(LogInfo(msg=f'gz sim {gz_args}'))
-        actions.append(IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(
-                get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
-            launch_arguments={'gz_args': gz_args}.items()))
+        actions.append(GroupAction([IncludeLaunchDescription(
+            gz_sim_launch, launch_arguments={'gz_args': gz_args}.items())]))
     else:
         actions.append(LogInfo(msg='standalone:=false: not starting Gazebo; the master launch owns '
                                    f'the world ({world})'))
@@ -543,7 +554,7 @@ def launch_setup(context, *args, **kwargs):
 
         def after_world_wait(event, _context):
             if event.returncode == 0:
-                return [spawn_sentry]
+                return [spawn_sentry] + gz_gui
             # Spawning into a world that never loaded only adds timeouts; stop the whole launch instead.
             return [LogInfo(msg=f'ERROR: Gazebo did not load world {_world_name(world_path)} within '
                                 f'{WORLD_WAIT_S} s; stopping. Check the gz sim lines above, then launch again.'),
