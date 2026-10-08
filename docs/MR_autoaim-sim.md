@@ -20,7 +20,7 @@ gimbal emulation.
 | CV_Detection `gazebo-sim-CV` HEAD | `5a3acec`, clean |
 | controls_typec `main` HEAD (read-only) | `557596a` |
 | CV_Detection tests | 63/63 |
-| Smoke test | 16/16 plain sim; 24/24 with the aim stack (16 + `use_sim_time` on 8 aim nodes) |
+| Smoke test | 16/16 plain sim; 24/24 with the aim stack (16 + `use_sim_time` on 8 aim nodes). Now 26/26: see [Smoke count since 469bc84](#smoke-count-since-469bc84) |
 
 ## Steps
 
@@ -268,3 +268,12 @@ poses are ours.
   24/24 with the aim stack; fixed static run unchanged (lock 0.02 s, error 0.000 deg, hit 100%).
   Rates before -> after: cloud 15.2 -> 15.2 Hz, odometry 50.0 -> 50.0 Hz (simulation time), `/clock`
   984 -> 992 Hz wall, real-time factor 0.98 -> 0.98.
+
+## Smoke count since 469bc84
+
+Kaylie's `469bc84` adds two aim-stack nodes, `armor_truth_publisher` and `aim_truth_eval`. The smoke
+test checks `use_sim_time` on every node, so the aim-stack count is now **26/26** (16 + 10 aim nodes).
+The plain sim stays 16/16 headless (17/17 with the GUI, which adds RViz).
+
+Verified 2026-10-08 on `469bc84` plus the Gazebo startup fix: smoke 26/26 native (aim stack),
+16/16 in the `run-sim.sh` container.
