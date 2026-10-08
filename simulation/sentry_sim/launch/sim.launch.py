@@ -326,6 +326,24 @@ def _wait_for_world_script(world_name, physics_step, real_time_factor='', world_
             f'echo "Gazebo did not offer {service} within {timeout_s} s" >&2; exit 1')
 
 
+GUI_WAIT_S = 60   # wait_for_gz_gui: how long the GUI may take to start following the world
+
+
+def _wait_for_gui_script(world_name, timeout_s=GUI_WAIT_S):
+    """Shell script that waits until the GUI subscribes to /world/<name>/state. The gz GUI takes one full
+    snapshot of the world and only then subscribes to the state updates, so an entity spawned between the
+    two never reaches it (missing from the entity tree and the 3D view; the server has it). Exits 1 on
+    timeout."""
+    topic = f'/world/{world_name}/state'
+    return (f'end=$((SECONDS + {timeout_s})); '
+            f'while [ $SECONDS -lt $end ]; do '
+            f'if gz topic -i -t {topic} 2>/dev/null | grep -q "^Subscribers"; then '
+            # The subscriber is visible to discovery a moment before the server's publisher connects.
+            f'sleep 1; echo "Gazebo GUI is following {topic}"; exit 0; fi; '
+            f'sleep 0.5; done; '
+            f'echo "The Gazebo GUI did not subscribe to {topic} within {timeout_s} s" >&2; exit 1')
+
+
 def _bridge_config_without_clock(config_path):
     """Copy of the bridge config with the /clock entry removed, for standalone:=false. Returns its
     path; the file lives next to the lite worlds in a per-user temp directory."""
@@ -486,8 +504,9 @@ def launch_setup(context, *args, **kwargs):
     # server wait, without a timeout, for the GUI to publish the world once on /gazebo/starting_world
     # (cmdsim8.rb wait_gui). When gz-transport discovery is slow, that one message is lost and the server
     # never loads the world: 4 of 9 auto-aim container launches hung that way. -s and -g turn the
-    # handshake off. The GUI starts only after wait_for_gz_world sees the world (with the Sentry spawn):
-    # a -g GUI that comes up before the world exists can segfault at startup (2 of 17 container launches).
+    # handshake off. The GUI starts only after wait_for_gz_world sees the world: a -g GUI that comes up
+    # before the world exists can segfault at startup (2 of 17 container launches). The Sentry spawns
+    # once the GUI follows the world (wait_for_gz_gui), so the GUI shows it.
     if headless:
         gz_args = '-r -s --headless-rendering ' + world_path
     else:
@@ -552,9 +571,24 @@ def launch_setup(context, *args, **kwargs):
                             arguments=spawn_source + ['-name', 'sentry',
                                                       '-x', x, '-y', y, '-z', '0.05', '-Y', yaw])
 
+        def after_gui_wait(event, _context):
+            if event.returncode == 0:
+                return [spawn_sentry]
+            # The simulation does not need the GUI: spawn anyway; the GUI may not show the Sentry.
+            return [LogInfo(msg='WARNING: the Gazebo GUI is not following the world yet; spawning the '
+                                'Sentry anyway. If the GUI does not show it, the server still has it.'),
+                    spawn_sentry]
+
         def after_world_wait(event, _context):
             if event.returncode == 0:
-                return [spawn_sentry] + gz_gui
+                if not gz_gui:
+                    return [spawn_sentry]
+                # Spawn only once the GUI follows the world, or the GUI never shows the Sentry.
+                wait_for_gui = ExecuteProcess(
+                    cmd=['bash', '-c', _wait_for_gui_script(_world_name(world_path))],
+                    name='wait_for_gz_gui', output='screen')
+                return gz_gui + [wait_for_gui, RegisterEventHandler(OnProcessExit(
+                    target_action=wait_for_gui, on_exit=after_gui_wait))]
             # Spawning into a world that never loaded only adds timeouts; stop the whole launch instead.
             return [LogInfo(msg=f'ERROR: Gazebo did not load world {_world_name(world_path)} within '
                                 f'{WORLD_WAIT_S} s; stopping. Check the gz sim lines above, then launch again.'),
