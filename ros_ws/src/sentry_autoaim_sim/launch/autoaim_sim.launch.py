@@ -283,6 +283,8 @@ def launch_setup(context):
     # Spawn the target only after the Sentry exists (its odometry publisher advertises /odom). Two create
     # requests at once can make the Sentry's time out while the server loads the target, and the retry
     # then spawns a second, overlapping Sentry that blows up the contact solver.
+    # `gz topic -l` is not enough: it also lists /odom as soon as the bridge subscribes to it, before the
+    # Sentry exists. `gz topic -i` names the publishers.
     spin = trajectory['spin_rate'] or (6.0 if trajectory['trajectory'] == 'spin' else 0.0)
     start = Trajectory(trajectory['trajectory'], trajectory['sentry_x'], trajectory['sentry_y'],
                        trajectory['sentry_yaw'] - math.radians(trajectory['bearing_deg']),
@@ -307,7 +309,8 @@ def launch_setup(context):
     wait = ExecuteProcess(
         cmd=['bash', '-c', f'end=$((SECONDS + 120)); while [ $SECONDS -lt $end ]; do '
                            f'gz service -l 2>/dev/null | grep -qx "{service}" && '
-                           f'gz topic -l 2>/dev/null | grep -qx "/odom" && exit 0; sleep 0.5; done; exit 1'],
+                           f'gz topic -i -t /odom 2>/dev/null | grep -q "^Publishers" && exit 0; '
+                           f'sleep 0.5; done; exit 1'],
         name='wait_for_world_target', output='screen')
     spawn = ['gz', 'service', '-s', service, '--reqtype', 'gz.msgs.EntityFactory', '--reptype',
              'gz.msgs.Boolean', '--timeout', '10000', '--req',
