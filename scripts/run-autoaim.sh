@@ -49,6 +49,11 @@ ros_source() {
     set +u
     # shellcheck disable=SC1090
     source "/opt/ros/${ROS_DISTRO}/setup.bash"
+    # /opt/ros_gz exists only in the arm64 sim image, where ros_gz is built from source (as run-sim.sh).
+    if [[ -f /opt/ros_gz/install/setup.bash ]]; then
+        # shellcheck disable=SC1091
+        source /opt/ros_gz/install/setup.bash
+    fi
     if [[ -f "${repo_root}/ros_ws/install/setup.bash" ]]; then
         # shellcheck disable=SC1091
         source "${repo_root}/ros_ws/install/setup.bash"
