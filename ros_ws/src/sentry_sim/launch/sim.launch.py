@@ -83,9 +83,10 @@ import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription,
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription,
                             LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
                             TimerAction)
+from launch.events import Shutdown
 from launch.event_handlers import OnProcessExit, OnProcessStart, OnShutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (Command, EnvironmentVariable, FindExecutable, LaunchConfiguration,
@@ -296,7 +297,11 @@ def _world_physics(world_path):
     return step, factor
 
 
-def _wait_for_world_script(world_name, physics_step, real_time_factor='', world_path=None, timeout_s=120):
+WORLD_WAIT_S = 120   # wait_for_gz_world: how long the server may take to load the world
+
+
+def _wait_for_world_script(world_name, physics_step, real_time_factor='', world_path=None,
+                           timeout_s=WORLD_WAIT_S):
     """Shell script that waits until the world's create service exists (the server has loaded the
     world and can spawn), then optionally changes the physics step and the real-time factor. Exits 1 on
     timeout.
@@ -318,7 +323,7 @@ def _wait_for_world_script(world_name, physics_step, real_time_factor='', world_
             f'if gz service -l 2>/dev/null | grep -qx "{service}"; then '
             f'echo "Gazebo world {world_name} is ready"; {physics}exit 0; fi; '
             f'sleep 0.5; done; '
-            f'echo "Gazebo did not offer {service} within {timeout_s} s; spawning anyway"; exit 1')
+            f'echo "Gazebo did not offer {service} within {timeout_s} s" >&2; exit 1')
 
 
 def _bridge_config_without_clock(config_path):
@@ -532,11 +537,19 @@ def launch_setup(context, *args, **kwargs):
                                                       world_path)],
             name='wait_for_gz_world', output='screen')
         actions.append(wait_for_world)
-        actions.append(RegisterEventHandler(OnProcessExit(target_action=wait_for_world, on_exit=[
-            Node(package='ros_gz_sim', executable='create', name='spawn_sentry', output='screen',
-                 arguments=spawn_source + ['-name', 'sentry',
-                                           '-x', x, '-y', y, '-z', '0.05', '-Y', yaw]),
-        ])))
+        spawn_sentry = Node(package='ros_gz_sim', executable='create', name='spawn_sentry', output='screen',
+                            arguments=spawn_source + ['-name', 'sentry',
+                                                      '-x', x, '-y', y, '-z', '0.05', '-Y', yaw])
+
+        def after_world_wait(event, _context):
+            if event.returncode == 0:
+                return [spawn_sentry]
+            # Spawning into a world that never loaded only adds timeouts; stop the whole launch instead.
+            return [LogInfo(msg=f'ERROR: Gazebo did not load world {_world_name(world_path)} within '
+                                f'{WORLD_WAIT_S} s; stopping. Check the gz sim lines above, then launch again.'),
+                    EmitEvent(event=Shutdown(reason='Gazebo world did not load'))]
+        actions.append(RegisterEventHandler(OnProcessExit(target_action=wait_for_world,
+                                                          on_exit=after_world_wait)))
     else:
         actions.append(LogInfo(msg='standalone:=false: not spawning the Sentry and not setting physics; '
                                    'the master launch owns both'))
