@@ -1,0 +1,641 @@
+#usda 1.0
+(
+    defaultPrim = "sentry"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "sentry"
+{
+    def Xform "base_footprint" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsArticulationRootAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.001, 0.001, 0.001)
+        float physics:mass = 0.1
+    }
+
+    def Xform "turret_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0.188)
+        float physics:mass = 15
+
+        def Xform "chassis"
+        {
+            double3 xformOp:translate = (0, 0, 0.195)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.55, 0.55, 0.6)]
+                double size = 2
+                float3 xformOp:scale = (0.26, 0.26, 0.085)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "armor"
+        {
+            double3 xformOp:translate = (0, 0, 0.18)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.15, 0.15, 0.15)]
+                double size = 2
+                float3 xformOp:scale = (0.29, 0.29, 0.07)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "ring"
+        {
+            double3 xformOp:translate = (0, 0, 0.323)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Z"
+                double height = 0.10599999999999998
+                color3f[] primvars:displayColor = [(0.75, 0.75, 0.75)]
+                double radius = 0.155
+            }
+        }
+
+        def Xform "post_left"
+        {
+            double3 xformOp:translate = (-0.020000000000000004, 0.072, 0.36)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.85)]
+                double size = 2
+                float3 xformOp:scale = (0.08, 0.007, 0.15)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "topplate_left"
+        {
+            double3 xformOp:translate = (0.055, 0.072, 0.525)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.85)]
+                double size = 2
+                float3 xformOp:scale = (0.105, 0.003, 0.025)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "post_right"
+        {
+            double3 xformOp:translate = (-0.020000000000000004, -0.072, 0.36)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.85)]
+                double size = 2
+                float3 xformOp:scale = (0.08, 0.007, 0.15)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "topplate_right"
+        {
+            double3 xformOp:translate = (0.055, -0.072, 0.525)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.85)]
+                double size = 2
+                float3 xformOp:scale = (0.105, 0.003, 0.025)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "loc_bracket"
+        {
+            double3 xformOp:translate = (-0.074, 0.10450000000000001, 0.529)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.85)]
+                double size = 2
+                float3 xformOp:scale = (0.031, 0.0285, 0.074)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsFixedJoint "base_footprint_to_turret"
+    {
+        rel physics:body0 = </sentry/base_footprint>
+        rel physics:body1 = </sentry/turret_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "fl_steer_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0004, 0.0004, 0.0003)
+        float physics:mass = 0.3
+
+        def Xform "fork"
+        {
+            double3 xformOp:translate = (0, 0, 0.045)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom"
+            {
+                color3f[] primvars:displayColor = [(0.35, 0.35, 0.4)]
+                double size = 2
+                float3 xformOp:scale = (0.03, 0.05, 0.045)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "fl_steer_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 60
+        float drive:angular:physics:maxForce = 2
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/fl_steer_link>
+        point3f physics:localPos0 = (0.18, 0.18, 0.065)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "fl_wheel_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0005058333, 0.000845, 0.0005058333)
+        float physics:mass = 0.4
+
+        def Xform "tyre"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom"
+            {
+                uniform token axis = "Y"
+                double height = 0.05
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+            }
+        }
+
+        def Xform "tyre_collider"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Sphere "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+                token visibility = "invisible"
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "fl_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 150
+        float drive:angular:physics:maxForce = 4
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </sentry/fl_steer_link>
+        rel physics:body1 = </sentry/fl_wheel_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "fr_steer_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0004, 0.0004, 0.0003)
+        float physics:mass = 0.3
+
+        def Xform "fork"
+        {
+            double3 xformOp:translate = (0, 0, 0.045)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom"
+            {
+                color3f[] primvars:displayColor = [(0.35, 0.35, 0.4)]
+                double size = 2
+                float3 xformOp:scale = (0.03, 0.05, 0.045)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "fr_steer_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 60
+        float drive:angular:physics:maxForce = 2
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/fr_steer_link>
+        point3f physics:localPos0 = (0.18, -0.18, 0.065)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "fr_wheel_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0005058333, 0.000845, 0.0005058333)
+        float physics:mass = 0.4
+
+        def Xform "tyre"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom"
+            {
+                uniform token axis = "Y"
+                double height = 0.05
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+            }
+        }
+
+        def Xform "tyre_collider"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Sphere "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+                token visibility = "invisible"
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "fr_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 150
+        float drive:angular:physics:maxForce = 4
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </sentry/fr_steer_link>
+        rel physics:body1 = </sentry/fr_wheel_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "rl_steer_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0004, 0.0004, 0.0003)
+        float physics:mass = 0.3
+
+        def Xform "fork"
+        {
+            double3 xformOp:translate = (0, 0, 0.045)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom"
+            {
+                color3f[] primvars:displayColor = [(0.35, 0.35, 0.4)]
+                double size = 2
+                float3 xformOp:scale = (0.03, 0.05, 0.045)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "rl_steer_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 60
+        float drive:angular:physics:maxForce = 2
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/rl_steer_link>
+        point3f physics:localPos0 = (-0.18, 0.18, 0.065)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "rl_wheel_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0005058333, 0.000845, 0.0005058333)
+        float physics:mass = 0.4
+
+        def Xform "tyre"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom"
+            {
+                uniform token axis = "Y"
+                double height = 0.05
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+            }
+        }
+
+        def Xform "tyre_collider"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Sphere "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+                token visibility = "invisible"
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "rl_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 150
+        float drive:angular:physics:maxForce = 4
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </sentry/rl_steer_link>
+        rel physics:body1 = </sentry/rl_wheel_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "rr_steer_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0004, 0.0004, 0.0003)
+        float physics:mass = 0.3
+
+        def Xform "fork"
+        {
+            double3 xformOp:translate = (0, 0, 0.045)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom"
+            {
+                color3f[] primvars:displayColor = [(0.35, 0.35, 0.4)]
+                double size = 2
+                float3 xformOp:scale = (0.03, 0.05, 0.045)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "rr_steer_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 60
+        float drive:angular:physics:maxForce = 2
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/rr_steer_link>
+        point3f physics:localPos0 = (-0.18, -0.18, 0.065)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "rr_wheel_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0005058333, 0.000845, 0.0005058333)
+        float physics:mass = 0.4
+
+        def Xform "tyre"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom"
+            {
+                uniform token axis = "Y"
+                double height = 0.05
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+            }
+        }
+
+        def Xform "tyre_collider"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Sphere "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.2, 0.2, 0.2)]
+                double radius = 0.065
+                token visibility = "invisible"
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "rr_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 150
+        float drive:angular:physics:maxForce = 4
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </sentry/rr_steer_link>
+        rel physics:body1 = </sentry/rr_wheel_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "pitch_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0.07, 0, 0)
+        float physics:mass = 1.5
+
+        def Xform "shooter"
+        {
+            double3 xformOp:translate = (0.07, 0, 0.005000000000000001)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.9, 0.75, 0.1)]
+                double size = 2
+                float3 xformOp:scale = (0.13, 0.06, 0.045)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "barrel"
+        {
+            double3 xformOp:translate = (0.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cylinder "geom"
+            {
+                uniform token axis = "X"
+                double height = 0.1
+                color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)]
+                double radius = 0.012
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "pitch_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 12
+        float drive:angular:physics:maxForce = 3
+        float drive:angular:physics:stiffness = 80
+        float drive:angular:physics:targetPosition = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/pitch_link>
+        point3f physics:localPos0 = (0, 0, 0.482)
+        point3f physics:localPos1 = (0, 0, 0)
+        float physics:lowerLimit = -25
+        float physics:upperLimit = 28
+    }
+
+    def Xform "camera_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00001, 0.00001, 0.00001)
+        float physics:mass = 0.05
+
+        def Xform "body"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom"
+            {
+                color3f[] primvars:displayColor = [(0.1, 0.1, 0.1)]
+                double size = 2
+                float3 xformOp:scale = (0.01, 0.015, 0.01)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+    }
+
+    def PhysicsFixedJoint "pitch_to_camera"
+    {
+        rel physics:body0 = </sentry/pitch_link>
+        rel physics:body1 = </sentry/camera_link>
+        point3f physics:localPos0 = (0.05, 0, 0.06)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "camera_optical" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.000001, 0.000001, 0.000001)
+        float physics:mass = 0.001
+        quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+        uniform token[] xformOpOrder = ["xformOp:orient"]
+    }
+
+    def PhysicsFixedJoint "camera_to_optical"
+    {
+        rel physics:body0 = </sentry/camera_link>
+        rel physics:body1 = </sentry/camera_optical>
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+}
+
