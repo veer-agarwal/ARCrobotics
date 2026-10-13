@@ -100,18 +100,23 @@ use that argument, so the Sentry has no independent turret yaw.
 
 ### Camera frame
 
-The camera sits on `pitch_link` at `xyz="0.05 0 0.06"`. The sensor looks along
-`camera_link` +X. `camera_optical` is `camera_link` rotated
-`rpy="-pi/2 0 -pi/2"`.
+The camera is the one `sentry.urdf.xacro` defines and Gazebo publishes on
+`/camera/image`. `arc_isaac/sources/camera_model.py` reads it.
 
-Intrinsics come from
-`sentry_autoaim_sim/config/camera.yaml`:
-640 x 480, `fx = fy = 386.8`, `cx = 320.0`, `cy = 240.0`. That is a horizontal
-field of view of 79.2 degrees.
+- Mount: on `pitch_link` at `xyz="0.05 0 0.06"`. The sensor looks along
+  `camera_link` +X. `camera_optical` is `camera_link` rotated
+  `rpy="-pi/2 0 -pi/2"`.
+- Image: 640 x 480 at 30 Hz.
+- Field of view: 1.2 rad horizontal, 68.8 degrees.
+- Intrinsics: `fx = fy = width / (2 tan(hfov / 2)) = 467.7`, `cx = 320`,
+  `cy = 240`.
+- Clip: 0.05 m to 30 m.
 
-**Documented:** `camera.yaml` states these values are derived from
-`CV_Detection`'s solver field of view, not from a calibrated Basler. Do not
-treat them as a calibration.
+This is **not** `sentry_autoaim_sim/config/camera.yaml`. That file is the
+auto-aim solver's camera, 79.2 degrees with `fx = 386.8`. The robot description
+keeps the two apart on purpose and says not to unify them until the real
+Basler calibration is measured. Parity with Gazebo's `/camera/image` means the
+1.2 rad camera. The auto-aim camera belongs to Phase 2.
 
 ## Opponent frame
 
@@ -229,6 +234,19 @@ Do not copy physics or kinematics code into this repository. Import it.
 `arc_isaac.paths.add_gazebo_packages_to_path()` puts both on `sys.path`.
 Every file read from `controls_odin1_nav` is listed in `arc_isaac/paths.py` and
 hashed in `sources.lock`.
+
+## Build time and run time
+
+Reading `controls_odin1_nav` happens at **build time** only. A run uses the
+committed files under `assets/`: the USD, and `sentry_params.json` for the
+dimensions and the camera. So the simulation starts with no sibling checkout.
+
+Do not call `paths.source()` from `arc_isaac/scene.py`, `arc_isaac/params.py`,
+or anything a run imports. Add the value to
+`arc_isaac/assets/build_params.py` instead. A unit test enforces this.
+
+The one exception is `--drive demo`, which imports the swerve kinematics from
+the sibling and holds the robot still when it is absent.
 Copying them would fork the kinematics and the trajectory definitions.
 
 ## Do not change Gazebo behaviour

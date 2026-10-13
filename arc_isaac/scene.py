@@ -15,8 +15,8 @@ from isaacsim.core.utils.stage import add_reference_to_stage
 from pxr import Gf, PhysxSchema, UsdGeom, UsdLux
 
 from . import paths
-from .scene_constants import (ARENA_FILES, CAMERA_XYZ_URDF,  # noqa: F401
-                              FLOOR_TOP_Z, SPAWN_CLEARANCE, START_POSES)
+from .scene_constants import (ARENA_FILES, FLOOR_TOP_Z,  # noqa: F401
+                              SPAWN_CLEARANCE, START_POSES)
 
 
 def robot_path(namespace=''):
@@ -84,36 +84,7 @@ def _tune_articulation(stage, sentry_path):
     api.CreateEnabledSelfCollisionsAttr().Set(False)
 
 
-def camera_intrinsics():
-    """The camera block of sentry_autoaim_sim/config/camera.yaml.
-
-    Parsed by hand so the simulator has no YAML dependency for six numbers. A
-    structural change to the file raises instead of falling back to a default.
-    """
-    wanted = ('width', 'height', 'fx', 'fy', 'cx', 'cy')
-    found, in_block = {}, False
-    with open(paths.source('camera_yaml'), encoding='utf-8') as handle:
-        for line in handle:
-            if line.startswith('camera_intrinsics:'):
-                in_block = True
-            elif in_block:
-                if line[:1] not in (' ', '\t'):
-                    break
-                key, _, value = line.strip().partition(':')
-                if key in wanted:
-                    found[key] = float(value.strip())
-    missing = [k for k in wanted if k not in found]
-    if missing:
-        raise ValueError(f'camera.yaml is missing {missing}')
-    return found
-
-
-def horizontal_fov(intr):
-    """camera.yaml stores fx, not a field of view."""
-    return 2.0 * math.atan(intr['width'] / (2.0 * intr['fx']))
-
-
-def attach_camera(stage, sentry_path, intr, mount=CAMERA_XYZ_URDF):
+def attach_camera(stage, sentry_path, camera, mount=None):
     """One RGB camera on camera_link, looking along that link's +X.
 
     A USD camera looks down its own -Z with +Y up. To look along the link's
@@ -121,22 +92,27 @@ def attach_camera(stage, sentry_path, intr, mount=CAMERA_XYZ_URDF):
     from the ROS optical frame `camera_optical` by the 180 degree flip between
     "+Z forward, +Y down" and "-Z forward, +Y up".
     """
+    urdf_mount = tuple(camera['mount_xyz'])
+    mount = urdf_mount if mount is None else tuple(mount)
     path = f'{sentry_path}/camera_link/rgb'
-    camera = UsdGeom.Camera.Define(stage, path)
-    xform = UsdGeom.Xformable(camera)
+    prim = UsdGeom.Camera.Define(stage, path)
+    xform = UsdGeom.Xformable(prim)
     xform.ClearXformOpOrder()
-    delta = tuple(m - u for m, u in zip(mount, CAMERA_XYZ_URDF))
+    # camera_link already sits at the URDF mount; apply only the difference.
+    delta = tuple(m - u for m, u in zip(mount, urdf_mount))
     if any(abs(v) > 1e-9 for v in delta):
         xform.AddTranslateOp().Set(Gf.Vec3d(*delta))
     xform.AddRotateXYZOp().Set(Gf.Vec3f(90.0, 0.0, -90.0))
 
-    # Solve the focal length for the field of view the intrinsics imply, so
-    # the rendered image matches what the CV stack expects.
+    # Solve the focal length for the Gazebo camera's field of view, so the
+    # rendered image has the intrinsics /camera/camera_info will report.
+    # Square pixels: the vertical aperture follows the image aspect ratio.
     aperture = 24.0
-    focal = (aperture / 2.0) / math.tan(horizontal_fov(intr) / 2.0)
-    camera.CreateHorizontalApertureAttr().Set(aperture)
-    camera.CreateVerticalApertureAttr().Set(
-        aperture * intr['height'] / intr['width'])
-    camera.CreateFocalLengthAttr().Set(focal)
-    camera.CreateClippingRangeAttr().Set(Gf.Vec2f(0.05, 60.0))
+    focal = (aperture / 2.0) / math.tan(camera['hfov_rad'] / 2.0)
+    prim.CreateHorizontalApertureAttr().Set(aperture)
+    prim.CreateVerticalApertureAttr().Set(
+        aperture * camera['height'] / camera['width'])
+    prim.CreateFocalLengthAttr().Set(focal)
+    # Near and far clip as the Gazebo sensor: 0.05 m to 30 m.
+    prim.CreateClippingRangeAttr().Set(Gf.Vec2f(0.05, 30.0))
     return path

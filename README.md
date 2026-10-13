@@ -7,9 +7,37 @@ the 2026 arena with the same ROS interface as the Gazebo simulation.
 - [INTERFACES.md](INTERFACES.md): the ROS contract to reproduce
 - [CONVENTIONS.md](CONVENTIONS.md): frames, units, PhysX rules
 
-Run every command on the workstation, from the repository root.
+Run every command on the workstation.
 
-## Layout on disk
+## Quick start
+
+One command, from any directory, in one terminal:
+
+```bash
+~/ARC-Robotics/isaac_sim/run.sh
+```
+
+A window opens with the arena and one Sentry driving a scripted square. Isaac
+Sim takes about a minute to start. Close the window or press `Ctrl+C` to stop.
+
+To check that everything works, also one command:
+
+```bash
+~/ARC-Robotics/isaac_sim/run.sh check
+```
+
+It runs the unit tests, the sources check and a headless simulation, and ends
+with `ALL CHECKS PASSED`.
+
+## What needs what
+
+| To do this | You need |
+|---|---|
+| Run the simulation | this repository and Isaac Sim |
+| Run the scripted demo drive | also `controls_odin1_nav` |
+| Run the unit tests, rebuild the assets | also `controls_odin1_nav` |
+
+`controls_odin1_nav` is expected beside this repository:
 
 ```
 ~/ARC-Robotics/
@@ -17,12 +45,13 @@ Run every command on the workstation, from the repository root.
 └── controls_odin1_nav/   read, never written
 ```
 
-This repository does not copy the Sentry dimensions, the arena, or the swerve
-kinematics. It reads them from `controls_odin1_nav`, so the two simulators
-cannot drift apart. Set `ARC_CONTROLS_ROOT` if that checkout is elsewhere.
+Set `ARC_CONTROLS_ROOT` if it is elsewhere. Use its `odin1-gazebo-sim`
+branch: `main` does not have the 2026 arena or the Sentry model yet.
 
-The generated assets under `assets/` are committed, so the simulation loads
-without the sibling. Rebuilding them needs it.
+This repository does not copy the Sentry dimensions, the arena, or the swerve
+kinematics. It reads them from `controls_odin1_nav` when the assets are
+built, so the two simulators cannot drift apart. The built assets are
+committed, which is why a run does not need the sibling.
 
 ## Prerequisites
 
@@ -41,10 +70,10 @@ unzip -q ~/Downloads/isaac-sim-standalone-6.1.0-linux-x86_64.zip -d ~/isaacsim
 ~/isaacsim/post_install.sh
 ```
 
-## Run
+## Options
 
 ```bash
-~/isaacsim/python.sh scripts/run_sentry.py
+./run.sh --help
 ```
 
 | Option | Effect |
@@ -58,23 +87,16 @@ unzip -q ~/Downloads/isaac-sim-standalone-6.1.0-linux-x86_64.zip -d ~/isaacsim
 | `--camera-xyz X,Y,Z` | camera mount in the `pitch_link` frame |
 | `--save-frame PATH` | write one camera PNG and exit |
 
-The ROS interface is not wired up yet. Until it is, `--drive demo` moves the
-chassis with an in-process swerve controller.
+The robot is not controlled by ROS yet. `--drive demo`, the default, replays a
+fixed square through a simplified in-process controller. It is a smoke test,
+not the controller: see [INTERFACES.md](INTERFACES.md) for the real command
+path.
 
-## Check
-
-```bash
-python3 -m unittest discover -s tests/unit -t .
-python3 scripts/check_sources.py
-~/isaacsim/python.sh scripts/run_sentry.py --headless --steps 800
-```
-
-Expected results:
+## What the check expects
 
 - The unit tests pass. They need neither Isaac Sim nor ROS.
-- `check_sources.py` prints `sources match the lock`.
-- The Sentry settles at `z = 0.0120`, holds that height while it drives, and
-  returns near its spawn.
+- `sources match the lock`: the committed assets are current.
+- The Sentry settles at `z = 0.0120`, the floor top.
 
 ## Rebuild the assets
 
@@ -84,8 +106,8 @@ Run this after a change to `sentry_dims.xacro` or `arc_arena.sdf`:
 scripts/build_assets.sh
 ```
 
-It rewrites `assets/` and `sources.lock`. The assets are text `.usda` so a diff
-is readable. They are generated files: change the builder or the source, not
+It rewrites `assets/` and `sources.lock`. The assets are text `.usda` and JSON
+so a diff is readable. They are generated files: change the builder or the source, not
 the asset.
 
 `scripts/check_sources.py` fails when a source changed after the assets were
@@ -95,7 +117,7 @@ built, and names the file.
 
 | Tier | Needs | Covers |
 |---|---|---|
-| `tests/unit` | Python 3 | source readers, rotation maths, contract against the Gazebo bridge table, lock file, committed assets |
+| `tests/unit` | Python 3, PyYAML, `controls_odin1_nav` | source readers, camera, rotation maths, contract against the Gazebo bridge table, lock file, committed assets |
 | `tests/sim` | Isaac Sim | resting pose, velocity tracking, barrier contact, sensors. Not written yet |
 | `tests/parity` | ROS 2 Humble | the Gazebo checkers against Isaac. Not written yet |
 
@@ -104,15 +126,17 @@ built, and names the file.
 ```
 arc_isaac/
 ├── paths.py             finds controls_odin1_nav; lists every file read from it
+├── params.py            runtime parameters, from committed JSON
 ├── rotation.py          fixed-axis RPY to quaternion, plain Python
 ├── scene.py             stage, arena, Sentry, camera
 ├── scene_constants.py   start poses and floor height, no Isaac import
-├── sources/             readers for arc_arena.sdf and sentry_dims.xacro
+├── sources/             readers for the arena, the dimensions and the camera
 ├── assets/              USD builders
 ├── control/             in-process swerve controller, for runs without ROS
 └── ros/contract.py      the ROS interface as data
+run.sh                   the one command
 scripts/                 run_sentry.py, build_assets.sh, check_sources.py
-assets/                  generated USD
+assets/                  generated USD and runtime parameters
 experimental/opponent/   a scripted, sensor-free opponent; outside Phase 1
 ```
 
@@ -123,7 +147,7 @@ CONVENTIONS.md for the measurement.
 
 **The camera cannot see a low target at range.** At the Gazebo mount the lens
 sits 0.01 m above the shooter body, which hides everything below about 4
-degrees. Use `--camera-xyz 0.26,0,0.06` to clear it.
+degrees. Use `./run.sh --camera-xyz 0.26,0,0.06` to clear it.
 
 **The long barrier is 1.2 m ahead of the Red spawn.** Driving forward parks
 the Sentry against it at `x = -4.040`. That is correct contact, not a fault.

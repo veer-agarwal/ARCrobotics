@@ -12,11 +12,6 @@
       "sha256": "878e25df314fc005e0c79b3ffc51483d3fde965f4c236411dcbbd30bfe96a2e5",
       "uncommitted": false
     },
-    "camera_yaml": {
-      "path": "ros_ws/src/sentry_autoaim_sim/config/camera.yaml",
-      "sha256": "e605ac9fa86b5076384073ed6bba6fd791696171e13c224d9f321fb26b3aec09",
-      "uncommitted": false
-    },
     "deployment": {
       "path": "config/deployments/shanghai_sentry.yaml",
       "sha256": "faf119c2167188c5a6243857a90a375ccf98216b4fc2ff0ffcf471bd93655f99",
@@ -35,6 +30,11 @@
     "sentry_dims": {
       "path": "ros_ws/src/sentry_sim/urdf/sentry_dims.xacro",
       "sha256": "434ee713a37a6492cd47e03f7f207062b06968fb9f7619ed6b6cf5adeda7bb6f",
+      "uncommitted": false
+    },
+    "sentry_urdf": {
+      "path": "ros_ws/src/sentry_sim/urdf/sentry.urdf.xacro",
+      "sha256": "be0094d24905d9791d4106000f0e2e7181727b55b3672ea987c323f03ab19c8b",
       "uncommitted": false
     },
     "swerve_kinematics": {

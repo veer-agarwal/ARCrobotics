@@ -27,11 +27,11 @@ CONTROLS_ENV = 'ARC_CONTROLS_ROOT'
 # without listing it here would escape sources.lock.
 SOURCES = {
     'sentry_dims': 'ros_ws/src/sentry_sim/urdf/sentry_dims.xacro',
+    'sentry_urdf': 'ros_ws/src/sentry_sim/urdf/sentry.urdf.xacro',
     'odin1_xacro': 'ros_ws/src/sentry_sim/urdf/odin1.urdf.xacro',
     'arena_sdf': 'ros_ws/src/sentry_sim/worlds/arc_arena.sdf',
     'gazebo_bridge': 'ros_ws/src/sentry_sim/config/gazebo_bridge.yaml',
     'swerve_kinematics': 'ros_ws/src/sentry_sim/sentry_sim/swerve_kinematics.py',
-    'camera_yaml': 'ros_ws/src/sentry_autoaim_sim/config/camera.yaml',
     'deployment': 'config/deployments/shanghai_sentry.yaml',
     # Read only by experimental/opponent.
     'armor_plate': 'ros_ws/src/sentry_sim/models/armor_plate/model.sdf',
@@ -54,8 +54,8 @@ def controls_root():
         raise RuntimeError(
             f'controls_odin1_nav not found at {root}. Clone it beside this '
             f'repository or set {CONTROLS_ENV}. The committed assets under '
-            'assets/ still load without it; only rebuilding them and the '
-            'in-process swerve controller need it.')
+            'assets/ still load and run without it; only rebuilding them, the '
+            'unit tests and the in-process demo drive need it.')
     return root
 
 

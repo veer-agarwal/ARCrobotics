@@ -73,6 +73,11 @@ range limits are non-finite points. The mount equals `odin1.body_to_imu` in
 `config/deployments/shanghai_sentry.yaml`. `imu -> lidar` is identity, because
 the factory extrinsic is not in Git.
 
+**Camera.** 640 x 480, 1.2 rad horizontal field of view, so `CameraInfo`
+reports `fx = fy = 467.7`, `cx = 320`, `cy = 240`. This is the operator camera
+in `sentry.urdf.xacro`, not the 79.2 degree auto-aim solver camera in
+`camera.yaml`.
+
 **Joint states.** Names match the Gazebo model: `{fl,fr,rl,rr}_steer_joint`,
 `{fl,fr,rl,rr}_wheel_joint`, `pitch_joint`.
 

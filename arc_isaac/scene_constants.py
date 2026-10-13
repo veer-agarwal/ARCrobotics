@@ -19,9 +19,3 @@ ARENA_FILES = {
     'full': 'arc_arena_2026.usda',
     'red_half': 'arc_arena_2026_red_half.usda',
 }
-
-# Camera mount in the pitch_link frame, from `pitch_to_camera` in
-# sentry.urdf.xacro. At this mount the lens sits 0.01 m above the shooter box,
-# which reaches 0.15 m further forward, so the shooter hides everything below
-# about 4 degrees. That is faithful to the Gazebo model.
-CAMERA_XYZ_URDF = (0.05, 0.0, 0.06)

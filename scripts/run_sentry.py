@@ -1,9 +1,15 @@
 """Phase 1 entry point: one Sentry in the 2026 arena.
 
-Run on the workstation, from the repository root:
+Run on the workstation, from any directory:
 
-    ~/isaacsim/python.sh scripts/run_sentry.py
-    ~/isaacsim/python.sh scripts/run_sentry.py --headless --steps 800
+    ./run.sh
+    ./run.sh --headless --steps 800
+
+`run.sh` finds Isaac Sim and calls this file with its bundled Python.
+
+This runs from the committed assets alone. It does not need a
+controls_odin1_nav checkout, with one exception: `--drive demo` imports the
+swerve kinematics from there, and holds the robot still if it is missing.
 
 The ROS interface in arc_isaac/ros/contract.py is not wired up yet. Until it
 is, `--drive demo` moves the chassis with the in-process swerve controller so
@@ -32,7 +38,7 @@ def parse_args():
                         help='gimbal pitch hold; positive is nose DOWN')
     parser.add_argument('--camera-xyz', default=None, metavar='X,Y,Z',
                         help='camera mount in pitch_link; default is the '
-                             'Gazebo value 0.05,0,0.06')
+                             'Gazebo mount')
     parser.add_argument('--save-frame', default=None,
                         help='write one camera PNG to this path and exit')
     return parser.parse_args()
@@ -51,12 +57,8 @@ simulation_app = SimulationApp({
 import numpy as np  # noqa: E402
 from isaacsim.core.api import SimulationContext  # noqa: E402
 
-from arc_isaac import paths, scene  # noqa: E402
-from arc_isaac.sources import sentry_dims  # noqa: E402
-
-paths.add_gazebo_packages_to_path()
-from arc_isaac.control.swerve_inprocess import SwerveChassis  # noqa: E402
-from sentry_sim.swerve_kinematics import MODULES  # noqa: E402
+from arc_isaac import params, paths, scene  # noqa: E402
+from arc_isaac.ros.contract import MODULES  # noqa: E402
 
 PHYSICS_DT = 1.0 / 120.0
 RENDER_DT = 1.0 / 60.0
@@ -89,19 +91,34 @@ class SquareDemo:
         return (0.0, 0.0, 0.0)
 
 
+def load_demo_chassis(dims):
+    """The in-process swerve controller, or None when it cannot be loaded.
+
+    It imports sentry_sim.swerve_kinematics from controls_odin1_nav rather
+    than carrying a copy, so it is the one part of a run that needs that
+    checkout. Everything else runs from the committed assets.
+    """
+    try:
+        paths.add_gazebo_packages_to_path()
+        from arc_isaac.control.swerve_inprocess import SwerveChassis
+    except (RuntimeError, ImportError) as error:
+        print(f'demo drive unavailable, holding still: {error}')
+        return None
+    return SwerveChassis(dims)
+
+
 def main():
-    dims = sentry_dims.load()
-    derived = sentry_dims.derived(dims)
-    intr = scene.camera_intrinsics()
+    config = params.load()
+    dims, derived, camera = config['dims'], config['derived'], config['camera']
 
     stage = scene.build_stage(ARGS.subset)
     sentry_path = scene.add_sentry(stage, ARGS.start)
-    mount = scene.CAMERA_XYZ_URDF
+    mount = tuple(camera['mount_xyz'])
     if ARGS.camera_xyz:
         mount = tuple(float(v) for v in ARGS.camera_xyz.split(','))
         if len(mount) != 3:
             raise SystemExit('--camera-xyz needs three numbers: X,Y,Z')
-    camera_path = scene.attach_camera(stage, sentry_path, intr, mount)
+    camera_path = scene.attach_camera(stage, sentry_path, camera, mount)
 
     context = SimulationContext(physics_dt=PHYSICS_DT, rendering_dt=RENDER_DT,
                                 stage_units_in_meters=1.0)
@@ -119,7 +136,7 @@ def main():
     pitch_target = max(derived['pitch_lower'],
                        min(derived['pitch_upper'], math.radians(ARGS.pitch_deg)))
 
-    chassis = SwerveChassis(dims)
+    chassis = load_demo_chassis(dims) if ARGS.drive == 'demo' else None
     demo = SquareDemo()
 
     start = scene.START_POSES[ARGS.start]
@@ -127,8 +144,10 @@ def main():
     print(f'arena     {ARGS.subset}')
     print(f'sentry    start {ARGS.start} ({start[0]}, {start[1]}) '
           f'yaw {math.degrees(start[2]):.0f} deg, {len(dof)} DOF')
-    print(f'camera    {int(intr["width"])}x{int(intr["height"])}, hfov '
-          f'{math.degrees(scene.horizontal_fov(intr)):.1f} deg, mount {mount}')
+    print(f'camera    {camera["width"]}x{camera["height"]}, hfov '
+          f'{math.degrees(camera["hfov_rad"]):.1f} deg, fx {camera["fx"]:.1f}, '
+          f'mount {mount}')
+    print(f'drive     {"scripted square (in-process)" if chassis else "still"}')
     print(f'physics   {1.0 / PHYSICS_DT:.0f} Hz, render {1.0 / RENDER_DT:.0f} Hz')
     print('---')
 
@@ -147,16 +166,18 @@ def main():
         # substeps, so step * PHYSICS_DT would undercount elapsed time.
         t = context.current_time
 
-        positions = sentry.get_joint_positions()[0]
-        steer_angles = {m: float(positions[i]) for m, i in zip(MODULES, steer_idx)}
-        command = (0.0, 0.0, 0.0) if ARGS.drive == 'still' else demo.command(t)
-        steer_rates, wheel_rates = chassis.targets(*command, steer_angles)
-
+        # Zero rate targets hold the modules and wheels still.
         velocities = np.zeros((1, len(dof)), dtype=np.float32)
-        for m, i in zip(MODULES, steer_idx):
-            velocities[0, i] = steer_rates[m]
-        for m, i in zip(MODULES, wheel_idx):
-            velocities[0, i] = wheel_rates[m]
+        if chassis is not None:
+            positions = sentry.get_joint_positions()[0]
+            steer_angles = {m: float(positions[i])
+                            for m, i in zip(MODULES, steer_idx)}
+            steer_rates, wheel_rates = chassis.targets(*demo.command(t),
+                                                       steer_angles)
+            for m, i in zip(MODULES, steer_idx):
+                velocities[0, i] = steer_rates[m]
+            for m, i in zip(MODULES, wheel_idx):
+                velocities[0, i] = wheel_rates[m]
         sentry.set_joint_velocity_targets(velocities)
         # With joint_indices the value array is shaped to the indices.
         sentry.set_joint_position_targets(

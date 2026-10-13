@@ -30,7 +30,8 @@ Isaac Sim work lives in its own repository, `isaac_sim`, beside
 Read the Gazebo-side sources from the sibling checkout. Do not copy them.
 `arc_isaac/paths.py` lists every file read. `sources.lock` records the commit
 and a hash of each file. `scripts/check_sources.py` fails when one changes.
-Commit the generated USD so the simulation loads without the sibling.
+Commit the generated USD and the runtime parameters so the simulation runs
+without the sibling. Reading the sibling is a build-time step only.
 
 Author the assets as USD from those sources rather than importing the URDF.
 Flattening `sentry.urdf.xacro` needs `xacro` and an ament index, and every
@@ -81,8 +82,9 @@ so a second robot needs no restructuring, but do not build it.
 - The RTX LiDAR API to build the Odin1 on is not yet chosen. In 6.1.0
   `isaacsim.sensors.rtx` is deprecated in favour of
   `isaacsim.sensors.experimental.rtx`.
-- The camera intrinsics come from `camera.yaml`, which derives them from the
-  `CV_Detection` solver field of view and not from a calibrated camera.
+- The camera is the 1.2 rad operator camera from `sentry.urdf.xacro`, as
+  Gazebo publishes it. Neither it nor the auto-aim solver camera in
+  `camera.yaml` is a calibration of the real Basler.
 - `PhysxArticulationAPI` is applied at runtime because the schema registers
   only once an extension host is running. An asset loaded without
   `arc_isaac/scene.py` keeps PhysX defaults and the wheels jam on the chassis.
