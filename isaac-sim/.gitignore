@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and operating system
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# USD: commit text .usda only, so asset diffs stay readable
+*.usd
+*.usdc
+*.usdz
+
+# Benchmark runs. Commit RESULTS.md and named baselines, not every run.
+bench/results/*.json
+!bench/results/baseline-*.json
+
+# Captured frames and recordings
+/captures/
+*.bag
+*.db3
+*.mcap
+
+# Isaac Sim and Omniverse output
+*.log
+/_isaac_cache/
+/outputs/
