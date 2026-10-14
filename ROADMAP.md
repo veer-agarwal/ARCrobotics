@@ -43,11 +43,12 @@ battles, RL, synthetic data.
 Steps:
 
 1. Standalone repository, sources lock, unit tests. **Done.**
-2. Odin1 links on the Sentry asset; simulator test tier.
+2. Odin1 links on the Sentry asset (**done**); simulator test tier.
 3. Performance monitor and benchmark matrix; physics-only baseline.
 4. ROS layer, in contract order: `/clock`, joint commands and
    `/joint_states`, odometry and TF, camera, LiDAR, IMU.
-5. Parity run with the Gazebo checkers. See [INTERFACES.md](INTERFACES.md).
+5. Parity run with the Gazebo checkers: `scripts/run_parity.sh`, which passes
+   against Gazebo today. See [INTERFACES.md](INTERFACES.md).
 
 ## Why parity is cheap
 

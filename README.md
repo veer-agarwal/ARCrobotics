@@ -119,7 +119,7 @@ built, and names the file.
 |---|---|---|
 | `tests/unit` | Python 3, PyYAML, `controls_odin1_nav` | source readers, camera, rotation maths, contract against the Gazebo bridge table, lock file, committed assets |
 | `tests/sim` | Isaac Sim | resting pose, velocity tracking, barrier contact, sensors. Not written yet |
-| `tests/parity` | ROS 2 Humble | the Gazebo checkers against Isaac. Not written yet |
+| `tests/parity` | ROS 2 Humble | the Gazebo checkers against Isaac: `scripts/run_parity.sh` |
 
 ## Files
 
@@ -130,12 +130,14 @@ arc_isaac/
 ├── rotation.py          fixed-axis RPY to quaternion, plain Python
 ├── scene.py             stage, arena, Sentry, camera
 ├── scene_constants.py   start poses and floor height, no Isaac import
-├── sources/             readers for the arena, the dimensions and the camera
+├── sources/             readers for the arena, the dimensions, the camera and the Odin1
+├── sensors/             sensor helpers that need no Isaac: the Odin1 ray grid
 ├── assets/              USD builders
 ├── control/             in-process swerve controller, for runs without ROS
 └── ros/contract.py      the ROS interface as data
 run.sh                   the one command
-scripts/                 run_sentry.py, build_assets.sh, check_sources.py
+launch/                  companions.launch.py: the ROS nodes beside the simulator
+scripts/                 run_sentry.py, build_assets.sh, check_sources.py, run_parity.sh
 assets/                  generated USD and runtime parameters
 experimental/opponent/   a scripted, sensor-free opponent; outside Phase 1
 ```

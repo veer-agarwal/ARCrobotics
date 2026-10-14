@@ -58,7 +58,22 @@ odom -> base_footprint -> turret_link -> pitch_link
 
 Isaac publishes only `odom -> base_footprint`. `robot_state_publisher`
 publishes the rest from the same xacro and `/joint_states`, so the tree
-matches by construction.
+matches by construction. `launch/companions.launch.py` starts it, with
+`swerve_controller.py` and `wheel_odometry.py`, exactly as `sim.launch.py`
+does beside Gazebo.
+
+## Running the checkers
+
+```bash
+scripts/run_parity.sh                   # against Isaac: starts the companions
+scripts/run_parity.sh --no-companions   # against Gazebo, which starts its own
+```
+
+It runs `smoke_check.py`, `check_odin1_cloud.py` and
+`check_part2_interfaces.py` unchanged from `controls_odin1_nav` and prints
+`PARITY PASSED` or `PARITY FAILED`. Against a headless Gazebo run it passes:
+16/16 smoke checks at a real-time factor of 0.99, the cloud check, and the
+Part 2 check.
 
 **Odometry.** Ground truth, three-dimensional, so it tilts on ramps. The
 origin is the spawn pose. Twist is in the body frame. Stamps strictly
