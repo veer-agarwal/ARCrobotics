@@ -150,6 +150,22 @@ def Xform "sentry"
                 uniform token[] xformOpOrder = ["xformOp:scale"]
             }
         }
+
+        def Xform "odin1_adapter"
+        {
+            double3 xformOp:translate = (-0.0034999999999999996, 0.1775, 0.517)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.55, 0.75, 0.95)]
+                double size = 2
+                float3 xformOp:scale = (0.0415, 0.0705, 0.067)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
     }
 
     def PhysicsFixedJoint "base_footprint_to_turret"
@@ -636,6 +652,52 @@ def Xform "sentry"
         rel physics:body1 = </sentry/camera_optical>
         point3f physics:localPos0 = (0, 0, 0)
         point3f physics:localPos1 = (0, 0, 0)
+    }
+
+    def Xform "odin1_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00013, 0.00028, 0.00033)
+        float physics:mass = 0.28
+        quatf xformOp:orient = (0.99979687, -0.016146831, -0.004779711, 0.011073676)
+        double3 xformOp:translate = (0.0123, 0.1636, 0.5099)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "body"
+        {
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "geom" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                color3f[] primvars:displayColor = [(0.1, 0.1, 0.1)]
+                double size = 2
+                float3 xformOp:scale = (0.05, 0.031, 0.0215)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "lidar"
+        {
+        }
+
+        def Xform "imu"
+        {
+        }
+    }
+
+    def PhysicsFixedJoint "turret_link_to_odin1"
+    {
+        rel physics:body0 = </sentry/turret_link>
+        rel physics:body1 = </sentry/odin1_link>
+        point3f physics:localPos0 = (0.0123, 0.1636, 0.5099)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (0.99979687, -0.016146831, -0.004779711, 0.011073676)
+        quatf physics:localRot1 = (1, 0, 0, 0)
     }
 }
 

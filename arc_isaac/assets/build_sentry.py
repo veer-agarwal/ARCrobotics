@@ -26,7 +26,7 @@ ROS bridge line up. Collision shapes are the same boxes and cylinders
 `sentry.urdf.xacro` already emits; its CAD meshes are visual-only and are
 skipped.
 
-Structure, matching sentry.urdf.xacro with drive:=swerve, with_odin1:=false:
+Structure, matching sentry.urdf.xacro with drive:=swerve, with_odin1:=true:
 
     base_footprint                      (articulation root, tiny mass)
       -> turret_link                    FIXED. chassis + ring + turret frame
@@ -35,6 +35,8 @@ Structure, matching sentry.urdf.xacro with drive:=swerve, with_odin1:=false:
            -> pitch_link                revolute about Y
                 -> camera_link          FIXED
                      -> camera_optical  FIXED, ROS optical convention
+           -> odin1_link                FIXED, rotated mount from sentry_dims.xacro
+                lidar, imu              frames only: Xforms nested in odin1_link
 
 There is no chassis yaw joint and no gimbal yaw joint: the Gazebo model fixes
 base_footprint to turret_link and only adds a yaw joint under
@@ -48,7 +50,7 @@ import sys
 sys.path.insert(0, os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..')))
 from arc_isaac import paths, rotation  # noqa: E402
-from arc_isaac.sources import sentry_dims  # noqa: E402
+from arc_isaac.sources import odin1_model, sentry_dims  # noqa: E402
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics  # noqa: E402
 
@@ -63,6 +65,8 @@ COLOR_BARREL = (0.80, 0.10, 0.10)
 COLOR_WHEEL = (0.20, 0.20, 0.20)
 COLOR_STEER = (0.35, 0.35, 0.40)
 COLOR_CAMERA = (0.10, 0.10, 0.10)
+COLOR_ADAPTER = (0.55, 0.75, 0.95)
+COLOR_ODIN1 = (0.10, 0.10, 0.10)
 
 MODULES = ('fl', 'fr', 'rl', 'rr')
 
@@ -157,12 +161,16 @@ def _sphere(stage, parent_path, name, radius, centre, color, collide=True):
 
 
 def _joint(stage, path, joint_type, parent, child, position,
-           axis=None, lower=None, upper=None):
+           axis=None, lower=None, upper=None, rpy=None):
     """A UsdPhysics joint. `position` is the joint origin in the PARENT frame.
 
     The child link's own transform is set to the same origin, so the joint's
     localPos1 is zero. That matches how URDF expresses a joint: the child
     frame is placed at the joint origin.
+
+    `rpy` is the URDF origin rotation. PhysX places an articulation link from
+    the joint frames, not from the link's xform, so a rotated mount must be
+    written here as localRot0 or it is lost when the simulation starts.
     """
     if joint_type == 'fixed':
         joint = UsdPhysics.FixedJoint.Define(stage, path)
@@ -176,6 +184,9 @@ def _joint(stage, path, joint_type, parent, child, position,
     joint.CreateBody1Rel().SetTargets([Sdf.Path(child)])
     joint.CreateLocalPos0Attr().Set(Gf.Vec3f(*position))
     joint.CreateLocalPos1Attr().Set(Gf.Vec3f(0.0, 0.0, 0.0))
+    if rpy is not None:
+        joint.CreateLocalRot0Attr().Set(_quat(*rpy))
+        joint.CreateLocalRot1Attr().Set(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
     return joint
 
 
@@ -199,8 +210,39 @@ def _position_drive(joint, stiffness, damping, max_force):
     return drive
 
 
+def _odin1(stage, odin1):
+    """The Odin1 body on turret_link, with its lidar and IMU frames.
+
+    The body is a rigid link of its own, as in odin1.urdf.xacro, so the turret
+    keeps the URDF mass. `lidar` and `imu` are plain Xforms nested inside it
+    rather than near-massless rigid links: they only carry the sensor prims,
+    PhysX handles 1 g articulation links badly, and robot_state_publisher
+    publishes their TF from the xacro anyway. An Isaac IMU sensor reads the
+    rigid body it is nested in, which is odin1_link, the IMU datum.
+    """
+    mount, body = odin1['mount'], odin1['body']
+    link = f"{ROOT}/{odin1['link']}"
+    xform = _rigid_link(stage, link, body['mass'],
+                        diag_inertia=body['diagonal_inertia'])
+    # Pose the xform at the mount too, so the stage reads right before play.
+    xform.AddTranslateOp().Set(Gf.Vec3d(*mount['xyz']))
+    xform.AddOrientOp().Set(_quat(*mount['rpy']))
+    _joint(stage, f"{ROOT}/{mount['parent']}_to_odin1", 'fixed',
+           f"{ROOT}/{mount['parent']}", link, mount['xyz'], rpy=mount['rpy'])
+    half = [s / 2.0 for s in body['size']]
+    _box(stage, link, 'body', -half[0], half[0], -half[1], half[1],
+         -half[2], half[2], COLOR_ODIN1)
+
+    for frame in (odin1['lidar'], odin1['imu']):
+        child = UsdGeom.Xform.Define(stage, f"{link}/{frame['frame']}")
+        xyz, rpy = frame.get('xyz', (0, 0, 0)), frame.get('rpy', (0, 0, 0))
+        if any(abs(v) > 1e-12 for v in list(xyz) + list(rpy)):
+            child.AddTranslateOp().Set(Gf.Vec3d(*xyz))
+            child.AddOrientOp().Set(_quat(*rpy))
+
+
 def build(out_path, dims_path=None, with_camera=True,
-          wheel_collider='sphere'):
+          wheel_collider='sphere', with_odin1=True):
     d = sentry_dims.load(dims_path)
     e = sentry_dims.derived(d)
 
@@ -256,6 +298,11 @@ def build(out_path, dims_path=None, with_camera=True,
          d['locbr_x_min'], d['locbr_x_max'],
          d['locbr_y_min'], d['locbr_y_max'],
          d['locbr_z_bot'], d['locbr_z_top'], COLOR_FRAME)
+    # The URDF emits this collision box whether or not the Odin1 is fitted.
+    _box(stage, t, 'odin1_adapter',
+         d['adapter_x_min'], d['adapter_x_max'],
+         d['adapter_y_min'], d['adapter_y_max'],
+         d['adapter_z_min'], d['adapter_z_max'], COLOR_ADAPTER)
 
     # ---- swerve modules -----------------------------------------------------
     steer_inertia = (0.0004, 0.0004, 0.0003)
@@ -359,6 +406,9 @@ def build(out_path, dims_path=None, with_camera=True,
         _joint(stage, f'{ROOT}/camera_to_optical', 'fixed',
                f'{ROOT}/camera_link', f'{ROOT}/camera_optical', (0, 0, 0))
 
+    if with_odin1:
+        _odin1(stage, odin1_model.load(dims_path=dims_path))
+
     stage.GetRootLayer().Save()
     return d, e
 
@@ -370,6 +420,7 @@ def main():
     parser.add_argument('--out', default=default_out)
     parser.add_argument('--dims', default=None)
     parser.add_argument('--no-camera', action='store_true')
+    parser.add_argument('--no-odin1', action='store_true')
     parser.add_argument('--wheel-collider', default='sphere',
                         choices=('sphere', 'cylinder'),
                         help='sphere (default) is a PhysX primitive and is '
@@ -382,12 +433,14 @@ def main():
         os.remove(args.out)
     d, e = build(args.out, dims_path=args.dims,
                  with_camera=not args.no_camera,
-                 wheel_collider=args.wheel_collider)
+                 wheel_collider=args.wheel_collider,
+                 with_odin1=not args.no_odin1)
     print(f'wrote {args.out}')
     print(f"envelope {d['armor_len']} x {d['armor_wid']} x "
           f"{d['locbr_z_top']} m, body {e['body_mass']} kg, "
           f"CoM z {e['body_com_z']:.3f} m")
     print(f'wheel collider: {args.wheel_collider}')
+    print(f"odin1: {'none' if args.no_odin1 else 'odin1_link with lidar and imu frames'}")
     print(f"8 drive joints, pitch limits "
           f"[{math.degrees(e['pitch_lower']):.0f}, "
           f"{math.degrees(e['pitch_upper']):.0f}] deg")

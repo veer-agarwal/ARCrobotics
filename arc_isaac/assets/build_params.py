@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..')))
 from arc_isaac import paths  # noqa: E402
-from arc_isaac.sources import camera_model, sentry_dims  # noqa: E402
+from arc_isaac.sources import camera_model, odin1_model, sentry_dims  # noqa: E402
 
 
 def build():
@@ -35,6 +35,7 @@ def build():
                                  in derived['module_positions'].items()},
         },
         'camera': camera_model.load(),
+        'odin1': odin1_model.load(),
     }
 
 

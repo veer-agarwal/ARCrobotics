@@ -120,5 +120,76 @@
     "wheel_x": 0.18,
     "wheel_y": 0.18
   },
-  "generated_by": "arc_isaac.assets.build_params"
+  "generated_by": "arc_isaac.assets.build_params",
+  "odin1": {
+    "adapter": {
+      "max": [
+        0.038,
+        0.248,
+        0.584
+      ],
+      "min": [
+        -0.045,
+        0.107,
+        0.45
+      ]
+    },
+    "body": {
+      "diagonal_inertia": [
+        0.00013,
+        0.00028,
+        0.00033
+      ],
+      "mass": 0.28,
+      "size": [
+        0.1,
+        0.062,
+        0.043
+      ]
+    },
+    "imu": {
+      "accel_bias_stddev": 0.02,
+      "accel_noise_stddev": 0.007,
+      "frame": "imu",
+      "gyro_bias_stddev": 0.001,
+      "gyro_noise_stddev": 0.0002,
+      "rate_hz": 200.0
+    },
+    "lidar": {
+      "angular_resolution_deg": 0.5,
+      "frame": "lidar",
+      "horizontal_fov_deg": 120.0,
+      "horizontal_samples": 240,
+      "max_range_m": 30.0,
+      "min_range_m": 0.2,
+      "range_noise_stddev_m": 0.03,
+      "rate_hz": 15.0,
+      "rpy": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vertical_fov_deg": 90.0,
+      "vertical_samples": 180,
+      "xyz": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "link": "odin1_link",
+    "mount": {
+      "parent": "turret_link",
+      "rpy": [
+        -0.0324,
+        -0.0092,
+        0.0223
+      ],
+      "xyz": [
+        0.0123,
+        0.1636,
+        0.5099
+      ]
+    }
+  }
 }

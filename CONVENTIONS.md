@@ -92,6 +92,25 @@ integration line up:
 | `<m>_wheel_link` | swerve wheel, continuous about steer-stage +Y |
 | `camera_link` | RGB camera body, +X forward |
 | `camera_optical` | ROS optical frame: +Z forward, +X right, +Y down |
+| `odin1_link` | Odin1 body and IMU datum, fixed to `turret_link`; does not pitch |
+| `lidar`, `imu` | Odin1 sensor frames; Xforms nested in `odin1_link`, not rigid bodies |
+
+### Odin1
+
+The Odin1 is `odin1.urdf.xacro` with the mount from `sentry_dims.xacro`
+(`odin1_*`), which equals `odin1.body_to_imu` in
+`config/deployments/shanghai_sentry.yaml`. `arc_isaac/sources/odin1_model.py`
+reads both; `tests/unit/test_odin1.py` checks the mount against the
+deployment file, as `test_odin1_mount.py` does on the Gazebo side.
+
+- `odin1_link` is a rigid link of 0.28 kg with the URDF box collider. The
+  `odin1_adapter` bracket is a collider on `turret_link`, as in the URDF.
+- The mount is rotated, so the fixed joint carries it as `localRot0`. PhysX
+  places articulation links from the joint frames, not from their xforms.
+- `lidar` and `imu` are frames only. They carry the sensor prims;
+  `robot_state_publisher` publishes their TF from the xacro.
+- The lidar ray grid is Gazebo's: 240 x 180 rays with the field-of-view edges
+  included, a step of 120 / 239 degrees. `arc_isaac/sensors/odin1_grid.py`.
 
 **Observed:** `base_footprint` and `turret_link` are joined by a **fixed**
 joint. The chassis yaw is not tracked, and there is no gimbal yaw joint unless
@@ -206,7 +225,6 @@ The prototype omits these on purpose. Record a decision before adding one.
 - The 108 bumpy-road tiles. They are 7 mm proud and chatter against the 65 mm
   wheels at the default step. Visual only, or omitted.
 - The 25 visual markers, the zone decals, and the capture-point decal.
-- The Odin1, the LiDAR, and the IMU.
 - The 119 CAD visual meshes, about 909k triangles.
 - The mecanum and xdrive drivetrains. They need an anisotropic friction
   direction (`fdir1`) fixed in the body frame. PhysX has no equivalent, so
