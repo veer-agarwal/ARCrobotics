@@ -2,3 +2,6 @@
 # by hand to satisfy the whitespace check would make rebuilds differ from the
 # committed copy.
 *.usda -whitespace
+
+# cmd.exe needs CRLF in batch files, also when they are checked out on Linux (WSL).
+scripts/windows/*.bat text eol=crlf
