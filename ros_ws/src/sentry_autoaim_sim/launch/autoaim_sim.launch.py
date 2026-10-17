@@ -56,6 +56,10 @@ Arguments (defaults in brackets):
   foxglove [false], record [false], bag_dir [''= sim.launch.py's], physics_step [''], real_time_factor [''],
   control_rate [''], kill_stale [true], chase [true]
   rviz_config ['' = rviz/autoaim.rviz]  an RViz file, or the name of one in this package's rviz/
+  namespace ['']  robot namespace, passed to sim.launch.py (see there). The aim nodes (ground-truth detector,
+                  CV_Detection nodes, Type C emulator, metrics) run in it, so aim_solution, gimbal/attitude,
+                  detector/armors, /aim/* and the aim camera's /image_raw, /camera_info move under
+                  /<namespace>. The target (/aim_target/*) and the armor truth (/sim/armor_truth) stay shared.
   camera_pose ['']  'x y z yaw' of the Sentry camera in the world (zero pitch/roll); empty = from team and
                   camera_standoff at the Sentry camera mount height (z 0.554). Shared by the ground truth,
                   the metrics and the Gazebo camera. Lens and gate: config/camera.yaml.
@@ -81,6 +85,7 @@ convergence and limits; gain values transfer only after the plant is fitted to a
 import math
 import os
 import re
+import tempfile
 
 import yaml
 
@@ -96,6 +101,7 @@ from launch_ros.actions import Node
 
 import numpy as np
 
+from sentry_sim import namespacing
 from sentry_autoaim_sim import components
 from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim import layout
@@ -130,7 +136,7 @@ ARGUMENTS = {
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
     'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
     'run_label': '',
-    'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '',
+    'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '', 'namespace': '',
 }
 # Passed straight to sentry_sim's sim.launch.py. The defaults are what this launch always gave it
 # (with_camera false, chase true) or sim.launch.py's own; an empty value is left out so
@@ -150,6 +156,42 @@ def _world_name(world_path):
 
 
 CV_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
+# Absolute topics of the aim nodes that belong to the robot being scored; a namespace remaps them into it.
+AIM_TOPICS = ['/aim/commanded', '/aim/error', '/aim/hit', '/aim/markers', '/aim/plate_visible',
+              '/aim/truth_error']
+# Topics the auto-aim RViz configs display (autoaim.rviz, combined.rviz).
+RVIZ_TOPICS = ['/robot_description', '/aim/markers', '/odin1/cloud_raw', '/robot/odometry']
+# Bridge entries that stay shared in a namespace: the target is part of the scene, not of the robot.
+SHARED_PREFIXES = ('/aim_target/',)
+
+
+def _namespaced_bridge(config_path, namespace):
+    """A copy of a bridge config with the robot's ROS topics under /<namespace> and the target's left
+    shared. Returns its path (a per-user temp directory, like sim.launch.py's composed configs)."""
+    with open(config_path, encoding='utf-8') as f:
+        entries = yaml.safe_load(f)
+    shared = namespacing.GLOBAL_TOPICS + tuple(
+        e['ros_topic_name'] for e in entries if e.get('ros_topic_name', '').startswith(SHARED_PREFIXES))
+    out_dir = os.path.join(tempfile.gettempdir(), f'sentry_sim_composed_{os.getuid()}')
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(config_path))[0]
+    out = os.path.join(out_dir, f'{stem}_{namespace}.yaml')
+    with open(out, 'w', encoding='utf-8') as f:
+        yaml.safe_dump(namespacing.bridge_entries(entries, namespace, shared), f, sort_keys=False)
+    return out
+
+
+def _cv_parameters(params_file, node, namespace):
+    """The parameter file for a CV_Detection node, or, in a namespace, that node's section of it as a
+    dict: the file's keys are bare node names, which match only nodes outside a namespace."""
+    if not namespace:
+        return params_file
+    with open(params_file, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    merged = {}
+    for key in ('/**', node, f'/{node}', f'/{namespace}/{node}'):
+        merged.update((data.get(key) or {}).get('ros__parameters') or {})
+    return merged
 # The number painted on the target's plate. The ground-truth detector reports it in its detections and
 # the ground-truth publisher puts it in the panel's class_id, so both read it from here.
 TARGET_ARMOR_NUMBER = 3
@@ -233,6 +275,13 @@ def launch_setup(context):
                                'gazebo-sim-CV) in this workspace, or pass aim_params:=<file>.')
     if a['firmware_variant'] not in ('accel_limited', 'rate_limited'):
         raise RuntimeError('firmware_variant must be accel_limited or rate_limited')
+    try:
+        ns = namespacing.validate(a['namespace'])
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+    # Keyword arguments for the robot's aim nodes: nothing at all without a namespace.
+    in_ns = {'namespace': ns} if ns else {}
+    aim_remaps = namespacing.remappings(ns, AIM_TOPICS)
     sim = {'use_sim_time': True}
     overrides = _aim_overrides(a['aim_set'])
     gimbal_mode = a['gimbal_mode'].lower()
@@ -298,16 +347,21 @@ def launch_setup(context):
         'yaw': f'{sentry_yaw:.6f}',
         'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'lite': a['lite'],
         'gz_resource_path': model_root,
-        'standalone': 'true' if flags['sim_standalone'] else 'false',
+        'standalone': 'true' if flags['sim_standalone'] else 'false', 'namespace': ns,
     }
     sim_arguments.update({name: a[name] for name in SIM_PASSTHROUGH if a[name].strip()})
+    autoaim_bridge = os.path.join(share, 'config', 'autoaim_bridge.yaml')
+    camera_bridge = os.path.join(share, 'config', 'camera_bridge.yaml')
+    if ns:
+        autoaim_bridge = _namespaced_bridge(autoaim_bridge, ns)
+        camera_bridge = _namespaced_bridge(camera_bridge, ns)
     actions = [
         SetEnvironmentVariable('GZ_PARTITION', partition),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(sim_share, 'launch', 'sim.launch.py')),
             launch_arguments=sim_arguments.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
-             parameters=[{'config_file': os.path.join(share, 'config', 'autoaim_bridge.yaml')}, sim]),
+             parameters=[{'config_file': autoaim_bridge}, sim]),
     ]
 
     # Spawn the target only after the Sentry exists (its odometry publisher advertises /odom). Two create
@@ -363,7 +417,7 @@ def launch_setup(context):
                                      name='spawn_aim_camera', output='screen'))
         actions += [
             Node(package='ros_gz_bridge', executable='parameter_bridge', name='camera_bridge', output='screen',
-                 parameters=[{'config_file': os.path.join(share, 'config', 'camera_bridge.yaml')}, sim]),
+                 parameters=[{'config_file': camera_bridge}, sim], **in_ns),
             Node(package='tf2_ros', executable='static_transform_publisher', name='camera_link_tf',
                  arguments=['--x', str(cam_x), '--y', str(cam_y), '--z', str(cam_z), '--yaw', str(cam_yaw),
                             '--frame-id', 'odom', '--child-frame-id', CAMERA_FRAME], parameters=[sim]),
@@ -392,31 +446,36 @@ def launch_setup(context):
                      'world_sdf': world_path, 'armor_number': TARGET_ARMOR_NUMBER,
                      'rate': float(a['detector_rate']),
                      'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
-                     'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim]),
+                     'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim],
+                 remappings=aim_remaps, **in_ns),
             # The real auto-aim nodes from CV_Detection, unchanged, with the parameters under test.
         ] + [Node(package='yolo_cpp', executable=node, name=node, output='screen',
-                  parameters=[aim_params, overrides[node], sim]) for node in CV_NODES]
+                  parameters=[_cv_parameters(aim_params, node, ns), overrides[node], sim], **in_ns)
+             for node in CV_NODES]
         typec = [os.path.join(share, 'config', 'typec_sentry.yaml')]
         if a['firmware_variant'] == 'rate_limited':
             typec.append(os.path.join(share, 'config', 'typec_sentry_main.yaml'))
         actions.append(Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
                             name='typec_gimbal_emulator', output='screen',
                             parameters=typec + [{'plant_tau_s': float(a['plant_tau_s']), 'mode': gimbal_mode,
-                                                 'camera_pose': camera_pose}, sim]))
+                                                 'camera_pose': camera_pose}, sim],
+                            remappings=aim_remaps, **in_ns))
         metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
                        output='screen', parameters=[{
                            'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
                            'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
                            'target_speed_scale': speed_scale,
                            'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
-                           'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim])
+                           'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim],
+                       remappings=aim_remaps, **in_ns)
         actions.append(metrics)
         # The same solution measured against the published armor truth, in degrees and in metres.
         if flags['truth_eval']:
             actions.append(Node(package='sentry_autoaim_sim', executable='aim_truth_eval.py',
                                 name='aim_truth_eval', output='screen',
                                 parameters=[{'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose,
-                                             'gravity_comp': gravity_comp}, sim]))
+                                             'gravity_comp': gravity_comp}, sim],
+                                remappings=aim_remaps, **in_ns))
         if float(a['duration_s']) > 0:
             actions.append(RegisterEventHandler(OnProcessExit(target_action=metrics, on_exit=[
                 LogInfo(msg='run finished; shutting down'), EmitEvent(event=Shutdown(reason='run finished'))])))
@@ -432,13 +491,14 @@ def launch_setup(context):
         if not os.path.isfile(rviz_config):
             raise RuntimeError(f'rviz_config not found: {rviz_config}')
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
-                            arguments=['-d', rviz_config], parameters=[sim]))
+                            arguments=['-d', rviz_config], parameters=[sim],
+                            remappings=namespacing.remappings(ns, RVIZ_TOPICS)))
     for warning in flags['warnings']:
         actions.append(LogInfo(msg='WARNING: autoaim: ' + warning))
     actions.append(LogInfo(msg=f"autoaim: standalone={flags['sim_standalone']} aim_stack={aim_stack} "
                                f"detection_source={flags['detection_source']} "
                                f"armor_truth={flags['armor_truth']} ({truth_module.PANEL_TRUTH_TOPIC}) "
-                               f"truth_eval={flags['truth_eval']}"))
+                               f"truth_eval={flags['truth_eval']} namespace={ns or 'none'}"))
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
     actions.append(LogInfo(msg=f'autoaim: gimbal_mode {gimbal_mode}, gravity_comp {int(gravity_comp)}, '
                                f'camera_pose {camera_pose}'))
