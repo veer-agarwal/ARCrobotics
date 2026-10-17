@@ -11,6 +11,9 @@ sensors produce whatever the real-time factor is. The real-time factor is measur
 sim seconds per wall second over the same window. Messages are received serialized (raw) and never
 decoded, so a 1.4 MB point cloud costs nothing to count.
 
+The default TF edges follow the robot that is running: with the auto-aim gimbal (gimbal_yaw_link in
+the tree) pitch_link's parent is gimbal_yaw_link instead of turret_link (AIM_GIMBAL_TF_EDGES).
+
 scripts/smoke_test.sh wraps this for the Docker containers and native installs.
 """
 import argparse
@@ -41,6 +44,26 @@ DEFAULT_TF_EDGES = [
     ('odin1_link', 'lidar'),
     ('odin1_link', 'imu'),
 ]
+
+# The same tree with the auto-aim gimbal (sim.launch.py aim_gimbal:=true, used by the auto-aim sim's
+# gimbal_mode:=tracking): its yaw joint puts gimbal_yaw_link between turret_link and pitch_link. Every
+# other edge, the odometry and Odin1 ones included, is the same.
+AIM_GIMBAL_TF_EDGES = [
+    ('odom', 'base_footprint'),
+    ('base_footprint', 'turret_link'),
+    ('turret_link', 'gimbal_yaw_link'),
+    ('gimbal_yaw_link', 'pitch_link'),
+    ('turret_link', 'odin1_link'),
+    ('odin1_link', 'lidar'),
+    ('odin1_link', 'imu'),
+]
+
+
+def default_tf_edges(edges_seen):
+    """The default edges for the tree that is running: AIM_GIMBAL_TF_EDGES when the TF seen so far
+    has a gimbal_yaw_link (child -> parents map), else DEFAULT_TF_EDGES. Either way every edge is
+    checked as a direct parent -> child edge."""
+    return AIM_GIMBAL_TF_EDGES if 'gimbal_yaw_link' in edges_seen else DEFAULT_TF_EDGES
 
 # Short-lived or tool nodes whose use_sim_time does not affect the simulation.
 IGNORED_NODE_PREFIXES = ('_ros2cli', 'launch_ros', 'transform_listener_impl', 'spawn_sentry',
@@ -149,7 +172,6 @@ def main():
     args, _ros_args = parser.parse_known_args()
 
     rates = dict(args.rate) if args.rate else dict(DEFAULT_RATES)
-    edges = args.tf if args.tf else DEFAULT_TF_EDGES
 
     rclpy.init()
     node = SmokeCheck()
@@ -204,6 +226,11 @@ def main():
                f'{measured:.1f} Hz sim time (expected {expected:g} +/- {args.tolerance:.0%})')
 
     # ---- TF tree ------------------------------------------------------------------------------
+    # Without --tf, the expected tree follows the robot model that is running (default_tf_edges).
+    edges = args.tf if args.tf else default_tf_edges(node.edges)
+    if not args.tf and edges is AIM_GIMBAL_TF_EDGES:
+        print('INFO  tf tree: auto-aim gimbal (gimbal_yaw_link present), so pitch_link hangs under '
+              'gimbal_yaw_link', flush=True)
     for parent, child in edges:
         parents = node.edges.get(child, set())
         if parent in parents and len(parents) == 1:
