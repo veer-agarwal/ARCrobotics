@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fast DDS profile for running the simulation and ROS 2 nodes on different machines
+  (for example the sim on a WSL2 PC and the aimer on a Jetson). Multicast discovery does not
+  cross the WSL2 NAT reliably, so every participant contacts the listed peers by unicast.
+
+  Do not edit the generated copy: scripts/dds_peers.sh fills @PEER_LOCATORS@ and writes it to
+  ~/.local/state/sentry_sim/fastdds_peers.xml. Fast DDS is the ROS 2 Humble default, which the
+  robot's vision stack also uses.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <participant profile_name="sentry_sim_split_host" is_default_profile="true">
+    <rtps>
+      <builtin>
+        <initialPeersList>
+          <!-- This machine, so local participants still find each other. -->
+          <locator>
+            <udpv4>
+              <address>127.0.0.1</address>
+            </udpv4>
+          </locator>
+@PEER_LOCATORS@
+        </initialPeersList>
+      </builtin>
+    </rtps>
+  </participant>
+</profiles>

@@ -1,0 +1,14 @@
+# GPU access through Container Device Interface specs, for hosts whose NVIDIA
+# Container Toolkit is set up with "nvidia-ctk cdi generate" and no registered
+# runtime (typical for Jetson L4T 38 and newer; scripts/lib/targets.sh, D2).
+# Needs Docker Engine 25 or newer.
+x-gpu-cdi: &gpu-cdi
+  devices:
+    - nvidia.com/gpu=all
+  environment:
+    NVIDIA_DRIVER_CAPABILITIES: all
+
+services:
+  sim-desktop: *gpu-cdi
+  sim-jetson: *gpu-cdi
+  autoaim: *gpu-cdi

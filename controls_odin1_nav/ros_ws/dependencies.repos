@@ -1,0 +1,6 @@
+repositories:
+  odin_ros_driver:
+    type: git
+    url: https://github.com/manifoldsdk/odin_ros_driver.git
+    # v0.14.0. This revision contains Manifold's SDK USB memory-leak fix.
+    version: 6f993ccc4ccad9395bfc68bc3235f993d83c4fe6

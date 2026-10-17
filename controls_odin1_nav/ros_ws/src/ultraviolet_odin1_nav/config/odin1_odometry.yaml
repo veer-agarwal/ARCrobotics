@@ -1,0 +1,58 @@
+# Conservative headless configuration for the first hardware milestone.
+# Keep every key expected by the vendor parser, even when a feature is off.
+register_keys:
+  strict_usb3.0_check: 1
+  use_host_ros_time: 0
+  streamctrl: 1
+
+  # The vendor driver currently ties all RGB transport and decoding to
+  # sendrgb, regardless of sendrgbcompressed. Keep both off for this
+  # low-overhead odometry check.
+  sendrgbcompressed: 0
+  sendrgb: 0
+  sendrgbundistort: 0
+
+  sendimu: 1
+  enable_imu_smooth: 0
+  imu_smooth_frequency: 400
+
+  sendodom: 1
+  send_odom_baselink_tf: 1
+  # Keep the TF chain ahead of device-stamped point clouds.
+  tf_extra_publish_rate: 100
+
+  senddtof: 1
+  cloud_raw_confidence_threshold: 35
+  dtof_fps: 100
+  sendcloudslam: 1
+
+  # Host-side demo processors are not needed for basic bring-up.
+  sendcloudrender: 0
+  senddepth: 0
+  sendreprojection: 0
+  sendoverlay: 0
+  overlay_reprojected_topic: "/odin1/reprojected_image"
+  overlay_camera_topic: "/odin1/image/undistorted"
+  overlay_output_topic: "/odin1/overlay_image"
+  overlay_alpha: 0.6
+
+  # Avoid large or device-specific runtime artifacts during bring-up.
+  recorddata: 0
+  devstatuslog: 0
+  save_log: 0
+  pubintensitygray: 0
+  showpath: 0
+  showcamerapose: 0
+
+  # Mode 0 is odometry only: it does not build or save a map.
+  custom_map_mode: 0
+  custom_init_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+  custom_init_pose_search_radius: 4.0
+  custom_init_pose_max_rot_deg: 180.0
+  relocalization_map_abs_path: ""
+  mapping_result_dest_dir: ""
+  mapping_result_file_name: ""
+
+  sendimagemask: 0
+  image_mask_abs_path: ""
+  resetalgo: 0

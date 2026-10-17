@@ -1,0 +1,47 @@
+octomap_server:
+  ros__parameters:
+    # Odin1 supplies the registered pose. OctoMap only converts raw depth rays
+    # into the 2D occupancy grid that Nav2 requires.
+    frame_id: odom
+    # Ground extraction runs in this calibrated X-forward, Z-up robot frame.
+    base_frame_id: turret_link
+    resolution: 0.1
+    sensor_model.max_range: 5.0
+    sensor_model.hit: 0.7
+    sensor_model.miss: 0.4
+    sensor_model.min: 0.12
+    sensor_model.max: 0.97
+    # The project classifier applies these limits after it transforms the
+    # cloud into turret_link.
+    point_cloud_min_z: -0.04
+    point_cloud_max_z: 0.50
+
+    # The project server classifies each point by calibrated robot-frame
+    # height. Ground rays and endpoints become free; higher endpoints can mark.
+    occupancy_min_z: -0.30
+    occupancy_max_z: 1.00
+    filter_ground_plane: false
+    calibrated_ground_max_height: 0.04
+    # The upstream 2.3.1 speck filter does not inspect valid leaf depths.
+    filter_speckles: false
+    obstacle_confirmation_scans: 2
+    compress_map: true
+    incremental_2D_projection: false
+    publish_free_space: false
+    # A dedicated relay retains only the 2D grid for late RViz and Map Saver clients.
+    latch: false
+
+mapping_cloud_filter:
+  ros__parameters:
+    # The Odin raw cloud contains invalid returns at the sensor origin. Without
+    # this limit, OctoMap marks the robot path as occupied.
+    # The Odin1 minimum specified ranging distance is 0.20 m. Explicit
+    # self/body boxes remove the mount inside this hardware blind zone.
+    minimum_range: 0.20
+    # This remains finer than the 0.10 m occupancy grid and lets OctoMap keep up.
+    voxel_size: 0.075
+    # Two scans per second preserve 0.10 m map detail during a slow mapping pass
+    # while leaving time for each exact-stamped Odin transform to arrive.
+    maximum_publish_rate: 2.0
+    # OctoMap treats a very sparse unsegmented frame as occupied.
+    minimum_points: 100

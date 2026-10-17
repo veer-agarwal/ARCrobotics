@@ -1,0 +1,42 @@
+odin 1 firmware_update_tool 0.4.9
+temp folder ./odin1_fw_update_temp/ created.
+You entered: odin1_firmware_update_0.13.1.tar.gz
+config.yaml
+Daemon_process_0.4.9.bin
+db.bin
+feat.yml
+lyd_soc_app_0.4.9.bin
+update_0.13.1.bin
+wating for device attach...
+device attach success.
+get device version success!
+device soc app version: 0.8.1
+device daemon version: 0.6.0
+device install version: 0.8.0
+device mcu version: 1.5.2
+device kernel version: 4.8.0
+device start upgrade procedure success.
+device version is 0.8.1, skip intermidiate stage.
+transfering new module 1, this one will take longer
+file transfer progress:  0.00%.
+file transfer progress:  5.70%.
+file transfer progress:  11.40%.
+file transfer progress:  17.09%.
+file transfer progress:  22.79%.
+file transfer progress:  28.49%.
+file transfer progress:  34.19%.
+file transfer progress:  39.88%.
+file transfer progress:  45.58%.
+file transfer progress:  51.28%.
+file transfer progress:  56.98%.
+file transfer progress:  62.67%.
+file transfer progress:  68.37%.
+file transfer progress:  74.07%.
+file transfer progress:  79.77%.
+file transfer progress:  85.46%.
+file transfer progress:  91.16%.
+file transfer progress:  96.86%.
+transfer new module 1 success.
+transfering extra file db.bin -> /userdata/slam/db.bin
+[2026:07:24:20:12:12][ERROR][protocol.cpp:send_file_handler:1058]: file start fail.
+transfer extra file db.bin fail. please retry. current progress was not commited on device, no change made.

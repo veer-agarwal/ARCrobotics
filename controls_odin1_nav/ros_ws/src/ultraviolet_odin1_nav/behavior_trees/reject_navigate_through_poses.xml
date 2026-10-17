@@ -1,0 +1,6 @@
+<!-- Planner preview supports one Nav2 Goal. Reject multi-pose navigation safely. -->
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <AlwaysFailure/>
+  </BehaviorTree>
+</root>

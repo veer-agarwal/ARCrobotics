@@ -1,0 +1,20 @@
+# The Sentry camera for the auto-aim simulation: ONE block, read by the ground-truth detector, the
+# metrics and the optional Gazebo camera (camera_mode:=gazebo). Replace it when the real calibration
+# is known.
+#
+# Source: CV_Detection's solver FOVs (basler.launch.py hfov_degrees 79.2, vfov_degrees 63.78) taken as a
+# 640 x 480 image with square pixels: fx = fy = 320 / tan(39.6 deg) = 386.8. That gives a 79.20 deg x
+# 63.64 deg field of view. It is NOT the robot's camera: the Basler a2A1920-160ucBAS is 1920 x 1200
+# (16:10), and basler.launch.py has no calibrated camera_fx/fy/cx/cy (defaults 0).
+camera_intrinsics:
+  width: 640
+  height: 480
+  fx: 386.8
+  fy: 386.8
+  cx: 320.0
+  cy: 240.0
+# Detection gate (gt_armor_detector.py): beyond max_range_m, past max_view_angle_deg from face-on,
+# outside the image, or behind an arena collision box, the plate is not detected.
+detection_gate:
+  max_range_m: 8.0
+  max_view_angle_deg: 75.0

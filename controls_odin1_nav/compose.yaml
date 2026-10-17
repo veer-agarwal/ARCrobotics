@@ -1,0 +1,17 @@
+services:
+  ros:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: robomaster-nav:humble-dev
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    device_cgroup_rules:
+      - "c 189:* rmw"
+    stdin_open: true
+    tty: true
+    volumes:
+      - .:/workspace
+      - /dev/bus/usb:/dev/bus/usb

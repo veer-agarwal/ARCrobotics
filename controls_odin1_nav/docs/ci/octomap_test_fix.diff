@@ -1,0 +1,133 @@
+--- a/ros_ws/src/ultraviolet_odin1_nav/test/test_calibrated_octomap_server.cpp
++++ b/ros_ws/src/ultraviolet_odin1_nav/test/test_calibrated_octomap_server.cpp
+@@ -65,6 +65,23 @@
+   return options;
+ }
+ 
++// Each test owns a fresh ROS context. OctomapServer starts a tf2_ros::TransformListener whose
++// thread spins its own executor; destroying the node while that thread has not yet entered
++// spin() loses the executor cancel and the destructor joins forever. Shutting the context down
++// first stops the spin in every case, so the server is destroyed only after rclcpp::shutdown().
++class CalibratedOctomapServerTest : public ::testing::Test
++{
++protected:
++  void SetUp() override {rclcpp::init(0, nullptr);}
++  void TearDown() override {rclcpp::shutdown();}  // server_ is destroyed after this
++  std::shared_ptr<TestableCalibratedOctomapServer> makeServer()
++  {
++    server_ = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++    return server_;
++  }
++  std::shared_ptr<TestableCalibratedOctomapServer> server_;
++};
++
+ TEST(CalibratedOctomapServer, ClassifiesInCalibratedHeightBand)
+ {
+   EXPECT_EQ(
+@@ -81,9 +98,9 @@
+     MappingPointClass::kDiscard);
+ }
+ 
+-TEST(CalibratedOctomapServer, GroundEndpointBecomesFree)
++TEST_F(CalibratedOctomapServerTest, GroundEndpointBecomesFree)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   ground.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -94,9 +111,9 @@
+   EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, IsolatedObstacleRequiresTwoScans)
++TEST_F(CalibratedOctomapServerTest, IsolatedObstacleRequiresTwoScans)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -109,9 +126,9 @@
+   EXPECT_TRUE(server->isOccupied(1.0, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, AdjacentObstacleEndpointsAlsoRequireTwoScans)
++TEST_F(CalibratedOctomapServerTest, AdjacentObstacleEndpointsAlsoRequireTwoScans)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -128,9 +145,9 @@
+   EXPECT_TRUE(server->isOccupied(1.0, 0.1, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, AdjacentKeyJitterConfirmsNextScan)
++TEST_F(CalibratedOctomapServerTest, AdjacentKeyJitterConfirmsNextScan)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud first;
+   CalibratedOctomapServer::PCLPointCloud second;
+@@ -143,9 +160,9 @@
+   EXPECT_TRUE(server->isOccupied(1.1, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, EmptyScanExpiresIsolatedCandidate)
++TEST_F(CalibratedOctomapServerTest, EmptyScanExpiresIsolatedCandidate)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   CalibratedOctomapServer::PCLPointCloud empty;
+@@ -158,9 +175,9 @@
+   EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, GroundDoesNotConfirmObstacle)
++TEST_F(CalibratedOctomapServerTest, GroundDoesNotConfirmObstacle)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   ground.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -172,9 +189,9 @@
+   EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, ConfirmedObstacleClearsAfterGroundMisses)
++TEST_F(CalibratedOctomapServerTest, ConfirmedObstacleClearsAfterGroundMisses)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -191,9 +208,9 @@
+   EXPECT_FALSE(server->isOccupied(1.0, 0.0, 0.0));
+ }
+ 
+-TEST(CalibratedOctomapServer, ConfirmedObstacleWinsOverGround)
++TEST_F(CalibratedOctomapServerTest, ConfirmedObstacleWinsOverGround)
+ {
+-  auto server = std::make_shared<TestableCalibratedOctomapServer>(testOptions());
++  auto server = makeServer();
+   CalibratedOctomapServer::PCLPointCloud ground;
+   CalibratedOctomapServer::PCLPointCloud obstacles;
+   obstacles.push_back(point(1.0F, 0.0F, 0.0F));
+@@ -209,9 +226,6 @@
+ 
+ int main(int argc, char ** argv)
+ {
+-  rclcpp::init(argc, argv);
+   testing::InitGoogleTest(&argc, argv);
+-  const int result = RUN_ALL_TESTS();
+-  rclcpp::shutdown();
+-  return result;
++  return RUN_ALL_TESTS();
+ }

@@ -1,0 +1,101 @@
+schema_version: 1
+
+profile:
+  name: shanghai_sentry
+
+frames:
+  map: map
+  world: odom
+  imu: imu
+  lidar: lidar
+  rigid_body: turret_link
+  planar_body: base_footprint
+
+robot:
+  # Conservative swept radius of the independently rotating sentry chassis.
+  footprint_m:
+    - [0.4100, 0.0000]
+    - [0.3788, 0.1569]
+    - [0.2899, 0.2899]
+    - [0.1569, 0.3788]
+    - [0.0000, 0.4100]
+    - [-0.1569, 0.3788]
+    - [-0.2899, 0.2899]
+    - [-0.3788, 0.1569]
+    - [-0.4100, 0.0000]
+    - [-0.3788, -0.1569]
+    - [-0.2899, -0.2899]
+    - [-0.1569, -0.3788]
+    - [0.0000, -0.4100]
+    - [0.1569, -0.3788]
+    - [0.2899, -0.2899]
+    - [0.3788, -0.1569]
+  footprint_padding_m: 0.02
+  body_height_m:
+    minimum: -0.02
+    maximum: 0.65
+
+odin1:
+  # Shanghai sentry horizontal mount. Translation combines the assembly CAD
+  # datum with the Odin IMU datum; orientation is corrected by a stationary
+  # live-floor fit. +X follows the gimbal/optical forward direction.
+  body_to_imu:
+    translation_m: [0.0123, 0.1636, 0.5099]
+    quaternion_xyzw: [-0.01617427, -0.00475377, 0.01109207, 0.99979636]
+  minimum_range_m: 0.20
+  # Dense near-field lobe measured in the raw lidar frame on this mount.
+  self_return_exclusions_m:
+    - min_xyz: [0.02, -0.40, -0.32]
+      max_xyz: [0.22, -0.10, 0.03]
+  obstacle_height_m:
+    minimum: 0.05
+    maximum: 0.65
+  clearing_height_m:
+    minimum: -0.10
+    maximum: 0.65
+
+mapping:
+  voxel_size_m: 0.075
+  recording_voxel_size_m: 0.05
+  maximum_publish_rate_hz: 2.0
+  minimum_points: 100
+  input_height_m:
+    minimum: -0.05
+    maximum: 0.65
+  ground_maximum_height_m: 0.05
+  map_saver:
+    free_threshold: 0.25
+    occupied_threshold: 0.65
+  octomap:
+    resolution_m: 0.10
+    maximum_range_m: 5.0
+    occupancy_height_m:
+      minimum: -0.30
+      maximum: 1.20
+    sensor_model:
+      hit: 0.70
+      miss: 0.40
+      minimum: 0.12
+      maximum: 0.97
+
+nav2:
+  inflation_radius_m: 0.22
+  cost_scaling_factor: 3.0
+  obstacle_max_range_m: 4.0
+  clearing_max_range_m: 4.5
+  collision_stop_margin_m: 0.10
+
+mcu:
+  # Keep the board's currently flashed X=-1, Y=+1 calibration unchanged.
+  wire_command_sign: {vx: 1.0, vy: -1.0, wz: 1.0}
+  command_echo_sign: {vx: -1.0, vy: -1.0, wz: 1.0}
+  firmware_angular_command_scale: 15000.0
+
+map:
+  name: shanghai_sentry_map_01
+  # Mapping starts unbound; save-map seals the runtime copy to its artifacts.
+  binding: null
+
+mission:
+  required_goal_names: [red_home, blue_home, objective]
+  goals: {}

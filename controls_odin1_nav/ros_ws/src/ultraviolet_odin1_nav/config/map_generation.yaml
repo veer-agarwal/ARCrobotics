@@ -1,0 +1,8 @@
+map_generation:
+  # These defaults match Manifold's Odin-Nav-Stack pcd2pgm launch file.
+  # Tune the height band after you inspect a map from the final sensor mount.
+  resolution: 0.1
+  min_height: -0.1
+  max_height: 0.1
+  padding: 1.0
+  max_cells: 4000000
