@@ -2,8 +2,11 @@
 # Build and run the auto-aim simulation (ros_ws/src/sentry_autoaim_sim) on this machine.
 #
 #   ./scripts/run-autoaim.sh build
-#   ./scripts/run-autoaim.sh run [--lite] [--control] [LAUNCH_ARGUMENTS...]   e.g. trajectory:=strafe amplitude:=0.8
+#   ./scripts/run-autoaim.sh run [--lite] [--control] [--combined] [LAUNCH_ARGUMENTS...]   e.g. trajectory:=strafe amplitude:=0.8
 #        --lite (or GAZEBO_LITE=1): lighter rendering for WSL2/WSLg (no shadows, no RViz).
+#        --combined: combined_sim.launch.py, the nav sim and the auto-aim sim on one Sentry: the same run
+#        with gimbal_mode:=tracking, the operator camera and an RViz that also shows the Odin1 cloud.
+#        In Docker: ./scripts/run-autoaim-docker.sh run --combined, or ./scripts/run-sim.sh combined.
 #        --control: one terminal for everything. The launch runs in the background with its output in a
 #        log file, and the interactive controller takes this terminal: drive the Sentry, drive the
 #        target, switch the target's trajectory, pause it (TAB actor, WASD/QE drive, P pause, M manual,
@@ -43,7 +46,7 @@ source "${repo_root}/scripts/lib/targets.sh"
 source "${repo_root}/scripts/lib/control_mode.sh"
 targets_load
 
-usage() { sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ros_source() {
     set +u
@@ -77,10 +80,13 @@ build() {
         --cmake-args -DBUILD_TESTING=OFF
 }
 
+# The launch file a run starts: run --combined switches it to combined_sim.launch.py.
+launch_file=autoaim_sim.launch.py
+
 launch() {
     ros_source
     export ROS_DOMAIN_ID="${ODIN1_SIM_ROS_DOMAIN_ID:-42}"
-    ros2 launch sentry_autoaim_sim autoaim_sim.launch.py "$@"
+    ros2 launch sentry_autoaim_sim "${launch_file}" "$@"
 }
 
 # teleop TOPIC [--legacy]: keyboard teleop publishing Twist on TOPIC. The camera key (C) talks to this
@@ -179,7 +185,7 @@ run_with_control() {
     # stdin goes to /dev/null: only the controller reads the keyboard, and a background process that
     # tried to would be stopped with SIGTTIN.
     set -m
-    ros2 launch sentry_autoaim_sim autoaim_sim.launch.py "$@" >"${control_log}" 2>&1 </dev/null &
+    ros2 launch sentry_autoaim_sim "${launch_file}" "$@" >"${control_log}" 2>&1 </dev/null &
     launch_pid=$!
     set +m
     # However this shell ends, the simulation is stopped and the log is pointed at.
@@ -296,6 +302,7 @@ case "${command_name}" in
             case "${argument}" in
                 --lite) arguments+=(lite:=true) ;;
                 --control) want_control=1 ;;
+                --combined) launch_file=combined_sim.launch.py ;;
                 *) arguments+=("${argument}") ;;
             esac
         done
