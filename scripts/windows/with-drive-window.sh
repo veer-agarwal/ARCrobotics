@@ -3,10 +3,10 @@
 # Sentry. Used by scripts/windows/odin1-sim.bat and autoaim-sim.bat (WSL2 only: it opens the window with
 # cmd.exe start).
 #
-#   with-drive-window.sh odin1   RUN_SIM_ARGS...       e.g. sim world:=test_arena
+#   with-drive-window.sh odin1   RUN_SIM_ARGS...       e.g. sim world:=test_arena, or combined
 #   with-drive-window.sh autoaim RUN_AUTOAIM_ARGS...   e.g. run trajectory:=strafe gimbal_mode:=tracking
 #
-# Only "sim" (odin1) and "run" (autoaim) open a drive window; other commands just run. The drive window
+# Only "sim" and "combined" (odin1) and "run" (autoaim) open a drive window; other commands just run. The drive window
 # opens when the simulation answers: odin1, the container is up and /clock, /robot/odometry and
 # /odin1/cloud_raw publish; autoaim, the aim stack's gimbal emulator and target driver answer and
 # /robot/odometry publishes. Then it runs run-sim.sh drive, or for the auto-aim sim run-autoaim.sh
@@ -129,7 +129,11 @@ open_when_ready() {
 }
 
 case "${kind}" in
-    odin1) sim=("${repo_root}/scripts/run-sim.sh" "$@"); drivable=$([[ "${1:-}" == sim ]] && echo 1) ;;
+    # run-sim.sh sim, and combined unless it keeps the fixed camera (gimbal_mode:=fixed: driving would
+    # move the Sentry away from the camera being scored).
+    odin1) sim=("${repo_root}/scripts/run-sim.sh" "$@")
+           drivable=$([[ "${1:-}" == sim || ( "${1:-}" == combined && " $* " != *" gimbal_mode:=fixed "* ) ]] \
+               && echo 1) ;;
     autoaim) sim=("${repo_root}/scripts/run-autoaim.sh" "$@"); drivable=$([[ "${1:-}" == run ]] && echo 1) ;;
     *) echo "unknown simulation ${kind} (odin1 or autoaim)" >&2; exit 2 ;;
 esac

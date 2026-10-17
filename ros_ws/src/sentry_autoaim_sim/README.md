@@ -100,6 +100,10 @@ every other argument below goes through unchanged.
 ./scripts/run-sim.sh drive                               # second terminal: drive it while it aims
 ```
 
+On Windows, `scripts/windows/combined-sim.bat` (copy it to the desktop) starts Docker Desktop if needed,
+runs `run-sim.sh combined` and opens a drive window once the simulation is up; launch arguments pass
+through (`combined-sim.bat trajectory:=strafe`, `combined-sim.bat --lite`).
+
 `run-sim.sh combined` uses the container name of `run-sim.sh sim`, so `drive`, `check`,
 `check-interfaces`, `shell`, `scripts/smoke_test.sh` and arc's `./arc check --live` work on it. It runs
 in the auto-aim image and workspace (`./scripts/run-autoaim-docker.sh image`, then `build`, once), because
