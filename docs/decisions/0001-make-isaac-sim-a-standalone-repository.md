@@ -1,6 +1,6 @@
 # 0001: Make Isaac Sim a Standalone Repository
 
-- Status: accepted
+- Status: superseded by [0002](0002-repurpose-as-the-arc-simulator.md)
 - Date: 2026-10-13
 
 ## Context

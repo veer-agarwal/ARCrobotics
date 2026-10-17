@@ -1,156 +1,83 @@
-# ARC Isaac Sim
+# ARC Simulator
 
-NVIDIA Isaac Sim environment for the ARC 2026 Sentry. Phase 1 is one Sentry in
-the 2026 arena with the same ROS interface as the Gazebo simulation.
+One command, one simulated world for the ARC 2026 robots. The goal is full
+battles: several robots with sensors, navigation, CV and auto-aim, referee and
+mission logic, shooting and damage, and metrics.
 
-- [ROADMAP.md](ROADMAP.md): phases, scope, the hardware assumption
-- [INTERFACES.md](INTERFACES.md): the ROS contract to reproduce
-- [CONVENTIONS.md](CONVENTIONS.md): frames, units, PhysX rules
-
-Run every command on the workstation.
-
-## Quick start
-
-One command, from any directory, in one terminal:
+**New here? Read [QUICKSTART.md](QUICKSTART.md).**
 
 ```bash
-~/ARC-Robotics/isaac_sim/run.sh
+./arc bootstrap     # once: fetch the pinned repositories, build the image
+./arc up            # start the world; Ctrl+C stops everything
+./arc check --live  # prove it works
 ```
 
-A window opens with the arena and one Sentry driving a scripted square. Isaac
-Sim takes about a minute to start. Close the window or press `Ctrl+C` to stop.
+## What this repository is
 
-To check that everything works, also one command:
+It owns **integration, not copies**. The robot, navigation, CV and referee code
+live in their own repositories. This one pins them, starts them as one world,
+and checks the result.
 
-```bash
-~/ARC-Robotics/isaac_sim/run.sh check
-```
-
-It runs the unit tests, the sources check and a headless simulation, and ends
-with `ALL CHECKS PASSED`.
-
-## What needs what
-
-| To do this | You need |
+| Here | Where it lives |
 |---|---|
-| Run the simulation | this repository and Isaac Sim |
-| Run the scripted demo drive | also `controls_odin1_nav` |
-| Run the unit tests, rebuild the assets | also `controls_odin1_nav` |
+| Simulator-to-stack contract | [contract/](contract/) ([CONTRACT.md](contract/CONTRACT.md)) |
+| Scenarios: robots, teams, spawns, sensors | [scenarios/](scenarios/) |
+| The `arc` launcher and backend adapters | [arc](arc), [arc_sim/](arc_sim/) |
+| Pinned dependencies | [arc.repos](arc.repos), [arc.tracking.repos](arc.tracking.repos) |
+| AGX benchmark | [bench/](bench/), [docs/BENCHMARK.md](docs/BENCHMARK.md) |
+| Gazebo Sentry simulation, nav, referee, mission | `controls_odin1_nav` (dependency) |
+| Detector, tracker, solver, gimbal bridge | `CV_Detection` (dependency) |
+| ManiSkill simulator under evaluation | `TR-Simulation-ARCTIC-2026` (dependency) |
 
-`controls_odin1_nav` is expected beside this repository:
+Dependencies are checked out under `deps/` by `./arc bootstrap` and are
+read-only here: `arc` never commits to them.
 
-```
-~/ARC-Robotics/
-├── isaac_sim/            this repository
-└── controls_odin1_nav/   read, never written
-```
+## Today
 
-Set `ARC_CONTROLS_ROOT` if it is elsewhere. Use its `odin1-gazebo-sim`
-branch: `main` does not have the 2026 arena or the Sentry model yet.
+- **Backend:** Gazebo. ManiSkill is under evaluation: installability and
+  benchmark scaffolding only. The choice waits for the
+  [AGX benchmark](docs/BENCHMARK.md).
+- **Runs:** one Sentry, `mode: free`, Odin1 LiDAR and IMU, and optionally the
+  operator camera.
+- **Not yet:** more than one robot, nav, auto-aim, the referee, shooting.
+  Scenarios that ask for them are refused with a reason.
 
-This repository does not copy the Sentry dimensions, the arena, or the swerve
-kinematics. It reads them from `controls_odin1_nav` when the assets are
-built, so the two simulators cannot drift apart. The built assets are
-committed, which is why a run does not need the sibling.
+## Commands
 
-## Prerequisites
-
-- Isaac Sim 6.1.0 at `~/isaacsim`. Set `ISAACSIM_ROOT` for another location.
-- NVIDIA driver 595.58.03 or later.
-
-Install Isaac Sim outside every Git repository:
-
-```bash
-curl -L -o ~/Downloads/isaac-sim-standalone-6.1.0-linux-x86_64.zip \
-  https://downloads.isaacsim.nvidia.com/isaac-sim-standalone-6.1.0-linux-x86_64.zip
-md5sum ~/Downloads/isaac-sim-standalone-6.1.0-linux-x86_64.zip
-# expect b471383a51f259e0af22541f05c34b0e
-mkdir -p ~/isaacsim
-unzip -q ~/Downloads/isaac-sim-standalone-6.1.0-linux-x86_64.zip -d ~/isaacsim
-~/isaacsim/post_install.sh
-```
-
-## Options
-
-```bash
-./run.sh --help
-```
-
-| Option | Effect |
+| Command | Does |
 |---|---|
-| `--headless` | no window; the camera still renders |
-| `--steps N` | stop after N render steps |
-| `--subset red_half` | 13 arena boxes instead of 21 |
-| `--start blue` | spawn in the Blue Starting Zone |
-| `--drive still` | no chassis command |
-| `--pitch-deg D` | gimbal pitch hold; positive is nose down |
-| `--camera-xyz X,Y,Z` | camera mount in the `pitch_link` frame |
-| `--save-frame PATH` | write one camera PNG and exit |
+| `./arc bootstrap` | fetch `arc.repos` into `deps/`, build the Gazebo image and workspace |
+| `./arc up [SCENARIO]` | start a world; `--drive` adds keyboard driving, `--detach` returns once ready, `--check` runs the checks |
+| `./arc down` | stop the current run, from any terminal |
+| `./arc status` | dependency pins and the current run |
+| `./arc check` | tests, contract drift, scenarios, pins; `--live` also runs the simulator checks |
+| `./arc scenario validate FILE` | check a scenario file |
+| `./arc contract doc` | regenerate `contract/CONTRACT.md` from `contract/interfaces.yaml` |
+| `./arc deps propose [--write]` | compare pins with the branches they track |
+| `./arc bench gate1 gazebo\|maniskill` | read-only installability probe |
+| `./arc bench summarize` | `bench/results/*.json` to `bench/RESULTS.md` |
 
-The robot is not controlled by ROS yet. `--drive demo`, the default, replays a
-fixed square through a simplified in-process controller. It is a smoke test,
-not the controller: see [INTERFACES.md](INTERFACES.md) for the real command
-path.
+Anything that starts, stops or builds accepts `--dry-run`, which prints the
+exact commands instead.
 
-## What the check expects
+## Using your own checkout of a dependency
 
-- The unit tests pass. They need neither Isaac Sim nor ROS.
-- `sources match the lock`: the committed assets are current.
-- The Sentry settles at `z = 0.0120`, the floor top.
-
-## Rebuild the assets
-
-Run this after a change to `sentry_dims.xacro` or `arc_arena.sdf`:
+`./arc bootstrap` uses `deps/<name>` at the pinned commit. To test against a
+checkout you are working on instead:
 
 ```bash
-scripts/build_assets.sh
+ARC_DEP_CONTROLS_ODIN1_NAV=~/ARC-Robotics/controls_odin1_nav ./arc up
 ```
 
-It rewrites `assets/` and `sources.lock`. The assets are text `.usda` and JSON
-so a diff is readable. They are generated files: change the builder or the source, not
-the asset.
+`./arc status` then reports that checkout's commit next to the pin. `arc`
+never modifies it.
 
-`scripts/check_sources.py` fails when a source changed after the assets were
-built, and names the file.
+## Documents
 
-## Tests
-
-| Tier | Needs | Covers |
-|---|---|---|
-| `tests/unit` | Python 3, PyYAML, `controls_odin1_nav` | source readers, camera, rotation maths, contract against the Gazebo bridge table, lock file, committed assets |
-| `tests/sim` | Isaac Sim | resting pose, velocity tracking, barrier contact, sensors. Not written yet |
-| `tests/parity` | ROS 2 Humble | the Gazebo checkers against Isaac. Not written yet |
-
-## Files
-
-```
-arc_isaac/
-├── paths.py             finds controls_odin1_nav; lists every file read from it
-├── params.py            runtime parameters, from committed JSON
-├── rotation.py          fixed-axis RPY to quaternion, plain Python
-├── scene.py             stage, arena, Sentry, camera
-├── scene_constants.py   start poses and floor height, no Isaac import
-├── sources/             readers for the arena, the dimensions and the camera
-├── assets/              USD builders
-├── control/             in-process swerve controller, for runs without ROS
-└── ros/contract.py      the ROS interface as data
-run.sh                   the one command
-scripts/                 run_sentry.py, build_assets.sh, check_sources.py
-assets/                  generated USD and runtime parameters
-experimental/opponent/   a scripted, sensor-free opponent; outside Phase 1
-```
-
-## Things that will surprise you
-
-**Wheels collide as spheres.** PhysX has no cylinder collider. See
-CONVENTIONS.md for the measurement.
-
-**The camera cannot see a low target at range.** At the Gazebo mount the lens
-sits 0.01 m above the shooter body, which hides everything below about 4
-degrees. Use `./run.sh --camera-xyz 0.26,0,0.06` to clear it.
-
-**The long barrier is 1.2 m ahead of the Red spawn.** Driving forward parks
-the Sentry against it at `x = -4.040`. That is correct contact, not a fault.
-
-**The Sentry has no turret yaw.** It has nine joints: four steer, four wheel,
-and pitch.
+- [QUICKSTART.md](QUICKSTART.md): launch it
+- [contract/CONTRACT.md](contract/CONTRACT.md): topics, frames, rates, services
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it fits together
+- [docs/CONVENTIONS.md](docs/CONVENTIONS.md): frames and units
+- [docs/BENCHMARK.md](docs/BENCHMARK.md): the Gazebo versus ManiSkill benchmark
+- [ROADMAP.md](ROADMAP.md): what is next
+- [docs/decisions/](docs/decisions/): why it is this way

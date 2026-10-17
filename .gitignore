@@ -1,3 +1,14 @@
+# Dependency checkouts. ./arc bootstrap recreates them from arc.repos.
+/deps/
+
+# One directory per ./arc up; logs and run state, never committed.
+/runs/
+
+# Benchmark runs. Commit bench/RESULTS.md and named baselines, not every run.
+bench/results/*.json
+bench/results/*.txt
+!bench/results/baseline-*.json
+
 # Python
 __pycache__/
 *.py[cod]
@@ -10,22 +21,7 @@ __pycache__/
 *~
 .DS_Store
 
-# USD: commit text .usda only, so asset diffs stay readable
-*.usd
-*.usdc
-*.usdz
-
-# Benchmark runs. Commit RESULTS.md and named baselines, not every run.
-bench/results/*.json
-!bench/results/baseline-*.json
-
-# Captured frames and recordings
-/captures/
+# Recordings
 *.bag
 *.db3
 *.mcap
-
-# Isaac Sim and Omniverse output
-*.log
-/_isaac_cache/
-/outputs/

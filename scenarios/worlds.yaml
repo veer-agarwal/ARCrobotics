@@ -1,0 +1,18 @@
+# Worlds a scenario can name, and their named spawn poses.
+#
+# Frame: the arc_arena.sdf world frame. Origin at the field centre, +X Red to
+# Blue (12 m), +Y toward the High Ground (8 m), floor top at z = 0.012.
+# Poses are (x, y, yaw) in metres and radians.
+worlds:
+  arc_2026_3v3:
+    description: ARC 2026 3v3 field, from the team Onshape CAD
+    gazebo_world: arc_arena          # controls_odin1_nav sentry_sim/worlds/arc_arena.sdf
+    spawns:
+      # START_POSES in controls_odin1_nav sentry_sim/launch/sim.launch.py.
+      red_start: {x: -5.25, y: 0.0, yaw: 0.0}
+      blue_start: {x: 5.25, y: 0.0, yaw: 3.141592653589793}
+  test_arena:
+    description: 12 x 8 m walled test room with obstacles and ramps
+    gazebo_world: test_arena          # sentry_sim/worlds/test_arena.sdf
+    spawns:
+      centre: {x: 0.0, y: 0.0, yaw: 0.0}

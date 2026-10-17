@@ -1,74 +1,241 @@
-"""The Isaac contract against the live Gazebo bridge table."""
+"""The contract: internal consistency, and no drift from the pinned sources.
+
+The drift tests read the dependency files at their pinned commits. When a
+dependency renames a topic, changes a type or a rate, these fail and name it.
+"""
+import ast
 import os
+import re
 import unittest
 
-from arc_isaac import paths
-from arc_isaac.ros import contract
+import yaml
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None
+from arc_sim import contract, paths, scenario
 
+from ._deps import needs
 
-def _norm(topic):
-    return topic if topic.startswith('/') else '/' + topic
+CONTROLS = 'controls_odin1_nav'
+SIM = ('ros_ws', 'src', 'sentry_sim')
 
 
-@unittest.skipIf(yaml is None, 'PyYAML is not installed')
-class AgainstGazeboBridge(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with open(paths.source('gazebo_bridge'), encoding='utf-8') as handle:
-            cls.bridge = {_norm(e['ros_topic_name']): e for e in yaml.safe_load(handle)}
+def _read(dep, *parts):
+    with open(paths.dep_file(dep, *parts), encoding='utf-8') as handle:
+        return handle.read()
 
-    def test_same_set_of_topics(self):
-        self.assertEqual(sorted(contract.by_name()), sorted(self.bridge))
 
-    def test_types_and_directions_match(self):
-        for topic in contract.TOPICS:
-            with self.subTest(topic=topic.name):
-                entry = self.bridge[topic.name]
-                self.assertEqual(entry['ros_type_name'], topic.type)
-                self.assertEqual(entry['direction'],
-                                 contract.BRIDGE_DIRECTION[topic.direction])
+def _bridge(*parts):
+    entries = yaml.safe_load(_read(CONTROLS, *parts))
+    return {('/' + e['ros_topic_name'].lstrip('/')): e for e in entries}
 
-    def test_cmd_vel_is_not_part_of_the_boundary(self):
-        self.assertNotIn('/cmd_vel', self.bridge)
-        self.assertNotIn('/cmd_vel', contract.by_name())
+
+def _text(path):
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        return handle.read()
+
+
+def _assigned(source, name):
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f'{name} not found')
 
 
 class Internal(unittest.TestCase):
+    def setUp(self):
+        self.data = contract.load()
+
+    def test_roles_and_scopes(self):
+        for t in self.data['topics']:
+            self.assertIn(t['role'], contract.ROLES, t['name'])
+            self.assertIn(t['scope'], contract.SCOPES, t['name'])
+
     def test_no_duplicate_topics(self):
-        names = [t.name for t in contract.TOPICS]
+        names = [t['name'] for t in self.data['topics']]
         self.assertEqual(len(names), len(set(names)))
 
-    def test_status_values(self):
-        for topic in contract.TOPICS:
-            self.assertIn(topic.status, ('todo', 'done', 'verified'))
+    def test_backend_private_names_are_not_contract_topics(self):
+        names = {t['name'] for t in self.data['topics']}
+        for p in self.data['backend_private']:
+            self.assertNotIn(p['name'], names)
 
-    def test_smoke_rates(self):
-        self.assertEqual(contract.SMOKE_RATES, {
-            '/odin1/cloud_raw': 15.0, '/odin1/imu': 200.0,
-            '/robot/odometry': 50.0, '/joint_states': 100.0})
+    def test_commands_are_the_hardware_boundary(self):
+        commands = {t['name'] for t in self.data['topics'] if t['role'] == 'command'}
+        self.assertEqual(commands, {'/cmd_vel', 'aim_solution'})
 
-    def test_odin1_sample_grid(self):
-        o = contract.ODIN1
-        self.assertEqual(o['horizontal_samples'],
-                         int(o['horizontal_fov_deg'] / o['angular_resolution_deg']))
-        self.assertEqual(o['vertical_samples'],
-                         int(o['vertical_fov_deg'] / o['angular_resolution_deg']))
+    def test_name_resolution(self):
+        self.assertEqual(contract.resolve('/cmd_vel', 'robot'), '/cmd_vel')
+        self.assertEqual(contract.resolve('/cmd_vel', 'robot', 'red_sentry'),
+                         '/red_sentry/cmd_vel')
+        self.assertEqual(contract.resolve('aim_solution', 'robot', 'blue_sentry'),
+                         '/blue_sentry/aim_solution')
+        self.assertEqual(contract.resolve('/clock', 'global', 'red_sentry'), '/clock')
+        self.assertEqual(contract.tf_frame('lidar', 'red_sentry'), 'red_sentry/lidar')
+        self.assertEqual(contract.tf_frame('map', 'red_sentry'), 'map')
+        self.assertEqual(contract.tf_frame('lidar'), 'lidar')
 
-    def test_isaac_tf_edges_are_a_subset_of_the_expected_tree(self):
-        self.assertTrue(set(contract.ISAAC_TF_EDGES) <= set(contract.EXPECTED_TF_EDGES))
+    def test_smoke_edges_are_in_the_frame_tree(self):
+        tree = {(e['parent'], e['child']) for e in self.data['frames']}
+        for edge in self.data['smoke_tf_edges']:
+            self.assertIn(tuple(edge), tree)
 
-    def test_interfaces_document_lists_every_topic(self):
-        with open(os.path.join(paths.REPO_ROOT, 'INTERFACES.md'), encoding='utf-8') as handle:
-            text = handle.read()
-        missing = [t.name for t in contract.TOPICS
-                   if f'`{t.name}`' not in text
-                   and not (t.name.startswith('/swerve/') and '/swerve/{fl,fr,rl,rr}/' in text)]
-        self.assertEqual(missing, [])
+    def test_contract_doc_is_generated_from_the_yaml(self):
+        with open(contract.CONTRACT_MD, encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), contract.render_markdown(),
+                             'run ./arc contract doc')
+
+
+@needs(CONTROLS)
+class AgainstControls(unittest.TestCase):
+    def setUp(self):
+        self.data = contract.load()
+        self.by_name = {t['name']: t for t in self.data['topics']}
+
+    def _sourced(self, suffix):
+        return [t for t in self.data['topics'] if t['source'].endswith(suffix)]
+
+    def test_gazebo_bridge_topics_and_types(self):
+        bridge = _bridge(*SIM, 'config', 'gazebo_bridge.yaml')
+        for t in self._sourced('sentry_sim/config/gazebo_bridge.yaml'):
+            with self.subTest(t['name']):
+                self.assertIn(t['name'], bridge)
+                self.assertEqual(bridge[t['name']]['ros_type_name'], t['type'])
+
+    def test_every_bridged_topic_is_classified(self):
+        private = '\n'.join(p['name'] for p in self.data['backend_private'])
+        for name in _bridge(*SIM, 'config', 'gazebo_bridge.yaml'):
+            if name not in self.by_name:
+                stem = re.sub(r'/(fl|fr|rl|rr)/', '/{fl,fr,rl,rr}/', name)
+                self.assertIn(stem, private, f'{name} is neither contract nor backend-private')
+
+    def test_autoaim_bridges(self):
+        base = ('ros_ws', 'src', 'sentry_autoaim_sim', 'config')
+        bridge = dict(_bridge(*base, 'camera_bridge.yaml'), **_bridge(*base, 'autoaim_bridge.yaml'))
+        for t in (self._sourced('camera_bridge.yaml') + self._sourced('autoaim_bridge.yaml')):
+            with self.subTest(t['name']):
+                self.assertEqual(bridge[t['name']]['ros_type_name'], t['type'])
+
+    def test_smoke_check_rates_and_tf_edges(self):
+        source = _read(CONTROLS, *SIM, 'scripts', 'smoke_check.py')
+        self.assertEqual(_assigned(source, 'DEFAULT_RATES'),
+                         {k: float(v) for k, v in self.data['smoke_rates'].items()})
+        self.assertEqual([list(e) for e in _assigned(source, 'DEFAULT_TF_EDGES')],
+                         self.data['smoke_tf_edges'])
+
+    def test_virtual_mcu_listens_on_cmd_vel(self):
+        source = _read(CONTROLS, *SIM, 'scripts', 'swerve_controller.py')
+        self.assertIn("create_subscription(Twist, '/cmd_vel'", source)
+
+    def test_referee_and_mission_topics(self):
+        referee = _read(CONTROLS, 'ros_ws', 'src', 'ultraviolet_referee_sim',
+                        'ultraviolet_referee_sim', 'fake_referee.py')
+        for const, name in (('GAME_STATUS_TOPIC', '/game_status'),
+                            ('ROBOT_STATUS_TOPIC', '/robot_status'),
+                            ('ALL_ROBOT_HP_TOPIC', '/all_robot_hp'),
+                            ('GAME_STATUS_COMMAND_TOPIC', '/referee_sim/set_game_status'),
+                            ('ROBOT_STATUS_COMMAND_TOPIC', '/referee_sim/set_robot_status')):
+            self.assertEqual(_assigned(referee, const), name)
+            self.assertIn(name, self.by_name)
+        mission = _read(CONTROLS, 'ros_ws', 'src', 'ultraviolet_mission_manager',
+                        'ultraviolet_mission_manager', 'mission_manager.py')
+        self.assertEqual(_assigned(mission, 'MISSION_STATE_TOPIC'), '/mission/state')
+
+    def test_truth_topic(self):
+        truth = _read(CONTROLS, 'ros_ws', 'src', 'sentry_autoaim_sim',
+                      'sentry_autoaim_sim', 'truth.py')
+        self.assertEqual(_assigned(truth, 'PANEL_TRUTH_TOPIC'), '/sim/armor_truth')
+
+    def test_gimbal_emulator_contract(self):
+        emulator = _read(CONTROLS, 'ros_ws', 'src', 'sentry_autoaim_sim', 'scripts',
+                         'typec_gimbal_emulator.py')
+        self.assertIn("'attitude_rate': 100.0", emulator)
+        self.assertIn("'gimbal_inertial'", emulator)
+
+    def test_nav_consumes_the_contract_odometry(self):
+        nav = os.path.join(paths.dep(CONTROLS), 'ros_ws', 'src', 'ultraviolet_odin1_nav', 'config')
+        text = ''.join(_text(os.path.join(nav, f)) for f in os.listdir(nav)
+                       if f.endswith('.yaml'))
+        self.assertIn('odom_topic: /robot/odometry', text)
+
+    def _urdf(self):
+        return _read(CONTROLS, *SIM, 'urdf', 'sentry.urdf.xacro')
+
+    def test_joint_names_match_the_robot_description(self):
+        urdf = self._urdf()
+        names = contract.load()['joint_names']
+        modules = re.findall(r'<xacro:swerve_module name="(\w+)"', urdf)
+        self.assertEqual(sorted(modules), ['fl', 'fr', 'rl', 'rr'])
+        self.assertIn('<joint name="${name}_steer_joint" type="continuous">', urdf)
+        self.assertIn('<joint name="${name}_wheel_joint" type="continuous">', urdf)
+        self.assertIn('<joint name="pitch_joint" type="revolute">', urdf)
+        expected = [f'{m}_steer_joint' for m in modules] + \
+                   [f'{m}_wheel_joint' for m in modules] + ['pitch_joint']
+        self.assertEqual(sorted(names), sorted(expected))
+        # No turret yaw unless aim_gimbal: the base-to-turret joint is fixed.
+        self.assertIn('<joint name="base_footprint_to_turret" type="fixed">', urdf)
+
+    def test_operator_camera_intrinsics_follow_the_robot_description(self):
+        import math
+        urdf = self._urdf()
+        arg = lambda name: float(re.search(r'<xacro:arg name="%s" default="([^"]+)"' % name,
+                                           urdf).group(1))
+        cam = contract.load()['operator_camera']
+        self.assertEqual((cam['width'], cam['height'], cam['hfov_rad']),
+                         (arg('camera_width'), arg('camera_height'), arg('camera_hfov')))
+        self.assertAlmostEqual(cam['fx'], cam['width'] / 2 / math.tan(cam['hfov_rad'] / 2),
+                               places=1)
+        self.assertEqual((cam['cx'], cam['cy']), (cam['width'] / 2, cam['height'] / 2))
+
+    def test_odometry_has_no_offset_so_odom_is_the_world_frame(self):
+        block = re.search(r'OdometryPublisher">(.*?)</plugin>', self._urdf(), re.S).group(1)
+        self.assertNotIn('offset', block)
+        self.assertIn('<robot_base_frame>base_footprint</robot_base_frame>', block)
+
+    def test_imu_to_lidar_is_identity(self):
+        odin = _read(CONTROLS, *SIM, 'urdf', 'odin1.urdf.xacro')
+        self.assertIn("lidar_xyz:='0 0 0'", odin)
+        self.assertIn("lidar_rpy:='0 0 0'", odin)
+
+    def test_drivetrains_listed_are_the_ones_the_model_has(self):
+        drives = contract.load()['drivetrains']
+        urdf = self._urdf()
+        for name in drives['supported'] + list(drives['not_portable']):
+            self.assertIn(f"drive == '{name}'", urdf)
+
+    def test_named_spawns_match_the_launch_file(self):
+        launch = _read(CONTROLS, *SIM, 'launch', 'sim.launch.py')
+        tree = ast.parse(launch)
+        poses = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == 'START_POSES' for t in node.targets):
+                poses = {k.value: v for k, v in zip(node.value.keys, node.value.values)}
+        spawns = scenario.worlds()['arc_2026_3v3']['spawns']
+        self.assertEqual(ast.unparse(poses['red']), '(-5.25, 0.0, 0.0)')
+        self.assertEqual(ast.unparse(poses['blue']), '(5.25, 0.0, math.pi)')
+        self.assertEqual((spawns['red_start']['x'], spawns['red_start']['yaw']), (-5.25, 0.0))
+        self.assertAlmostEqual(spawns['blue_start']['yaw'], 3.141592653589793)
+
+
+@needs('CV_Detection')
+class AgainstCV(unittest.TestCase):
+    def _cpp(self):
+        src = os.path.join(paths.dep('CV_Detection'), 'yolo_cpp', 'src')
+        return {f: _text(os.path.join(src, f)) for f in os.listdir(src) if f.endswith('.cpp')}
+
+    def test_aim_command_and_attitude_names(self):
+        sources = self._cpp()
+        for msg, name in (('AimSolution', 'aim_solution'), ('GimbalAttitude', 'gimbal/attitude')):
+            pattern = re.compile(r'create_publisher<cv_auto_aim_interfaces::msg::%s>\(\s*"%s"'
+                                 % (msg, re.escape(name)))
+            self.assertTrue(any(pattern.search(text) for text in sources.values()),
+                            f'no publisher of {msg} on {name} in CV_Detection')
+
+    def test_contract_message_types_exist(self):
+        msgs = os.listdir(os.path.join(paths.dep('CV_Detection'), 'cv_auto_aim_interfaces', 'msg'))
+        for t in contract.load()['topics']:
+            if t['type'].startswith('cv_auto_aim_interfaces/'):
+                self.assertIn(t['type'].split('/')[-1] + '.msg', msgs)
 
 
 if __name__ == '__main__':

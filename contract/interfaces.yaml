@@ -1,0 +1,331 @@
+# The ARC simulator-to-stack contract. Machine-readable; CONTRACT.md is
+# generated from this file by `./arc contract doc`. Edit this file, not that one.
+#
+# The contract sits where the REAL robot's hardware boundary sits, so the
+# production stack sees the same interface whether the robot is real, Gazebo,
+# or ManiSkill:
+#   chassis  Nav2 -> /cmd_vel -> MCU adapter (ADR 0028) on the real robot;
+#            in simulation a virtual MCU (today swerve_controller.py).
+#   gimbal   CV solver -> aim_solution -> stm32_serial_bridge -> gimbal/attitude
+#            on the real robot; in simulation a virtual Type C board
+#            (today typec_gimbal_emulator.py).
+# Anything behind those two virtual boards (joint commands, plugin topics) is
+# private to a backend and listed under backend_private, not in the contract.
+#
+# Names are today's single-robot names. scope: robot means the name gets the
+# robot namespace in multi-robot mode (see namespaces below); scope: global
+# never does.
+#
+# role
+#   command   stack -> robot
+#   sensor    robot -> stack, what a real sensor or board would produce
+#   state     robot -> stack, simulator-provided state the real robot gets elsewhere
+#   truth     simulator ground truth; production nodes must not consume it
+#             outside a validation scenario
+#   referee   game state
+#   operator  operator tools only
+#
+# source: where the name is defined today, as <dependency>:<path>. The contract
+# tests read these files at the pinned commit and fail on any drift.
+schema: arc-contract/1
+
+ros:
+  distro: humble
+  default_domain_id: 42      # compose.sim.yaml ODIN1_SIM_ROS_DOMAIN_ID
+  use_sim_time: true         # required on every node in a simulation run
+  clock: /clock
+
+namespaces:
+  # Multi-robot convention. In single-robot compatibility mode the namespace
+  # is empty and every name below is used exactly as written.
+  robot_namespace: '<robot_id>'          # e.g. red_sentry
+  topic_rule: '/<robot_id><name> for scope robot; <name> unchanged for scope global'
+  tf_rule: 'one global /tf and /tf_static; per-robot frames are prefixed <robot_id>/'
+  shared_frames: [map, world]
+  robot_id_pattern: '^(red|blue)_[a-z]+(_[0-9]+)?$'
+
+frames:
+  # Per robot. parent -> child, and who publishes the edge today.
+  - {parent: map,            child: odom,           publisher: 'localization (not in simulation yet)'}
+  - {parent: odom,           child: base_footprint, publisher: backend (ground-truth odometry)}
+  - {parent: base_footprint, child: turret_link,    publisher: robot_state_publisher}
+  - {parent: turret_link,    child: pitch_link,     publisher: robot_state_publisher}
+  - {parent: turret_link,    child: odin1_link,     publisher: robot_state_publisher}
+  - {parent: odin1_link,     child: lidar,          publisher: robot_state_publisher}
+  - {parent: odin1_link,     child: imu,            publisher: robot_state_publisher}
+  - {parent: pitch_link,     child: camera_link,    publisher: robot_state_publisher}
+  - {parent: camera_link,    child: camera_optical, publisher: robot_state_publisher}
+# Frames used by the aim stack. gimbal_inertial is a frame ID carried in
+# AimSolution and GimbalAttitude headers, not a TF edge.
+aim_frames: [gimbal_inertial, camera_optical_frame]
+
+# The movable joints /joint_states must name (sentry.urdf.xacro, drive:=swerve).
+# No turret yaw joint: base_footprint -> turret_link is fixed. Only
+# aim_gimbal:=true (the auto-aim simulation) adds yaw_joint.
+joint_names:
+  - fl_steer_joint
+  - fr_steer_joint
+  - rl_steer_joint
+  - rr_steer_joint
+  - fl_wheel_joint
+  - fr_wheel_joint
+  - rl_wheel_joint
+  - rr_wheel_joint
+  - pitch_joint
+
+# Operator camera intrinsics, derived from sentry.urdf.xacro's camera_hfov,
+# camera_width and camera_height: fx = width / (2 tan(hfov / 2)).
+operator_camera:
+  width: 640
+  height: 480
+  hfov_rad: 1.2
+  fx: 467.7
+  fy: 467.7
+  cx: 320
+  cy: 240
+
+drivetrains:
+  supported: [swerve]
+  not_portable:
+    mecanum: >-
+      Rollers are modelled as anisotropic tyre friction along a direction fixed
+      in the body frame (fdir1, expressed in base_footprint). PhysX-based
+      backends have no equivalent; they need modelled rollers or another
+      contact model.
+    xdrive: >-
+      Omni rollers are modelled as low tyre friction along the wheel axle, a
+      direction fixed in the wheel frame. PhysX materials have no
+      direction-dependent friction either, so the same limitation applies.
+
+# Edges the existing smoke check requires (smoke_check.py DEFAULT_TF_EDGES).
+smoke_tf_edges:
+  - [odom, base_footprint]
+  - [base_footprint, turret_link]
+  - [turret_link, pitch_link]
+  - [turret_link, odin1_link]
+  - [odin1_link, lidar]
+  - [odin1_link, imu]
+
+topics:
+  # ---- commands: stack -> robot ------------------------------------------
+  - name: /cmd_vel
+    type: geometry_msgs/msg/Twist
+    scope: robot
+    role: command
+    frame: base_footprint (body velocity)
+    producers: [Nav2 collision monitor, teleop]
+    consumers: [real MCU adapter, simulated swerve_controller.py]
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/scripts/swerve_controller.py
+
+  - name: aim_solution
+    type: cv_auto_aim_interfaces/msg/AimSolution
+    scope: robot
+    role: command
+    frame: gimbal_inertial
+    producers: [CV aim solver]
+    consumers: [real stm32_serial_bridge, simulated typec_gimbal_emulator.py]
+    source: CV_Detection:yolo_cpp/src/aim_solver_node.cpp
+
+  # ---- sensors and state: robot -> stack ---------------------------------
+  - name: /clock
+    type: rosgraph_msgs/msg/Clock
+    scope: global
+    role: state
+    rate_hz: null            # every simulation step
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /odin1/cloud_raw
+    type: sensor_msgs/msg/PointCloud2
+    scope: robot
+    role: sensor
+    frame: lidar
+    rate_hz: 15
+    notes: >-
+      FLOAT32 x/y/z; at most 240 x 180 points; 120 x 90 deg; 0.20-30 m;
+      non-finite out of range. imu -> lidar is the identity transform (the real
+      factory extrinsic is not in Git).
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /odin1/imu
+    type: sensor_msgs/msg/Imu
+    scope: robot
+    role: sensor
+    frame: imu
+    rate_hz: 200
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /robot/odometry
+    type: nav_msgs/msg/Odometry
+    scope: robot
+    role: truth
+    frame: odom -> base_footprint
+    rate_hz: 50
+    notes: >-
+      Ground truth today, and Nav2 consumes it (odom_topic). The pose is the
+      WORLD pose: the odom frame coincides with the arena frame (Gazebo's
+      OdometryPublisher adds no offset), so a Red-zone spawn reads x = -5.25.
+      The twist, linear and angular, is in the body frame (child_frame_id
+      base_footprint). The real robot gets odometry from Odin localization
+      instead; truth moves to /sim/truth/odometry once a simulated localization
+      path exists.
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /joint_states
+    type: sensor_msgs/msg/JointState
+    scope: robot
+    role: state
+    rate_hz: 100
+    notes: >-
+      Must carry the joint names below; robot_state_publisher builds the TF tree
+      below base_footprint from them and the robot description.
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /tf
+    type: tf2_msgs/msg/TFMessage
+    scope: global
+    role: state
+    notes: global; per-robot frames are prefixed in multi-robot mode
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: gimbal/attitude
+    type: cv_auto_aim_interfaces/msg/GimbalAttitude
+    scope: robot
+    role: sensor
+    frame: gimbal_inertial
+    rate_hz: 100             # typec_gimbal_emulator.py attitude_rate default
+    producers: [real stm32_serial_bridge, simulated typec_gimbal_emulator.py]
+    source: CV_Detection:yolo_cpp/src/stm32_serial_bridge_node.cpp
+
+  - name: /image_raw
+    type: sensor_msgs/msg/Image
+    scope: robot
+    role: sensor
+    frame: camera_optical_frame
+    notes: >-
+      Aim camera (sentry_autoaim_sim/config/camera.yaml): 640 x 480, 79.2 deg,
+      fx = fy = 386.8. Not the operator camera. The production detector reads the
+      Basler or RealSense directly, not this topic; a ROS-image input for the
+      detector is a known gap.
+    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/camera_bridge.yaml
+
+  - name: /camera_info
+    type: sensor_msgs/msg/CameraInfo
+    scope: robot
+    role: sensor
+    frame: camera_optical_frame
+    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/camera_bridge.yaml
+
+  - name: /camera/image
+    type: sensor_msgs/msg/Image
+    scope: robot
+    role: operator
+    frame: camera_optical
+    rate_hz: 30
+    notes: operator first-person camera, 640 x 480, 1.2 rad; not the aim camera
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  - name: /camera/camera_info
+    type: sensor_msgs/msg/CameraInfo
+    scope: robot
+    role: operator
+    frame: camera_optical
+    rate_hz: 30
+    notes: fx = fy = 467.7, cx = 320, cy = 240 (640 x 480 over 1.2 rad)
+    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+
+  # ---- ground truth: simulator only --------------------------------------
+  - name: /sim/armor_truth
+    type: vision_msgs/msg/Detection3DArray
+    scope: global
+    role: truth
+    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/sentry_autoaim_sim/truth.py
+
+  - name: /aim_target/plate_pose
+    type: nav_msgs/msg/Odometry
+    scope: global
+    role: truth
+    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/autoaim_bridge.yaml
+
+  # ---- referee and mission -----------------------------------------------
+  - name: /game_status
+    type: rm_decision_interfaces/msg/GameStatus
+    scope: global
+    role: referee
+    producers: [fake referee today; live referee later]
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_referee_sim/ultraviolet_referee_sim/fake_referee.py
+
+  - name: /robot_status
+    type: rm_decision_interfaces/msg/RobotStatus
+    scope: global
+    role: referee
+    notes: one robot today; becomes per-robot when the referee is live
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_referee_sim/ultraviolet_referee_sim/fake_referee.py
+
+  - name: /all_robot_hp
+    type: rm_decision_interfaces/msg/AllRobotHP
+    scope: global
+    role: referee
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_referee_sim/ultraviolet_referee_sim/fake_referee.py
+
+  - name: /referee_sim/set_game_status
+    type: rm_decision_interfaces/msg/GameStatus
+    scope: global
+    role: operator
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_referee_sim/ultraviolet_referee_sim/fake_referee.py
+
+  - name: /referee_sim/set_robot_status
+    type: rm_decision_interfaces/msg/RobotStatus
+    scope: global
+    role: operator
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_referee_sim/ultraviolet_referee_sim/fake_referee.py
+
+  - name: /mission/state
+    type: std_msgs/msg/String
+    scope: robot
+    role: state
+    source: controls_odin1_nav:ros_ws/src/ultraviolet_mission_manager/ultraviolet_mission_manager/mission_manager.py
+
+services:
+  - name: navigate_to_pose
+    kind: action
+    type: nav2_msgs/action/NavigateToPose
+    scope: robot
+    status: provided by Nav2 (not started by the simulator yet)
+  - name: /aim_target_driver/reset_target
+    kind: service
+    type: std_srvs/srv/Trigger
+    scope: global
+    status: auto-aim simulation fixture
+  - name: /sim/reset
+    kind: service
+    type: std_srvs/srv/Trigger
+    scope: global
+    status: planned; every backend must provide it
+  - name: /sim/pause
+    kind: service
+    type: std_srvs/srv/SetBool
+    scope: global
+    status: planned; every backend must provide it
+
+# Behind the virtual boards. A backend may use these internally; the stack and
+# the checks must not depend on them.
+backend_private:
+  - {name: '/swerve/{fl,fr,rl,rr}/steer_vel', backend: gazebo}
+  - {name: '/swerve/{fl,fr,rl,rr}/wheel', backend: gazebo}
+  - {name: /gimbal/pitch_cmd, backend: gazebo}
+  - {name: /gimbal/yaw_cmd, backend: gazebo}
+  - {name: '/aim_target/{x,y,yaw}_cmd', backend: gazebo}
+  - {name: /aim_target/joint_states, backend: gazebo}
+
+# Rates the existing smoke check measures against /clock, +/- 15 %.
+smoke_rates:
+  /odin1/cloud_raw: 15
+  /odin1/imu: 200
+  /robot/odometry: 50
+  /joint_states: 100
+
+# Acceptance: the existing checkers, run unchanged against any backend.
+checks:
+  - {name: smoke, tool: 'controls_odin1_nav:scripts/smoke_test.sh', covers: '/clock, rates, TF tree, RTF, use_sim_time'}
+  - {name: odin1_cloud, tool: 'controls_odin1_nav:ros_ws/src/sentry_sim/scripts/check_odin1_cloud.py', covers: 'cloud frame, size, range, FOV'}
+  - {name: part2_interfaces, tool: 'controls_odin1_nav:ros_ws/src/sentry_sim/scripts/check_part2_interfaces.py', covers: 'cloud layout, odometry frames, stamps, drift'}

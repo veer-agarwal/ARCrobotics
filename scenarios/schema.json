@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ARC simulator scenario",
+  "description": "One world, its robots and what runs. Validated by `./arc scenario validate`. Unknown keys are errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "backend", "world", "mode", "robots"],
+  "properties": {
+    "schema": {"const": "arc-scenario/1"},
+    "name": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "description": {"type": "string"},
+    "backend": {"enum": ["gazebo", "maniskill"]},
+    "world": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "mode": {"enum": ["free", "practice", "battle"]},
+    "display": {"enum": ["gui", "headless"], "default": "gui"},
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "real_time_factor": {"type": "number", "exclusiveMinimum": 0, "maximum": 10},
+        "physics_hz": {"type": "number", "minimum": 50, "maximum": 2000}
+      }
+    },
+    "ros": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain_id": {"type": "integer", "minimum": 0, "maximum": 232}
+      }
+    },
+    "operator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rviz": {"type": "boolean"},
+        "foxglove": {"type": "boolean"}
+      }
+    },
+    "robots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/robot"}
+    },
+    "referee": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bag": {"type": "boolean"}
+      }
+    }
+  },
+  "definitions": {
+    "robot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "team", "type", "spawn", "control"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^(red|blue)_[a-z]+(_[0-9]+)?$"},
+        "team": {"enum": ["red", "blue"]},
+        "type": {"enum": ["sentry"]},
+        "spawn": {
+          "description": "A named spawn from scenarios/worlds.yaml, or an explicit pose in the world frame.",
+          "type": ["string", "object"],
+          "pattern": "^[a-z0-9_]+$",
+          "additionalProperties": false,
+          "required": ["x", "y", "yaw"],
+          "properties": {
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "yaw": {"type": "number"}
+          }
+        },
+        "control": {"enum": ["stack", "scripted", "static"]},
+        "sensors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "odin1_lidar": {"type": "boolean"},
+            "imu": {"type": "boolean"},
+            "aim_camera": {"type": "boolean"},
+            "operator_camera": {"type": "boolean"}
+          }
+        },
+        "stack": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nav": {"type": "boolean"},
+            "autoaim": {"type": "boolean"},
+            "detector": {"enum": ["ground_truth", "real"]}
+          }
+        }
+      }
+    }
+  }
+}

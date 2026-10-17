@@ -1,0 +1,31 @@
+# Benchmark configuration C: + RGB camera 640x480 at 30 Hz. See docs/BENCHMARK.md.
+# Headless, one Sentry, no operator tools: only what is being measured runs.
+schema: arc-scenario/1
+name: bench_c
+description: "Benchmark C: + RGB camera 640x480 at 30 Hz."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+display: headless
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+operator:
+  rviz: false
+  foxglove: false
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_start
+    control: stack
+    sensors:
+      odin1_lidar: false
+      imu: false
+      aim_camera: false
+      operator_camera: true
+referee:
+  enabled: false
+metrics:
+  bag: false

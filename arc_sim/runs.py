@@ -1,0 +1,60 @@
+"""One directory per run: the resolved scenario, logs and state.
+
+runs/current points at the run `./arc down` and `./arc status` act on.
+"""
+import json
+import os
+import time
+
+import yaml
+
+from . import paths
+
+CURRENT = os.path.join(paths.RUNS_DIR, 'current')
+
+
+def create(scenario):
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    path = os.path.join(paths.RUNS_DIR, f'{stamp}-{scenario["name"]}')
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, 'scenario.resolved.yaml'), 'w', encoding='utf-8') as handle:
+        yaml.safe_dump({k: v for k, v in scenario.items() if k != 'world_info'}, handle,
+                       sort_keys=False)
+    tmp = CURRENT + '.tmp'
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.symlink(os.path.basename(path), tmp)
+    os.replace(tmp, CURRENT)
+    return path
+
+
+def current():
+    return os.path.realpath(CURRENT) if os.path.lexists(CURRENT) else None
+
+
+def read(path=None):
+    path = path or current()
+    if not path:
+        return None
+    try:
+        with open(os.path.join(path, 'run.json'), encoding='utf-8') as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+
+
+def write(path, **fields):
+    state = read(path) or {}
+    state.update(fields)
+    with open(os.path.join(path, 'run.json'), 'w', encoding='utf-8') as handle:
+        json.dump(state, handle, indent=2, sort_keys=True)
+        handle.write('\n')
+    return state
+
+
+def event(path, name):
+    """Record a timestamp, e.g. when each readiness gate passed."""
+    state = read(path) or {}
+    events = state.get('events', {})
+    events[name] = round(time.time() - state.get('started_at', time.time()), 2)
+    return write(path, events=events)

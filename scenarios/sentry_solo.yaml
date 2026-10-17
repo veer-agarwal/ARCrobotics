@@ -1,0 +1,36 @@
+# One Sentry in the 2026 arena, driven by the stack's chassis interface.
+# The default for `./arc up`. Single-robot compatibility mode: topic names are
+# exactly those in contract/CONTRACT.md, so the existing checks apply unchanged.
+schema: arc-scenario/1
+name: sentry_solo
+description: One Sentry in the Red starting zone, Odin1 LiDAR and IMU, Gazebo GUI.
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+display: gui
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+operator:
+  rviz: true
+  foxglove: false
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_start
+    control: stack
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: false
+      detector: ground_truth
+referee:
+  enabled: false
+metrics:
+  bag: false

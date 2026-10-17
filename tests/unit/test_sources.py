@@ -1,10 +1,13 @@
-"""The Gazebo-side readers. No Isaac Sim, no ROS."""
+"""The readers for the Gazebo arena and Sentry dimensions. No simulator, no ROS."""
 import math
 import unittest
 
-from arc_isaac.sources import field_geometry, sentry_dims
+from arc_sim.sources import field_geometry, sentry_dims
+
+from ._deps import needs
 
 
+@needs("controls_odin1_nav")
 class FieldGeometry(unittest.TestCase):
     def test_structural_box_counts(self):
         self.assertEqual(len(field_geometry.structural_boxes()), 21)
@@ -13,7 +16,7 @@ class FieldGeometry(unittest.TestCase):
     def test_tiles_markers_and_decals_are_dropped(self):
         names = [b.name for b in field_geometry.structural_boxes()]
         self.assertFalse([n for n in names if n.startswith(field_geometry.TILE_PREFIXES)])
-        # They are in the world; the prototype leaves them out on purpose.
+        # They are in the world; structural_boxes() leaves them out on purpose.
         self.assertGreater(len(field_geometry.all_boxes()), 100)
 
     def test_long_barrier_pose(self):
@@ -41,6 +44,7 @@ class FieldGeometry(unittest.TestCase):
             field_geometry.structural_boxes(subset='blue_half')
 
 
+@needs("controls_odin1_nav")
 class SentryDims(unittest.TestCase):
     def setUp(self):
         self.d = sentry_dims.load()
