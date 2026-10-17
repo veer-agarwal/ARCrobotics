@@ -81,6 +81,36 @@ Runs are scored like any other (`trajectory` = `keyboard` in the summary).
 
 Everything runs on ROS domain 42, separate from the robot's vision stack (domain 37).
 
+### Combined: the nav sim and auto-aim on one Sentry
+
+`launch/combined_sim.launch.py` runs one Gazebo world (`arc_arena`), one Sentry and one Gazebo
+partition with both halves on the same robot: everything `./scripts/run-sim.sh sim` provides (the
+Odin1 cloud and IMU, `/robot/odometry`, `/clock`, `/tf`, `/cmd_vel` into the swerve controller) and the
+whole auto-aim pipeline above. It is this package's launch with three other defaults:
+`gimbal_mode:=tracking` (the Sentry's own gimbal aims, so it can drive while it aims),
+`with_camera:=auto` (the operator camera, as in `sim.launch.py`) and `rviz/combined.rviz` (the aim
+view plus the Odin1 cloud and the odometry). `gimbal_mode:=fixed` gives the fixed-camera mode back;
+every other argument below goes through unchanged.
+
+```bash
+./scripts/run-autoaim.sh run --combined                  # native (./scripts/run-autoaim.sh build first)
+./scripts/run-autoaim-docker.sh run --combined           # Docker, container ultraviolet-sentry-autoaim
+./scripts/run-sim.sh combined                            # Docker, container ultraviolet-sentry-sim
+./scripts/run-sim.sh combined headless:=true start:=red trajectory:=strafe
+./scripts/run-sim.sh drive                               # second terminal: drive it while it aims
+```
+
+`run-sim.sh combined` uses the container name of `run-sim.sh sim`, so `drive`, `check`,
+`check-interfaces`, `shell`, `scripts/smoke_test.sh` and arc's `./arc check --live` work on it. It runs
+in the auto-aim image and workspace (`./scripts/run-autoaim-docker.sh image`, then `build`, once), because
+the sim image cannot build CV_Detection; `check` and `check-interfaces` also need
+`./scripts/run-sim.sh build`. After pulling new files, run both builds again: a symlink install picks up
+edits but not new files.
+
+With `gimbal_mode:=tracking` the gimbal's yaw joint puts `gimbal_yaw_link` between `turret_link` and
+`pitch_link`; `smoke_check.py` expects that tree when it sees it (27 checks with the aim stack). On WSL2
+the GUI costs real time (RTF 0.80 measured); use `--lite` (0.92) or `headless:=true` (0.99).
+
 ### Launch arguments
 
 | Argument | Default | Meaning |
@@ -107,6 +137,10 @@ Everything runs on ROS domain 42, separate from the robot's vision stack (domain
 | `detection_source` | ideal | `ideal`: the ground-truth detector. `rendered`: also spawn the Gazebo camera with its CameraInfo (as `camera_mode:=gazebo`), for developing a rendered-image detector; detections still come from the ground-truth detector |
 | `armor_truth` | auto | publish exact armor-panel poses on `/sim/armor_truth`. auto: on when `vision_msgs` is installed |
 | `truth_eval` | auto | measure the aim solution against that truth (`/aim/truth_error` and a log summary). auto: on with `armor_truth` and the aim stack |
+| `start`, `x`, `y`, `yaw` | auto | where the Sentry spawns. `auto`: the layout above (`camera_standoff`). `red`, `blue`, `custom` (with `x y yaw`): `sim.launch.py`'s spawns, as a nav run uses. The target still starts at the capture point and `camera_pose` follows the camera mount |
+| `with_camera`, `enable_camera`, `enable_lidar`, `foxglove`, `record`, `bag_dir`, `physics_step`, `real_time_factor`, `control_rate`, `kill_stale`, `chase` | false; the rest as `sim.launch.py` | passed to `sentry_sim`'s `sim.launch.py` |
+| `rviz_config` | autoaim | an RViz file, or the name of one in `rviz/` (`combined`) |
+| `namespace` | | robot namespace (multi-robot groundwork): the robot's topics and the aim nodes under `/<namespace>` (`aim_solution`, `gimbal/attitude`, `/aim/*`, `/odin1/*`, `/robot/odometry`, `/cmd_vel`, ...); `/clock`, `/tf`, `/aim_target/*` and `/sim/armor_truth` stay shared. Gazebo topics and TF frames are not prefixed yet, so a world still holds one robot. `run-autoaim.sh drive` and `control` do not follow it yet |
 
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in

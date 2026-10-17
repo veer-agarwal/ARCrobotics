@@ -126,6 +126,16 @@ Without a display, for example over SSH on the AGX:
 
 Press `Ctrl+C` to stop.
 
+With the auto-aim pipeline on the same Sentry (one world, one robot; CV_Detection needed):
+
+```bash
+./scripts/run-sim.sh combined                # see ros_ws/src/sentry_autoaim_sim/README.md, "Combined"
+```
+
+`namespace:=red_sentry` (both launches) moves the robot's ROS topics under `/red_sentry` and names its
+Gazebo model `red_sentry`: groundwork for several robots. Gazebo topics and TF frames are not prefixed
+yet (`sentry_sim/namespacing.py`).
+
 ## Validate the Odin1
 
 Keep the simulation running. Run each command from a second **host** terminal.
