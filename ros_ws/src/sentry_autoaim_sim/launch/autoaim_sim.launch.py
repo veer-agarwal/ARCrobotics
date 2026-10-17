@@ -45,6 +45,17 @@ Arguments (defaults in brackets):
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
                   point is hidden behind the field walls from the Red Starting Zone; -5.2 shows that.
+  start [auto] | red | blue | custom   where the Sentry spawns. auto: camera_standoff on the team's side,
+                  facing the capture point (the layout above). red / blue / custom (with x y yaw): the
+                  sentry_sim spawn of the same name, as a nav run uses. The target still starts at the
+                  capture point, and camera_pose follows the Sentry's camera mount (sentry_autoaim_sim/layout.py).
+  x, y, yaw ['']  spawn pose for start:=custom
+
+  Passed to sentry_sim's sim.launch.py (see its docstring), so an auto-aim run takes the nav sim's options:
+  with_camera [false] (the robot's operator camera), enable_camera [auto], enable_lidar [auto],
+  foxglove [false], record [false], bag_dir [''= sim.launch.py's], physics_step [''], real_time_factor [''],
+  control_rate [''], kill_stale [true], chase [true]
+  rviz_config ['' = rviz/autoaim.rviz]  an RViz file, or the name of one in this package's rviz/
   camera_pose ['']  'x y z yaw' of the Sentry camera in the world (zero pitch/roll); empty = from team and
                   camera_standoff at the Sentry camera mount height (z 0.554). Shared by the ground truth,
                   the metrics and the Gazebo camera. Lens and gate: config/camera.yaml.
@@ -87,6 +98,7 @@ import numpy as np
 
 from sentry_autoaim_sim import components
 from sentry_autoaim_sim import geometry as g
+from sentry_autoaim_sim import layout
 from sentry_autoaim_sim import truth as truth_module
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.params import TRAJECTORY_DEFAULTS
@@ -118,7 +130,17 @@ ARGUMENTS = {
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
     'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
     'run_label': '',
+    'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '',
 }
+# Passed straight to sentry_sim's sim.launch.py. The defaults are what this launch always gave it
+# (with_camera false, chase true) or sim.launch.py's own; an empty value is left out so
+# sim.launch.py keeps its default (bag_dir's is a timestamped directory).
+SIM_PASSTHROUGH = {
+    'with_camera': 'false', 'enable_camera': 'auto', 'enable_lidar': 'auto', 'foxglove': 'false',
+    'record': 'false', 'bag_dir': '', 'physics_step': '', 'real_time_factor': '', 'control_rate': '',
+    'kill_stale': 'true', 'chase': 'true',
+}
+ARGUMENTS.update(SIM_PASSTHROUGH)
 
 
 def _world_name(world_path):
@@ -227,15 +249,21 @@ def launch_setup(context):
                 'compensate_gravity', True)
     gravity_comp = bool(solver_set.get('compensate_gravity', yaml_gravity))
 
-    # Team: red looks along +X from the red side, blue along -X from the blue side; the camera is
-    # camera_standoff (mirrored for blue) and the base sits CAMERA_MOUNT[0] behind it.
+    # Team: red looks along +X from the red side, blue along -X from the blue side. With start:=auto the
+    # camera is camera_standoff (mirrored for blue) and the base sits CAMERA_MOUNT[0] behind it; any other
+    # start spawns the Sentry where sim.launch.py would (sentry_autoaim_sim/layout.py).
     team = a['team'].lower()
     if team not in ('red', 'blue'):
         raise RuntimeError('team must be red or blue')
-    sentry_yaw = 0.0 if team == 'red' else math.pi
-    camera_x = float(a['camera_standoff']) * (1.0 if team == 'red' else -1.0)
-    sentry_x = camera_x - CAMERA_MOUNT[0] * math.cos(sentry_yaw)
-    sentry_y = 0.0
+    try:
+        sentry_x, sentry_y, sentry_yaw = layout.sentry_pose(
+            a['start'], a['x'], a['y'], a['yaw'], team, float(a['camera_standoff']), CAMERA_MOUNT[0],
+            layout.start_poses(os.path.join(sim_share, 'launch', 'sim.launch.py')))
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+    camera_x, camera_y = layout.camera_xy(sentry_x, sentry_y, sentry_yaw, CAMERA_MOUNT[0])
+    # The target starts at the capture point whichever way the Sentry faces (0 in every auto layout).
+    bearing = layout.bearing_deg(sentry_x, sentry_y, sentry_yaw, CAPTURE_POINT)
     enemy = 'blue' if team == 'red' else 'red'
     plate_height = float(a['plate_height'])
     distance = math.hypot(CAPTURE_POINT[0] - sentry_x, CAPTURE_POINT[1] - sentry_y)
@@ -247,13 +275,13 @@ def launch_setup(context):
     speed_scale = float(a['target_speed_scale'])
     trajectory = {
         'trajectory': a['trajectory'], 'speed_scale': speed_scale, 'sentry_x': sentry_x, 'sentry_y': sentry_y,
-        'sentry_yaw': sentry_yaw, 'bearing_deg': 0.0, 'distance': distance,
+        'sentry_yaw': sentry_yaw, 'bearing_deg': bearing, 'distance': distance,
         'height': plate_height, 'speed': float(a['speed']), 'amplitude': float(a['amplitude']),
         'frequency': float(a['frequency']), 'spin_rate': float(a['spin_rate']),
         'offset_x': float(a['target_offset_x']), 'offset_y': float(a['target_offset_y']),
     }
     camera_pose = a['camera_pose'].strip() or (
-        f'{camera_x:.4f} {sentry_y:.4f} {FLOOR_TOP_Z + CAMERA_MOUNT[2]:.4f} {sentry_yaw:.6f}')
+        f'{camera_x:.4f} {camera_y:.4f} {FLOOR_TOP_Z + CAMERA_MOUNT[2]:.4f} {sentry_yaw:.6f}')
     world_path = os.path.join(sim_share, 'worlds', a['world'] + '.sdf')
     plate_source = os.path.join(sim_share, 'models', 'armor_plate')
     plate_width, plate_body_height = plate_body_size(os.path.join(plate_source, 'model.sdf'))
@@ -265,17 +293,19 @@ def launch_setup(context):
     # A Gazebo partition of its own, so a stale or unrelated Gazebo server on the default partition
     # (gz transport ignores ROS_DOMAIN_ID) cannot answer this run's spawn requests or topics.
     partition = os.environ.get('GZ_PARTITION') or f"autoaim_{os.environ.get('ROS_DOMAIN_ID', '0')}"
+    sim_arguments = {
+        'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
+        'yaw': f'{sentry_yaw:.6f}',
+        'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'lite': a['lite'],
+        'gz_resource_path': model_root,
+        'standalone': 'true' if flags['sim_standalone'] else 'false',
+    }
+    sim_arguments.update({name: a[name] for name in SIM_PASSTHROUGH if a[name].strip()})
     actions = [
         SetEnvironmentVariable('GZ_PARTITION', partition),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(sim_share, 'launch', 'sim.launch.py')),
-            launch_arguments={
-                'world': a['world'], 'start': 'custom', 'x': f'{sentry_x:.4f}', 'y': f'{sentry_y:.4f}',
-                'yaw': f'{sentry_yaw:.6f}',
-                'aim_gimbal': 'false' if fixed else 'true', 'headless': a['headless'], 'rviz': 'false', 'chase': 'true', 'lite': a['lite'],
-                'with_camera': 'false', 'gz_resource_path': model_root,
-                'standalone': 'true' if flags['sim_standalone'] else 'false',
-            }.items()),
+            launch_arguments=sim_arguments.items()),
         Node(package='ros_gz_bridge', executable='parameter_bridge', name='autoaim_bridge', output='screen',
              parameters=[{'config_file': os.path.join(share, 'config', 'autoaim_bridge.yaml')}, sim]),
     ]
@@ -290,7 +320,7 @@ def launch_setup(context):
                        trajectory['sentry_yaw'] - math.radians(trajectory['bearing_deg']),
                        distance=trajectory['distance'], z=trajectory['height'], spin_rate=spin)
     start.center0 = start.center0 + [trajectory['offset_x'], trajectory['offset_y']]
-    envelope_traj = Trajectory(trajectory['trajectory'], sentry_x, sentry_y, sentry_yaw,
+    envelope_traj = Trajectory(trajectory['trajectory'], sentry_x, sentry_y, sentry_yaw - math.radians(bearing),
                                distance=distance, z=plate_height, speed=trajectory['speed'] * speed_scale,
                                amplitude=trajectory['amplitude'], frequency=trajectory['frequency'] * speed_scale,
                                spin_rate=spin * speed_scale)
@@ -395,8 +425,14 @@ def launch_setup(context):
                                    'CV_Detection nodes, no gimbal emulator and no scoring, so the gimbal '
                                    'does not move and no run CSV is written.'))
     if flags['rviz']:
+        rviz_config = a['rviz_config'].strip() or 'autoaim.rviz'
+        if os.sep not in rviz_config:
+            rviz_config = os.path.join(share, 'rviz', rviz_config if rviz_config.endswith('.rviz')
+                                       else rviz_config + '.rviz')
+        if not os.path.isfile(rviz_config):
+            raise RuntimeError(f'rviz_config not found: {rviz_config}')
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
-                            arguments=['-d', os.path.join(share, 'rviz', 'autoaim.rviz')], parameters=[sim]))
+                            arguments=['-d', rviz_config], parameters=[sim]))
     for warning in flags['warnings']:
         actions.append(LogInfo(msg='WARNING: autoaim: ' + warning))
     actions.append(LogInfo(msg=f"autoaim: standalone={flags['sim_standalone']} aim_stack={aim_stack} "
@@ -406,9 +442,10 @@ def launch_setup(context):
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
     actions.append(LogInfo(msg=f'autoaim: gimbal_mode {gimbal_mode}, gravity_comp {int(gravity_comp)}, '
                                f'camera_pose {camera_pose}'))
-    actions.append(LogInfo(msg=f"autoaim: team={team} camera_x={camera_x:.2f} sentry=({sentry_x:.2f}, "
-                               f"{sentry_y:.2f}, yaw {sentry_yaw:.2f}) target={enemy} plate at z={plate_height} "
-                               f"body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
+    actions.append(LogInfo(msg=f"autoaim: team={team} start={a['start']} camera_x={camera_x:.2f} "
+                               f"sentry=({sentry_x:.2f}, {sentry_y:.2f}, yaw {sentry_yaw:.2f}) "
+                               f"target bearing {bearing:.1f} deg, {distance:.2f} m, {enemy}, plate at "
+                               f"z={plate_height} body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
     if a['trajectory'] == 'keyboard':
         actions.append(LogInfo(msg='autoaim: trajectory keyboard: drive the target with ./scripts/run-autoaim.sh '
                                    'drive-target; centre kept inside x [{:.2f}, {:.2f}] y [{:.2f}, {:.2f}] m'
