@@ -45,6 +45,12 @@ Arguments (defaults in brackets):
   team [red] | blue  Sentry side; the target's light bars take the enemy colour
   camera_standoff [-2.0]  world x of the Sentry camera on the red side (mirrored for blue). The capture
                   point is hidden behind the field walls from the Red Starting Zone; -5.2 shows that.
+  target [plate] | robot   what the Sentry aims at. plate: the chassis box with one armor plate
+                  (target_model.py), as before. robot: robot 2 (robot_model.py), a solid opponent with
+                  four plates 0.26 m from its spin axis, leaning back 15 deg; walls and the Sentry block
+                  it, the ground-truth detector, the armor truth and the metrics see all four plates, and
+                  aim_target_driver.py drives it with velocity commands. The trajectories, the keyboard
+                  modes and the controller work on either.
   start [auto] | red | blue | custom   where the Sentry spawns. auto: camera_standoff on the team's side,
                   facing the capture point (the layout above). red / blue / custom (with x y yaw): the
                   sentry_sim spawn of the same name, as a nav run uses. The target still starts at the
@@ -105,13 +111,14 @@ from sentry_sim import namespacing
 from sentry_autoaim_sim import components
 from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim import layout
+from sentry_autoaim_sim import robot_model
 from sentry_autoaim_sim import truth as truth_module
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.params import TRAJECTORY_DEFAULTS
 from sentry_autoaim_sim.geometry import Trajectory
-from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME, PLATE_FACE_X, camera_sdf,
-                                             light_bar_keypoints, plate_body_size, prepare_plate_model,
-                                             target_sdf)
+from sentry_autoaim_sim.target_model import (CAMERA_FRAME, CAMERA_OPTICAL_FRAME, PLATE_FACE_X, PLATE_POSE_TOPIC,
+                                             camera_sdf, light_bar_keypoints, plate_body_size,
+                                             prepare_plate_model, target_sdf)
 
 # Sentry camera mount in the base_footprint frame: sentry_sim pitch_to_camera (0.05, 0, 0.06) on pitch_link,
 # whose axis is at (0, 0, 0.482) (sentry_dims.xacro pitch_z).
@@ -120,6 +127,9 @@ CAMERA_MOUNT = (0.05, 0.0, 0.542)
 # the chassis half-diagonal and 0.1 m.
 KEYBOARD_MARGIN_M = 0.6
 TARGET_BODY_RADIUS = math.hypot(0.20, 0.20)   # half-diagonal of the 0.40 m chassis box
+# Robot 2's collision box half-diagonal (robot_model.COLLISION_BOX).
+ROBOT_BODY_RADIUS = math.hypot(robot_model.COLLISION_BOX[0] / 2.0, robot_model.COLLISION_BOX[1] / 2.0)
+TARGETS = ('plate', 'robot')
 
 # Floor top of the ARC 2026 field (worlds/arc_arena.sdf header); the Sentry stands on it.
 FLOOR_TOP_Z = 0.012
@@ -136,7 +146,7 @@ ARGUMENTS = {
     'detector_rate': '100.0', 'latency_s': '0.0', 'position_noise_m': '0.0', 'angle_noise_deg': '0.0',
     'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
     'run_label': '',
-    'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '', 'namespace': '',
+    'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '', 'namespace': '', 'target': 'plate',
 }
 # Passed straight to sentry_sim's sim.launch.py. The defaults are what this launch always gave it
 # (with_camera false, chase true) or sim.launch.py's own; an empty value is left out so
@@ -232,8 +242,10 @@ def _aim_overrides(text):
     return overrides
 
 
-def _envelope(trajectory, world_path, camera_pose, camera_config, plate_model):
-    """Sample one full period (at least 20 s) of the trajectory against the arena and the camera."""
+def _envelope(trajectory, world_path, camera_pose, camera_config, plate_model, face_x=PLATE_FACE_X,
+              body_radius=TARGET_BODY_RADIUS):
+    """Sample one full period (at least 20 s) of the trajectory against the arena and the camera, for the
+    plate that faces the Sentry at the start (face_x ahead of the body centre)."""
     intrinsics, _, _ = load_camera_config(camera_config)
     keypoints = np.array(light_bar_keypoints(plate_model))
     period = 20.0
@@ -247,10 +259,10 @@ def _envelope(trajectory, world_path, camera_pose, camera_config, plate_model):
         into = np.array([-math.cos(yaw), -math.sin(yaw), 0.0])
         y_axis = np.array([0.0, 0.0, -1.0])
         r = np.column_stack([np.cross(y_axis, into), y_axis, into])
-        centre = np.array([x, y, z]) - into * PLATE_FACE_X
+        centre = np.array([x, y, z]) - into * face_x
         return (r @ keypoints.T).T + centre
 
-    return g.trajectory_envelope(trajectory, period, g.world_collision_boxes(world_path), TARGET_BODY_RADIUS,
+    return g.trajectory_envelope(trajectory, period, g.world_collision_boxes(world_path), body_radius,
                                  keypoints_at, parse_camera_pose(camera_pose), intrinsics)
 
 
@@ -282,6 +294,12 @@ def launch_setup(context):
     # Keyword arguments for the robot's aim nodes: nothing at all without a namespace.
     in_ns = {'namespace': ns} if ns else {}
     aim_remaps = namespacing.remappings(ns, AIM_TOPICS)
+    target = a['target'].strip().lower()
+    if target not in TARGETS:
+        raise RuntimeError('target must be one of ' + ' | '.join(TARGETS))
+    robot = target == 'robot'
+    plate_topics = robot_model.plate_topics() if robot else [PLATE_POSE_TOPIC]
+    target_name = robot_model.ROBOT_NAME if robot else 'aim_target'
     sim = {'use_sim_time': True}
     overrides = _aim_overrides(a['aim_set'])
     gimbal_mode = a['gimbal_mode'].lower()
@@ -335,9 +353,12 @@ def launch_setup(context):
     plate_source = os.path.join(sim_share, 'models', 'armor_plate')
     plate_width, plate_body_height = plate_body_size(os.path.join(plate_source, 'model.sdf'))
 
-    # Team-coloured copy of the plate model (with its pose publisher) where Gazebo can find it.
+    # Team-coloured copies of the plate model (with their pose publishers) where Gazebo can find them.
     model_root = os.path.join(os.path.expanduser(a['log_dir']), '.models')
-    prepare_plate_model(plate_source, model_root, enemy)
+    if robot:
+        robot_model.prepare_robot_plates(plate_source, model_root, enemy)
+    else:
+        prepare_plate_model(plate_source, model_root, enemy)
 
     # A Gazebo partition of its own, so a stale or unrelated Gazebo server on the default partition
     # (gz transport ignores ROS_DOMAIN_ID) cannot answer this run's spawn requests or topics.
@@ -350,7 +371,7 @@ def launch_setup(context):
         'standalone': 'true' if flags['sim_standalone'] else 'false', 'namespace': ns,
     }
     sim_arguments.update({name: a[name] for name in SIM_PASSTHROUGH if a[name].strip()})
-    autoaim_bridge = os.path.join(share, 'config', 'autoaim_bridge.yaml')
+    autoaim_bridge = os.path.join(share, 'config', 'robot_bridge.yaml' if robot else 'autoaim_bridge.yaml')
     camera_bridge = os.path.join(share, 'config', 'camera_bridge.yaml')
     if ns:
         autoaim_bridge = _namespaced_bridge(autoaim_bridge, ns)
@@ -382,13 +403,18 @@ def launch_setup(context):
     start = start.state(0.0)
     keyboard_bounds = list(g.field_bounds(g.world_collision_boxes(world_path), KEYBOARD_MARGIN_M))
     envelope = _envelope(envelope_traj, world_path, camera_pose, os.path.join(share, 'config', 'camera.yaml'),
-                         os.path.join(plate_source, 'model.sdf'))
+                         os.path.join(plate_source, 'model.sdf'),
+                         face_x=robot_model.ARMOR_RADIUS_M if robot else PLATE_FACE_X,
+                         body_radius=ROBOT_BODY_RADIUS if robot else TARGET_BODY_RADIUS)
     # Spawned by file NAME through Gazebo's create service. ros_gz_sim create (-string, and -file, which
     # sends the file contents) leaves the plate_mount joint to the nested armor_plate unresolved: the plate
     # then falls, and with a collision it drove the physics engine to an ODE assertion crash.
-    target_file = os.path.join(model_root, 'aim_target.sdf')
+    target_file = os.path.join(model_root, f'{target_name}.sdf')
     with open(target_file, 'w', encoding='utf-8') as f:
-        f.write(target_sdf(plate_height, start[0], start[1], start[3], color=enemy))
+        if robot:
+            f.write(robot_model.robot_sdf(plate_height, start[0], start[1], start[3], color=enemy))
+        else:
+            f.write(target_sdf(plate_height, start[0], start[1], start[3], color=enemy))
     service = f'/world/{_world_name(world_path)}/create'
     wait = ExecuteProcess(
         cmd=['bash', '-c', f'end=$((SECONDS + 120)); while [ $SECONDS -lt $end ]; do '
@@ -398,7 +424,7 @@ def launch_setup(context):
         name='wait_for_world_target', output='screen')
     spawn = ['gz', 'service', '-s', service, '--reqtype', 'gz.msgs.EntityFactory', '--reptype',
              'gz.msgs.Boolean', '--timeout', '10000', '--req',
-             f'sdf_filename: "{target_file}", name: "aim_target"']
+             f'sdf_filename: "{target_file}", name: "{target_name}"']
     spawns = [ExecuteProcess(cmd=spawn, name='spawn_aim_target', output='screen')]
 
     camera_mode = a['camera_mode'].lower()
@@ -430,21 +456,23 @@ def launch_setup(context):
     actions.append(
         Node(package='sentry_autoaim_sim', executable='aim_target_driver.py', name='aim_target_driver',
              output='screen', parameters=[trajectory, {'start_delay_s': float(a['start_delay_s']),
-                                                       'keyboard_bounds': keyboard_bounds}, sim]))
+                                                       'keyboard_bounds': keyboard_bounds,
+                                                       'target': target}, sim]))
     # Exact armor-panel poses straight from Gazebo, for validators, plots and tests. Independent of the
     # aim stack: the scene alone (enable_autoaim:=false) still publishes truth.
     if flags['armor_truth']:
         actions.append(Node(package='sentry_autoaim_sim', executable='armor_truth_publisher.py',
                             name='armor_truth_publisher', output='screen',
                             parameters=[{'team': enemy, 'world_frame': 'odom',
-                                         'armor_number': TARGET_ARMOR_NUMBER}, sim]))
+                                         'armor_number': TARGET_ARMOR_NUMBER, 'robot': target_name,
+                                         'plate_topics': plate_topics}, sim]))
     if aim_stack:
         actions += [
             Node(package='sentry_autoaim_sim', executable='gt_armor_detector.py', name='gt_armor_detector',
                  output='screen', parameters=[{
                      'camera_source': 'fixed' if fixed else 'gimbal', 'camera_pose': camera_pose,
                      'world_sdf': world_path, 'armor_number': TARGET_ARMOR_NUMBER,
-                     'rate': float(a['detector_rate']),
+                     'plate_topics': plate_topics, 'rate': float(a['detector_rate']),
                      'latency_s': float(a['latency_s']), 'position_noise_m': float(a['position_noise_m']),
                      'angle_noise_deg': float(a['angle_noise_deg']), 'dropout': float(a['dropout'])}, sim],
                  remappings=aim_remaps, **in_ns),
@@ -466,7 +494,8 @@ def launch_setup(context):
                            'team': team, 'trajectory': a['trajectory'], 'world': a['world'],
                            'target_speed_scale': speed_scale,
                            'firmware_variant': a['firmware_variant'], 'duration_s': float(a['duration_s']),
-                           'log_dir': a['log_dir'], 'run_label': a['run_label']}, sim],
+                           'log_dir': a['log_dir'], 'run_label': a['run_label'],
+                           'plate_topics': plate_topics}, sim],
                        remappings=aim_remaps, **in_ns)
         actions.append(metrics)
         # The same solution measured against the published armor truth, in degrees and in metres.
@@ -502,6 +531,7 @@ def launch_setup(context):
     actions.append(LogInfo(msg=f'autoaim: Gazebo partition {partition} (use GZ_PARTITION={partition} with gz CLI tools)'))
     actions.append(LogInfo(msg=f'autoaim: gimbal_mode {gimbal_mode}, gravity_comp {int(gravity_comp)}, '
                                f'camera_pose {camera_pose}'))
+    actions.append(LogInfo(msg=f"autoaim: target={target} ({target_name}, {len(plate_topics)} plate(s))"))
     actions.append(LogInfo(msg=f"autoaim: team={team} start={a['start']} camera_x={camera_x:.2f} "
                                f"sentry=({sentry_x:.2f}, {sentry_y:.2f}, yaw {sentry_yaw:.2f}) "
                                f"target bearing {bearing:.1f} deg, {distance:.2f} m, {enemy}, plate at "
