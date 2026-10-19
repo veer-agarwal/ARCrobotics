@@ -97,14 +97,18 @@ every other argument below goes through unchanged.
 ./scripts/run-autoaim-docker.sh run --combined           # Docker, container ultraviolet-sentry-autoaim
 ./scripts/run-sim.sh combined                            # Docker, container ultraviolet-sentry-sim
 ./scripts/run-sim.sh combined headless:=true start:=red trajectory:=strafe
-./scripts/run-sim.sh drive                               # second terminal: drive it while it aims
+./scripts/run-sim.sh control                             # second terminal: both robots, one window
 ```
 
 On Windows, `scripts/windows/combined-sim.bat` (copy it to the desktop) starts Docker Desktop if needed,
 runs `run-sim.sh combined` and opens a drive window once the simulation is up; launch arguments pass
 through (`combined-sim.bat trajectory:=strafe`, `combined-sim.bat --lite`).
 
-`run-sim.sh combined` uses the container name of `run-sim.sh sim`, so `drive`, `check`,
+In the combined sim the target is **robot 2** (`target:=robot`, below) instead of the single plate, and
+`./scripts/run-sim.sh control` drives both robots at once (`W`/`A`/`S`/`D` the Sentry, `I`/`J`/`K`/`L`
+robot 2, the arrow keys spin it).
+
+`run-sim.sh combined` uses the container name of `run-sim.sh sim`, so `drive`, `control`, `check`,
 `check-interfaces`, `shell`, `scripts/smoke_test.sh` and arc's `./arc check --live` work on it. It runs
 in the auto-aim image and workspace (`./scripts/run-autoaim-docker.sh image`, then `build`, once), because
 the sim image cannot build CV_Detection; `check` and `check-interfaces` also need
@@ -141,6 +145,7 @@ the GUI costs real time (RTF 0.80 measured); use `--lite` (0.92) or `headless:=t
 | `detection_source` | ideal | `ideal`: the ground-truth detector. `rendered`: also spawn the Gazebo camera with its CameraInfo (as `camera_mode:=gazebo`), for developing a rendered-image detector; detections still come from the ground-truth detector |
 | `armor_truth` | auto | publish exact armor-panel poses on `/sim/armor_truth`. auto: on when `vision_msgs` is installed |
 | `truth_eval` | auto | measure the aim solution against that truth (`/aim/truth_error` and a log summary). auto: on with `armor_truth` and the aim stack |
+| `target` | plate | `plate`: the chassis box with one armor plate. `robot`: robot 2, the solid four-plate opponent (see Robot 2) |
 | `start`, `x`, `y`, `yaw` | auto | where the Sentry spawns. `auto`: the layout above (`camera_standoff`). `red`, `blue`, `custom` (with `x y yaw`): `sim.launch.py`'s spawns, as a nav run uses. The target still starts at the capture point and `camera_pose` follows the camera mount |
 | `with_camera`, `enable_camera`, `enable_lidar`, `foxglove`, `record`, `bag_dir`, `physics_step`, `real_time_factor`, `control_rate`, `kill_stale`, `chase` | false; the rest as `sim.launch.py` | passed to `sentry_sim`'s `sim.launch.py` |
 | `rviz_config` | autoaim | an RViz file, or the name of one in `rviz/` (`combined`) |
@@ -178,42 +183,48 @@ what the separate `control` command does:
 ./scripts/run-autoaim-docker.sh control
 ```
 
+For the combined sim in Docker it is `./scripts/run-sim.sh control` (the desktop `combined-sim.bat`
+opens it by itself). Each robot has its own keys, so both drive at the same time:
+
 ```
 AUTOAIM SIM CONTROL
 
-Active actor:  SENTRY   (speed x1.00)
-Target mode:   STRAFE
+Target mode:   MANUAL   (speed x1.00)
 Target paused: NO
+Target spin:   CCW 6.0 rad/s (level 6)
 Gimbal:        TRACKING (launch-time)
 
           vx      vy      wz
-  Sentry  +0.50   +0.00   +0.00
-  Target  +0.00   +0.00   +0.00   (trajectory drives it)
+  Sentry  +0.50   +0.00   +0.00   <- WASD QE
+  Target  +0.80   +0.00   +6.00   <- IJKL UO, arrows (world frame)
 
-TAB actor | P pause | M manual | 1-5 trajectory | H help | ESC exit
+WASD Sentry | IJKL UO target | arrows spin | P pause | M 1-5 mode | H help | ESC exit
 ```
 
 | Key | Does |
 |---|---|
-| `TAB` | switch which actor WASD drives: Sentry <-> Target. The one left behind decelerates to zero |
-| `W`/`S` `A`/`D` `Q`/`E` | forward/back, strafe, rotate the active actor (`Shift` boosts, `+`/`-` scales) |
-| `SPACE` | stop the active actor now |
-| `SPACE` | stop the active actor now. Velocity only: no pose is moved and nothing is respawned |
+| `W`/`S` `A`/`D` `Q`/`E` | the Sentry: forward/back, strafe, rotate (`Shift` boosts) |
+| `I`/`K` `J`/`L` `U`/`O` | the target (robot 2): away from / toward the Sentry's side, left / right as seen from there, turn. World frame, so it drives straight while it spins; mirrored for `team:=blue` |
+| `Left` / `Right` | the target spins counter-clockwise / clockwise (spinning top), ramped at 8 rad/s^2; `U`/`O` wait while it spins |
+| `Up` / `Down` | spin faster (4, 6, 8, 10, 12 rad/s) / stop spinning |
+| `SPACE` | stop both robots and the spin now. Velocity only: no pose is moved and nothing is respawned |
+| `+`/`-` | speed of both robots |
 | `P` | pause / resume the target: freezes it **where it is**, resets nothing, and resumes the same sweep from the same place |
-| `M` | target to manual driving **from the base pose**, clearing a pause, so it is drivable at once |
+| `M` | target to manual driving **from the base pose**, clearing a pause |
 | `1` `2` `3` `4` `5` | target trajectory: static, constant, strafe, circle, spin. Each one **returns the target to the base pose and heading first**, then starts at phase 0 |
 | `R` | the same return to base, keeping the current mode. The Sentry is untouched |
 | `C` | chase / free camera in the Gazebo GUI |
 | `H` | help |
-| `ESC` | quit; both actors are stopped first, the simulation keeps running |
+| `ESC` | quit; both robots are stopped first, the simulation keeps running |
 
-`TAB` and the mode keys are independent: `TAB` only moves the keyboard between actors and never touches
-the target's mode or pause, and a mode key never moves the keyboard. While the target is in an automatic
-mode, `WASD` does not reach it — the status block says which mode has it and that `M` takes it back.
+The target's keys take it over: pressing `I`/`J`/`K`/`L`/`U`/`O` or an arrow while a trajectory or a pause
+owns the target asks the driver to hand it over **where it is** (`aim_target_driver.py`'s `~/take_over`),
+with no trip home, so the key works at once. The mode keys still restart from the base pose. The Sentry's
+keys never touch the target and the target's never touch the Sentry.
 
-One demo, no restarts: drive the Sentry, `TAB` to the target, drive it by hand, press `3` for a strafe
-(it goes home first, then sweeps), `P` to freeze it mid-sweep, `P` again to continue, `M` to take it back
-by hand from base, `TAB` to the Sentry.
+One demo, no restarts: drive the Sentry with `WASD` while `IJKL` moves robot 2 and `Left` spins it; press
+`3` for a strafe (it goes home first, then sweeps), `P` to freeze it mid-sweep, `P` again to continue, and
+`I` to take it back by hand from wherever it is.
 
 ### Where a mode starts: the base pose
 
@@ -224,7 +235,8 @@ Pressing the mode that is already running does the same, so a mode key always re
 
 The base pose is not a constant anywhere: it is `Trajectory.state(0.0)` for the parameters the launch
 gave the driver, which is exactly what `autoaim_sim.launch.py` writes into the spawned model's joints
-(`target_model.target_sdf`, `initial_position`). One source, used by both.
+(`target_model.target_sdf`, `initial_position`), or, for robot 2, where it places the model so its joints
+start at 0 (`robot_model.robot_sdf`). One source, used by both.
 
 Going home is a commanded jump that the joint position controllers follow at their velocity limits
 (`target_model.CMD_MAX`), so the trajectory phase starts only after the target has had time to arrive
@@ -239,8 +251,8 @@ value still at zero takes the kind's default from `params.TRAJECTORY_DEFAULTS`, 
 on a run launched as `static`.
 
 **Pause is the exception and resets nothing.** `P` freezes the target exactly where it is and stops the
-trajectory phase; `P` again resumes the same sweep from the same place. `TAB` resets nothing either: it
-only moves the keyboard between actors.
+trajectory phase; `P` again resumes the same sweep from the same place. Taking the target over with its
+keys resets nothing either: manual driving starts where the target is.
 
 **Why nothing fights over the target.** `aim_target_driver.py` is the only publisher of the target's
 joint commands in every mode, and `TargetMotion` accepts a manual command only in manual mode and only
@@ -251,7 +263,7 @@ mode, and sends zeros before leaving it.
 
 | Action | Does | Does not |
 |---|---|---|
-| `SPACE` | zero the active actor's velocity | move anything, reset any pose |
+| `SPACE` | zero both robots' velocity and the spin | move anything, reset any pose |
 | `M`, `1`-`5` | stop the target, return it to base, start the chosen mode at phase 0 | touch the Sentry, respawn a model, reset the world or simulation time |
 | `R` | the same, keeping the current mode | touch the Sentry or anything in Gazebo |
 | `P` | hold the target's pose and freeze its trajectory phase | reset anything: resuming continues the same sweep |
@@ -280,6 +292,31 @@ ros2 param set /aim_target_driver paused true
 `gimbal_mode` decides whether the spawned robot model has the gimbal yaw joint at all, and it is also
 cached by the Type C emulator, the ground-truth detector and the scorer; switching it at run time would
 desync four nodes and the model. The controller shows the mode and does not pretend to change it.
+
+## Robot 2 (target:=robot)
+
+A light, sensor-free opponent that replaces the single plate in the combined sim (`autoaim_sim.launch.py
+target:=robot`; `robot_model.py`):
+
+- **Four plates**, front-face centres **0.26 m** from the spin axis and leaning back **15 deg**, all at the
+  plate height, laid out by `geometry.TargetGeometry`: the geometry CV_Detection's robot estimator assumes
+  (`robot_estimator.armor_radius_m` 0.26, `armor_count` 4), so the tracker's spinning-robot model fits and
+  `aim_params.yaml` needs no change. All four carry armor number 3. Each plate publishes its own pose, and
+  the ground-truth detector, the armor truth and the metrics see all four (`plate_topics`): two plates of
+  a spinning robot 2 are often in one detector message, and a solution hits when it hits any plate.
+- **Solid**: a 0.56 x 0.56 x 0.22 m collision box (4 cm above the floor, friction 0.3), on the same
+  world-anchored x / y / yaw joints as the plate, driven by velocity commands with effort limits (100 N,
+  30 N*m). Walls stop it; a standing Sentry blocks it (about 190 N of tyre grip); a driving Sentry pushes
+  it. `aim_target_driver.py` follows the commanded pose with feedback from its joint states, keeps a
+  manual reference within 0.15 m of where it really is (no lurch after a wall), and stops it when the
+  joint states stop.
+- **Fixed height**: it cannot climb ramps or decks; they stop it like walls. The box is square, so how far
+  it gets into a corner depends on its heading.
+- Visible to the Sentry's Odin1 (it is a solid, rendered body) and to the cameras.
+
+`ros2 run sentry_autoaim_sim check_robot_target.py` checks a running robot 2: plate rates, the plate
+layout against `TargetGeometry` (to the micrometre), Odin1 points on it, armors per detector message,
+aim solutions and the spin rate.
 
 ## Modes
 
@@ -360,8 +397,11 @@ the `OdometryPublisher` in the per-colour plate copy) into **`vision_msgs/msg/De
 | `detections[i].bbox.size` | plate body width, height and thickness, read from `armor_plate/model.sdf` |
 
 It is an array of identified panels, so more panels or more robots add entries and never fields or
-topics. The simulated target carries **one** panel today, so the array has one entry; nothing invents
-panels the simulator does not have.
+topics. The single-plate target carries **one** panel, so the array has one entry. Robot 2
+(`target:=robot`) carries **four**, each publishing its own pose (`/aim_target/plate_<i>/pose`), so the
+array has four entries, `opponent/armor_0` to `opponent/armor_3`, all with the same stamp: a message goes
+out once every plate has reported that simulation time. Nothing invents panels the simulator does not
+have.
 
 Chassis, turret, camera and LiDAR poses are already exact: Gazebo publishes TF for every link and
 `/robot/odometry` is ground truth, so the truth channel only adds what TF does not carry.

@@ -71,3 +71,45 @@ is), as groundwork for several robots.
   which look for `ultraviolet-sentry-sim`, cannot see a run started with it.
 - The `autoaim` compose service gets the GPU only from the overlay a script adds; `run-sim.sh combined`
   adds it with `targets_detect_gpu_mode`, as `run-autoaim-docker.sh` does.
+
+## Robot 2 and one controller window (2026-10-19)
+
+The combined sim's single armor plate is replaced by **robot 2**, a solid, sensor-free opponent with four
+plates that the auto-aim tracks, and one controller window drives both robots at once: `W`/`A`/`S`/`D`
+the Sentry, `I`/`J`/`K`/`L` + `U`/`O` robot 2, the arrow keys spin it. Design: ADR 0034.
+`run-autoaim.sh` keeps the single plate by default (`target:=robot` there too).
+
+| Commit | What |
+|---|---|
+| `b55d9c0` | the controller reads arrow keys (`control.tokenize`, `autoaim_control.read_keys`) |
+| `f4e65f6` | `robot_model.py`: four plates at 0.26 m / 15 deg, solid body, effort-limited velocity joints |
+| `6f1180f` | world-frame keyboard input, lead limit, `take_over`, `VelocityTracker` |
+| `e502b6a` | `aim_target_driver.py target:=robot`, `/aim_target/cmd_vel_world`, `~/take_over`, `robot_bridge.yaml` |
+| `b621cb5` | ground-truth detector, armor truth and metrics for N plates (single plate unchanged) |
+| `f2f421a` | `autoaim_sim.launch.py target:=plate\|robot`, `check_robot_target.py` |
+| `d25e139` | the combined sim uses robot 2 |
+| `c23be0c` | one controller window (dedicated keys, spin, take-over, `use_sim_time`) |
+| `cc783cf` | `run-sim.sh control`; the combined launcher opens it |
+| this one | docs, ADR 0034 |
+
+| Check | Result |
+|---|---|
+| Unit tests | sentry_sim 65; sentry_autoaim_sim 172 (119 before: TAB tests rewritten, keys, robot model, robot motion added) |
+| Plate mode (`run-autoaim.sh` default) | smoke 26/26; `check_plate_frame`, `check_gt_detections` PASS; old and new `aim_metrics.py` scoring the same 20 s strafe side by side give identical summaries (1989 solutions, 1.1313 deg, 74.2584%) |
+| Driver, robot mode, against fake joints (no Gazebo) | follows a strafe, holds after take-over, stops at a simulated wall with the push bounded to 0.75 m/s, no lurch on release, spins at 4.02 rad/s for 4 |
+| Robot 2 standing (native, tracking) | smoke 27/27; plates 200 Hz; layout 0.000 mm vs `TargetGeometry`; 533 Odin1 points on robot 2; aim 100% |
+| Robot 2 spinning at 4 rad/s | yaw rate +4.00; 95 of 181 detector messages carry two plates; aim 100%; processor `TRACK_STATE mode=robot` |
+| Wall | driven into the centre block, it stops where its square box touches the face at its heading (y -2.011) |
+| Sentry contact | a standing Sentry blocks it at x -1.463 (the Sentry moved 0.1 cm); a driving Sentry pushes it 2.0 m |
+| Controller, native, on a pty | `W` and `I` held together: the Sentry 1.9 m and robot 2 1.9 m along +X; `Left` spins it; `use_sim_time` true |
+| Docker: `run-sim.sh combined headless:=true` + `run-sim.sh control` | robot check PASS; both robots driven at once; smoke 27/27 (RTF 0.92) |
+| arc-sim `./arc check --live` (`ARC_DEP_CONTROLS_ODIN1_NAV` on this branch) | ALL CHECKS PASSED: contract tests 88/88, smoke 27/27, Odin1 cloud, interfaces; with the controller open 28/28 |
+| Desktop `run-combined-sim.bat` (GUI) | Gazebo, RViz (`combined.rviz`) and the controller window come up; robot check PASS; everything closes when the sim stops |
+
+Notes:
+
+- After pulling: `./scripts/run-sim.sh build` and `./scripts/run-autoaim-docker.sh build` again (new files:
+  `robot_model.py`, `robot_bridge.yaml`, `check_robot_target.py`).
+- `run-autoaim.sh control` and `run-autoaim-docker.sh control` get the new keys too; `drive` and
+  `drive-target` are unchanged.
+- In the combined sim a hit is a hit on any plate, so its scores are not comparable with single-plate runs.
