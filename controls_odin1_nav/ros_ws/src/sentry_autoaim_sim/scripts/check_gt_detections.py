@@ -50,7 +50,12 @@ def main():
     parser.add_argument('--settle', type=float, default=4.0,
                         help='seconds to let a moving gimbal settle before sampling (default 4)')
     parser.add_argument('--timeout', type=float, default=60.0)
+    parser.add_argument('--plate-topics', default=PLATE_POSE_TOPIC,
+                        help='comma-separated plate pose topics (default %(default)s; robot 2: '
+                             '/aim_target/plate_0/pose,...,/aim_target/plate_3/pose). Each published armor '
+                             'is compared with the plate whose pose it matches')
     args, _ = parser.parse_known_args()
+    plate_topics = [t for t in args.plate_topics.split(',') if t]
 
     share = get_package_share_directory('sentry_autoaim_sim')
     sim_share = get_package_share_directory('sentry_sim')
@@ -63,8 +68,10 @@ def main():
     source, camera_pose = detector_params(node, ['camera_source', 'camera_pose'])
     tf = Buffer()
     TransformListener(tf, node)
-    plates, armors, visible = [], [], []
-    node.create_subscription(Odometry, PLATE_POSE_TOPIC, lambda m: plates.append(m), 50)
+    plates = {topic: [] for topic in plate_topics}
+    armors, visible = [], []
+    for topic in plate_topics:
+        node.create_subscription(Odometry, topic, lambda m, t=topic: plates[t].append(m), 50)
     node.create_subscription(Armors, 'detector/armors', lambda m: armors.append(m), 50)
     node.create_subscription(Bool, '/aim/plate_visible', lambda m: visible.append(m.data), 50)
 
@@ -84,17 +91,15 @@ def main():
     end = time.monotonic() + args.timeout
     while time.monotonic() < end and len(armors) < args.samples:
         rclpy.spin_once(node, timeout_sec=0.05)
-    if len(armors) < args.samples or not plates:
-        print(f'FAIL  only {len(armors)} detections and {len(plates)} plate poses within the timeout')
+    if len(armors) < args.samples or any(not poses for poses in plates.values()):
+        print(f'FAIL  only {len(armors)} detections and '
+              f'{min(len(poses) for poses in plates.values())} plate poses within the timeout')
         return 1
 
-    worst_px, worst_mm = 0.0, 0.0
+    worst_px, worst_mm, counts = 0.0, 0.0, []
     for msg in armors[-args.samples:]:
         stamp = Time.from_msg(msg.header.stamp)
-        plate = min(plates, key=lambda m: abs(Time.from_msg(m.header.stamp).nanoseconds - stamp.nanoseconds))
-        p = plate.pose.pose
-        r_plate = g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
-        t_plate = np.array([p.position.x, p.position.y, p.position.z])
+        counts.append(len(msg.armors))
         if source == 'fixed':
             cam_pos, r_cam = parse_camera_pose(camera_pose)
         else:
@@ -106,18 +111,28 @@ def main():
             r_link = g.quaternion_to_matrix(q.x, q.y, q.z, q.w)
             cam_pos = np.array([t.x, t.y, t.z]) + r_link @ np.array([0.05, 0.0, 0.06])
             r_cam = g.camera_rotation_in_world(r_link)
-        r_cp = r_cam.T @ r_plate
-        t_cp = r_cam.T @ (t_plate - cam_pos)
-        rvec, _ = cv2.Rodrigues(r_cp)
-        projected, _ = cv2.projectPoints(keypoints, rvec, t_cp, camera_matrix, None)
-        published = np.array([[c.x, c.y] for c in msg.armors[0].corners])
-        worst_px = max(worst_px, float(np.abs(projected.reshape(4, 2) - published).max()))
-        pc = msg.armors[0].pose_camera.position
-        worst_mm = max(worst_mm, float(np.linalg.norm(np.array([pc.x, pc.y, pc.z]) - t_cp)) * 1000.0)
+        # Every plate at this capture time, in the camera frame.
+        candidates = []
+        for poses in plates.values():
+            plate = min(poses, key=lambda m: abs(Time.from_msg(m.header.stamp).nanoseconds - stamp.nanoseconds))
+            p = plate.pose.pose
+            r_plate = g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
+            t_plate = np.array([p.position.x, p.position.y, p.position.z])
+            candidates.append((r_cam.T @ r_plate, r_cam.T @ (t_plate - cam_pos)))
+        for armor in msg.armors:
+            pc = armor.pose_camera.position
+            position = np.array([pc.x, pc.y, pc.z])
+            r_cp, t_cp = min(candidates, key=lambda c: float(np.linalg.norm(c[1] - position)))
+            rvec, _ = cv2.Rodrigues(r_cp)
+            projected, _ = cv2.projectPoints(keypoints, rvec, t_cp, camera_matrix, None)
+            published = np.array([[c.x, c.y] for c in armor.corners])
+            worst_px = max(worst_px, float(np.abs(projected.reshape(4, 2) - published).max()))
+            worst_mm = max(worst_mm, float(np.linalg.norm(position - t_cp)) * 1000.0)
     last = armors[-1].armors[0]
     print(f'camera_source {source}, camera_pose {camera_pose!r}')
     print('last published corners (px):', [(round(c.x, 2), round(c.y, 2)) for c in last.corners])
     print(f'plate width in the image: {last.corners[3].x - last.corners[0].x:.1f} px')
+    print(f'armors per detection message: min {min(counts)}, max {max(counts)}')
     ok = worst_px < args.tolerance_px and worst_mm < 1.0
     print(f"{'PASS' if ok else 'FAIL'}  {args.samples} detections: largest corner difference vs "
           f'cv2.projectPoints {worst_px:.5f} px (limit {args.tolerance_px}), pose_camera {worst_mm:.4f} mm')

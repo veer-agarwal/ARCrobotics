@@ -6,7 +6,9 @@
 #   with-drive-window.sh odin1   RUN_SIM_ARGS...       e.g. sim world:=test_arena, or combined
 #   with-drive-window.sh autoaim RUN_AUTOAIM_ARGS...   e.g. run trajectory:=strafe gimbal_mode:=tracking
 #
-# Only "sim" and "combined" (odin1) and "run" (autoaim) open a drive window; other commands just run. The drive window
+# Only "sim" and "combined" (odin1) and "run" (autoaim) open a drive window; other commands just run.
+# For "combined" the window is the one controller (run-sim.sh control: W/A/S/D the Sentry, I/J/K/L robot
+# 2, the arrow keys spin it), opened once robot 2's driver answers too. The drive window
 # opens when the simulation answers: odin1, the container is up and /clock, /robot/odometry and
 # /odin1/cloud_raw publish; autoaim, the aim stack's gimbal emulator and target driver answer and
 # /robot/odometry publishes. Then it runs run-sim.sh drive, or for the auto-aim sim run-autoaim.sh
@@ -79,6 +81,13 @@ odin1_ready() {
          done' >/dev/null 2>&1
 }
 
+# combined: also the target's driver, which the controller talks to.
+combined_ready() {
+    odin1_ready && "${docker_cmd[@]}" exec ultraviolet-sentry-sim bash -c \
+        'source /opt/ros/humble/setup.bash
+         timeout 10 ros2 param get /aim_target_driver trajectory' >/dev/null 2>&1
+}
+
 autoaim_param() {   # NODE PARAM -> value, or nothing
     ros2 param get "$1" "$2" 2>/dev/null | sed -n 's/^String value is: //p' || true
 }
@@ -95,7 +104,12 @@ open_drive_window() {   # COMMAND... in a new Windows terminal titled "Sentry dr
 
 open_when_ready() {
     local drive=()
-    if [[ "${kind}" == odin1 ]]; then
+    if [[ "${kind}" == odin1 && "${sim_command}" == combined ]]; then
+        until combined_ready; do
+            sleep 2
+        done
+        drive=("${repo_root}/scripts/run-sim.sh" control)
+    elif [[ "${kind}" == odin1 ]]; then
         until odin1_ready; do
             sleep 2
         done
@@ -128,12 +142,12 @@ open_when_ready() {
     open_drive_window "${drive[@]}"
 }
 
+sim_command="${1:-}"
 case "${kind}" in
-    # run-sim.sh sim, and combined unless it keeps the fixed camera (gimbal_mode:=fixed: driving would
-    # move the Sentry away from the camera being scored).
+    # run-sim.sh sim (drive) and combined (the controller, which also drives robot 2, so even a
+    # gimbal_mode:=fixed run gets it).
     odin1) sim=("${repo_root}/scripts/run-sim.sh" "$@")
-           drivable=$([[ "${1:-}" == sim || ( "${1:-}" == combined && " $* " != *" gimbal_mode:=fixed "* ) ]] \
-               && echo 1) ;;
+           drivable=$([[ "${sim_command}" == sim || "${sim_command}" == combined ]] && echo 1) ;;
     autoaim) sim=("${repo_root}/scripts/run-autoaim.sh" "$@"); drivable=$([[ "${1:-}" == run ]] && echo 1) ;;
     *) echo "unknown simulation ${kind} (odin1 or autoaim)" >&2; exit 2 ;;
 esac

@@ -13,6 +13,9 @@ For each aim_solution the serial bridge would accept (has_solution, absolute, gi
                 plate_body_height, from the armor_plate model); the plate pose is Gazebo's
                 (/aim_target/plate_pose), interpolated at t*
   aim_error_deg angle between the ray and the direction to the true plate centre at t*
+Several plates (robot 2, plate_topics): every plate is checked at t*; the solution hits when the ray hits
+any of them, and the aim error is to the plate centre nearest the ray. With one plate this is the
+single-plate scoring above, number for number.
 Run-level: time_to_lock_s (aim error under lock_threshold_deg for lock_hold_s, from run start),
 mean / RMS / p95 aim error, hit %, plate_visible_frac (share of detector ticks where the plate passed
 the detection gate, /aim/plate_visible).
@@ -84,7 +87,8 @@ class AimMetrics(Node):
                   'lock_hold_s': 0.3, 'duration_s': 0.0, 'log_dir': '~/sentry_autoaim_runs',
                   'run_label': '', 'world_frame': 'odom', 'gimbal_link': 'pitch_link', 'team': 'red',
                   'trajectory': 'static', 'target_speed_scale': 1.0, 'world': '', 'firmware_variant': '',
-                  'plate_model': os.path.join(sim_share, 'models', 'armor_plate', 'model.sdf')}
+                  'plate_model': os.path.join(sim_share, 'models', 'armor_plate', 'model.sdf'),
+                  'plate_topics': [PLATE_POSE_TOPIC]}
         for name, value in params.items():
             self.declare_parameter(name, value)
         self.p = {name: self.get_parameter(name).value for name in params}
@@ -95,7 +99,9 @@ class AimMetrics(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.t0 = None
-        self.plates = deque(maxlen=2000)          # (t, R_world_plate, position), 200 Hz -> 10 s
+        self.plate_topics = list(self.p['plate_topics'])
+        # One buffer per plate: (t, R_world_plate, position), 200 Hz -> 10 s.
+        self.plates = [deque(maxlen=2000) for _ in self.plate_topics]
         self.pending = deque()                    # accepted solutions waiting for the plate at t*
         self.last_solution_ns = 0
         self.latest_command = None
@@ -104,7 +110,8 @@ class AimMetrics(Node):
         self.barrel_errors = []
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Float64, T0_TOPIC, self.on_t0, latched)
-        self.create_subscription(Odometry, PLATE_POSE_TOPIC, self.on_plate, 50)
+        for index, topic in enumerate(self.plate_topics):
+            self.create_subscription(Odometry, topic, lambda msg, i=index: self.on_plate(msg, i), 50)
         self.create_subscription(AimSolution, 'aim_solution', self.on_solution, 50)
         self.create_subscription(Bool, '/aim/plate_visible', self.on_visible, 50)
         self.marker_pub = self.create_publisher(MarkerArray, '/aim/markers', 10)
@@ -132,11 +139,11 @@ class AimMetrics(Node):
     def on_t0(self, msg):
         self.t0 = msg.data
 
-    def on_plate(self, msg):
+    def on_plate(self, msg, index=0):
         p = msg.pose.pose
         r = g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
-        self.plates.append((Time.from_msg(msg.header.stamp).nanoseconds * 1e-9, r,
-                            np.array([p.position.x, p.position.y, p.position.z])))
+        self.plates[index].append((Time.from_msg(msg.header.stamp).nanoseconds * 1e-9, r,
+                                   np.array([p.position.x, p.position.y, p.position.z])))
 
     def on_visible(self, msg):
         if self.t0 is not None and self.get_clock().now().nanoseconds * 1e-9 >= self.t0:
@@ -171,25 +178,25 @@ class AimMetrics(Node):
         return (np.array([t.x, t.y, t.z]) + r_link @ np.array(self.p['camera_offset_m']),
                 g.camera_rotation_in_world(r_link))
 
-    def plate_at(self, t):
+    def plate_at(self, t, index=0):
         """True plate (R, position) at time t: position interpolated, orientation of the nearest sample."""
-        if not self.plates or self.plates[-1][0] < t:
+        samples = self.plates[index]
+        if not samples or samples[-1][0] < t:
             return None
-        after = next((i for i, s in enumerate(self.plates) if s[0] >= t), None)
+        after = next((i for i, s in enumerate(samples) if s[0] >= t), None)
         if after is None or after == 0:
-            return self.plates[after or 0][1:]
-        (ta, ra, pa), (tb, rb, pb) = self.plates[after - 1], self.plates[after]
+            return samples[after or 0][1:]
+        (ta, ra, pa), (tb, rb, pb) = samples[after - 1], samples[after]
         w = 0.0 if tb <= ta else (t - ta) / (tb - ta)
         return (rb if w >= 0.5 else ra), pa + w * (pb - pa)
 
     # ---- scoring ----------------------------------------------------------------------------------
-    def score(self, solution):
-        t, t_target, yaw, pitch, flight, origin, _ = solution
-        plate = self.plate_at(t_target)
-        if plate is None:
-            return False
+    def score_plate(self, plate, origin, aimed, flight):
+        """(aim error deg, hit, direction, centre) of one solution against one plate. `aimed` is the
+        commanded direction; with gravity compensation the drop the solver added at this plate's range
+        is taken back out first."""
         r_plate, center = plate
-        direction = g.direction_from_attitude(yaw, pitch)
+        direction = aimed
         to_plate = center - origin
         if self.p['gravity_comp']:
             # The solver raised its aim point by 0.5 g t^2; take that back out to get its line of sight.
@@ -205,6 +212,18 @@ class AimMetrics(Node):
             if distance > 0:
                 local = r_plate.T @ (origin + distance * direction - center)
                 hit = abs(local[0]) <= self.plate_w / 2.0 and abs(local[1]) <= self.plate_h / 2.0
+        return error, hit, direction, center
+
+    def score(self, solution):
+        t, t_target, yaw, pitch, flight, origin, _ = solution
+        plates = [self.plate_at(t_target, i) for i in range(len(self.plates))]
+        if any(plate is None for plate in plates):
+            return False
+        aimed = g.direction_from_attitude(yaw, pitch)
+        scores = [self.score_plate(plate, origin, aimed, flight) for plate in plates]
+        error, _, direction, center = min(scores, key=lambda s: s[0])   # the plate nearest the ray
+        hit = any(s[1] for s in scores)
+        to_plate = center - origin
         v_true = g.WORLD_TO_INERTIAL @ to_plate
         true_yaw = math.atan2(v_true[0], v_true[2])
         true_pitch = math.atan2(-v_true[1], math.hypot(v_true[0], v_true[2]))
@@ -233,7 +252,8 @@ class AimMetrics(Node):
         while self.pending and self.score(self.pending[0]):
             self.pending.popleft()
         # Solutions whose target time never got a plate sample (shutdown) are dropped after 2 s.
-        while self.pending and self.plates and self.plates[-1][0] - self.pending[0][1] > 2.0:
+        latest = self.latest_plate_time()
+        while self.pending and latest is not None and latest - self.pending[0][1] > 2.0:
             self.pending.popleft()
         self.publish_markers(now)
         if self.p['duration_s'] > 0 and now - self.t0 >= self.p['duration_s']:
@@ -252,13 +272,29 @@ class AimMetrics(Node):
         m.color = ColorRGBA(r=r, g=gr, b=b, a=1.0)
         return m
 
+    def latest_plate_time(self):
+        """Time of the newest sample every plate has (None before all have reported)."""
+        if any(not samples for samples in self.plates):
+            return None
+        return min(samples[-1][0] for samples in self.plates)
+
+    def nearest_plate_center(self, origin, direction):
+        """Latest centre of the plate closest to the ray from origin along direction (plate 0 alone)."""
+        centers = [samples[-1][2] for samples in self.plates]
+        if direction is None or len(centers) == 1:
+            return centers[0]
+        return min(centers, key=lambda c: g.angle_between(direction, c - origin))
+
     def publish_markers(self, now):
-        if not self.plates:
+        if any(not samples for samples in self.plates):
             return
         origin, r_cam = self.camera_at(Time())
         if origin is None:
             return
-        center = self.plates[-1][2]
+        aimed = self.latest_command[1] if self.latest_command is not None else None
+        if not self.fixed:
+            aimed = r_cam @ np.array([0.0, 0.0, 1.0])
+        center = self.nearest_plate_center(origin, aimed)
         length = float(np.linalg.norm(center - origin))
         markers = MarkerArray()
         markers.markers.append(self.arrow(0, origin, center, 'yellow', 0.02))

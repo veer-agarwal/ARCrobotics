@@ -37,6 +37,8 @@ if(BUILD_TESTING)
   # standalone / enable_* resolution and the sensor toggles, from the rules and the xacro (no Gazebo).
   ament_add_pytest_test(test_components test/test_components.py TIMEOUT 60)
   ament_add_pytest_test(test_sensor_toggles test/test_sensor_toggles.py TIMEOUT 120)
+  ament_add_pytest_test(test_namespacing test/test_namespacing.py TIMEOUT 60)
+  ament_add_pytest_test(test_smoke_check test/test_smoke_check.py TIMEOUT 60)
   ament_add_test(check_model
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/check_model.py

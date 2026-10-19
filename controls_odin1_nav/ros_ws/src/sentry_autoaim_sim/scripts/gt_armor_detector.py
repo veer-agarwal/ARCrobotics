@@ -14,6 +14,12 @@ faces the camera (within max_view_angle_deg of face-on), all four keypoints proj
 to any keypoint. Otherwise nothing is published, like a real detector that lost the target. Every capture
 tick also publishes /aim/plate_visible (std_msgs/Bool) for the metrics.
 
+Several plates (robot 2, target:=robot): plate_topics lists one pose topic per plate (default: the one
+plate, /aim_target/plate_pose). Each plate is gated on its own and every plate that passes is in the same
+Armors message, in plate order, all with the same armor_number, as the real detector reports the plates
+of one robot. /aim/plate_visible is true when at least one plate passes. The dropout draw is once per
+frame and the noise draws are per plate in order, so a single-plate run draws exactly as before.
+
 Output: cv_auto_aim_interfaces/msg/Armors on detector/armors with pose_camera (camera optical frame,
 PnP object convention), the keypoints projected with the intrinsics, bbox and centre; header.stamp =
 capture time; delivered latency_s later. Error injection (0 = ideal): latency_s, rate, position_noise_m,
@@ -56,7 +62,7 @@ class GroundTruthArmorDetector(Node):
             'world_sdf': os.path.join(sim_share, 'worlds', 'arc_arena.sdf'),
             'plate_model': os.path.join(sim_share, 'models', 'armor_plate', 'model.sdf'),
             'frame_id': 'camera_optical_frame', 'armor_number': 3, 'armor_type': 0, 'class_id': 1,
-            'confidence': 0.95,
+            'confidence': 0.95, 'plate_topics': [PLATE_POSE_TOPIC],
         }
         for name, value in params.items():
             self.declare_parameter(name, value)
@@ -74,9 +80,11 @@ class GroundTruthArmorDetector(Node):
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.plate = None
+        self.plate_topics = list(self.p['plate_topics'])
+        self.plates = [None] * len(self.plate_topics)
         self.t0 = None
-        self.create_subscription(Odometry, PLATE_POSE_TOPIC, self.on_plate, 10)
+        for index, topic in enumerate(self.plate_topics):
+            self.create_subscription(Odometry, topic, lambda msg, i=index: self.on_plate(msg, i), 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Float64, T0_TOPIC, self.on_t0, latched)
         self.pub = self.create_publisher(Armors, 'detector/armors', 10)
@@ -90,15 +98,17 @@ class GroundTruthArmorDetector(Node):
         self.get_logger().info(
             f"camera {self.p['camera_source']} {self.p['camera_pose']}; {self.intrinsics.width}x"
             f"{self.intrinsics.height} fx {self.intrinsics.fx:g}; gate range {self.max_range:g} m, "
-            f"{math.degrees(self.max_view_angle):g} deg, {len(self.boxes)} occluding boxes")
+            f"{math.degrees(self.max_view_angle):g} deg, {len(self.boxes)} occluding boxes; "
+            f"{len(self.plate_topics)} plate(s): {', '.join(self.plate_topics)}")
 
     def on_t0(self, msg):
         self.t0 = msg.data
 
-    def on_plate(self, msg):
+    def on_plate(self, msg, index=0):
         p = msg.pose.pose
-        self.plate = (g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w),
-                      np.array([p.position.x, p.position.y, p.position.z]))
+        self.plates[index] = (
+            g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w),
+            np.array([p.position.x, p.position.y, p.position.z]))
 
     def camera(self):
         if self.fixed_camera is not None:
@@ -108,33 +118,46 @@ class GroundTruthArmorDetector(Node):
         r_link = g.quaternion_to_matrix(q.x, q.y, q.z, q.w)
         return np.array([t.x, t.y, t.z]) + r_link @ self.camera_offset, g.camera_rotation_in_world(r_link)
 
+    def gate(self, plate, p_cam, r_cam):
+        """None when the plate passes the detection gate, else the reason it does not."""
+        r_plate, t_plate = plate
+        keypoints_world = (r_plate @ self.keypoints.T).T + t_plate
+        normal = -r_plate[:, 2]
+        return g.detection_gate(keypoints_world, normal, p_cam, r_cam, self.intrinsics,
+                                self.max_range, self.max_view_angle, self.boxes)
+
     def capture(self):
         now = self.get_clock().now()
-        if self.t0 is None or self.plate is None or now.nanoseconds * 1e-9 < self.t0:
+        if self.t0 is None or any(plate is None for plate in self.plates) or now.nanoseconds * 1e-9 < self.t0:
             return
         try:
             p_cam, r_cam = self.camera()
         except TransformException:
             return
-        r_plate, t_plate = self.plate
-        keypoints_world = (r_plate @ self.keypoints.T).T + t_plate
-        normal = -r_plate[:, 2]
-        reason = g.detection_gate(keypoints_world, normal, p_cam, r_cam, self.intrinsics,
-                                  self.max_range, self.max_view_angle, self.boxes)
-        self.visible_pub.publish(Bool(data=reason is None))
-        if reason != self.last_reason:
-            self.get_logger().info('plate visible' if reason is None else f'plate not detected: {reason}')
-            self.last_reason = reason
-        if reason is not None or self.rng.random() < self.p['dropout']:
+        reasons = [self.gate(plate, p_cam, r_cam) for plate in self.plates]
+        passing = [i for i, reason in enumerate(reasons) if reason is None]
+        self.visible_pub.publish(Bool(data=bool(passing)))
+        if len(self.plates) == 1:
+            reason = reasons[0]
+            summary = 'plate visible' if reason is None else f'plate not detected: {reason}'
+        else:
+            summary = (f'plates visible: {passing}' if passing
+                       else 'no plate detected: ' + '; '.join(f'{i} {r}' for i, r in enumerate(reasons)))
+        if summary != self.last_reason:
+            self.get_logger().info(summary)
+            self.last_reason = summary
+        if not passing or self.rng.random() < self.p['dropout']:
             return
         msg = Armors()
         msg.header.stamp = now.to_msg()
         msg.header.frame_id = self.p['frame_id']
         msg.source_id = self.p['frame_id']
-        armor = self.make_armor(r_plate, t_plate, p_cam, r_cam)
-        if armor is None:
+        for index in passing:
+            armor = self.make_armor(*self.plates[index], p_cam, r_cam)
+            if armor is not None:
+                msg.armors.append(armor)
+        if not msg.armors:
             return
-        msg.armors.append(armor)
         self.pending.append((now.nanoseconds + int(self.p['latency_s'] * 1e9), msg))
 
     def make_armor(self, r_plate, t_plate, p_cam, r_cam):

@@ -3,19 +3,21 @@ rem Start the combined simulation in WSL, with a drive window: the Sentry + Odin
 rem auto-aim sim on one robot (Docker, scripts/run-sim.sh combined, combined_sim.launch.py).
 rem PC convenience only: on Linux or a Jetson, run scripts/run-sim.sh combined directly.
 rem
-rem   combined-sim.bat                        = run-sim.sh combined, then run-sim.sh drive in a second window
+rem   combined-sim.bat                        = run-sim.sh combined, then run-sim.sh control in a second window
 rem   combined-sim.bat trajectory:=strafe     launch arguments alone mean "combined" (combined_sim.launch.py:
 rem                                           start:=red, gimbal_mode:=fixed, headless:=true, ...)
 rem   combined-sim.bat --lite                 lighter rendering for WSL2 (no RViz; closer to real time)
 rem   combined-sim.bat build                  any run-sim.sh command (image, build, test, sim, combined,
-rem                                           teleop, drive, pitch, check, check-interfaces, shell) passes through
+rem                                           teleop, drive, control, pitch, check, check-interfaces, shell)
+rem                                           passes through
 rem
 rem Docker Desktop is started first if WSL cannot reach Docker. Once (and after pulling new files):
 rem   run-sim.sh build, run-autoaim-docker.sh image, run-autoaim-docker.sh build
 rem
-rem When the simulation is up, a second window opens and drives the Sentry (W/S A/D Q/E, Shift boost,
-rem Space stop, C chase/free camera) while the gimbal keeps aiming. Closing that window ends only the
-rem driver; when the simulation ends, the drive window closes. gimbal_mode:=fixed gets no drive window.
+rem When the simulation is up, a second window opens with the one controller: W/A/S/D + Q/E drive the
+rem Sentry and I/J/K/L + U/O robot 2 at the same time, the arrow keys spin robot 2 (Left/Right start,
+rem Up faster, Down stop), Space stops both, H shows every key. The Sentry's gimbal keeps aiming at
+rem robot 2's plates. Closing that window ends only the controller; when the simulation ends, it closes.
 rem scripts/windows/with-drive-window.sh does both. Stop the simulation with Ctrl+C in this window.
 rem
 rem SENTRY_REPO is the clone inside WSL. Set it as an environment variable, or edit the default below,
@@ -36,7 +38,7 @@ wsl.exe -d %DISTRO% -e true >nul 2>&1 || set "DISTRO=Ubuntu-22.04"
 
 rem Launch arguments alone mean "combined"; a run-sim.sh command passes through unchanged.
 set "CMD=combined"
-for %%C in (image build test sim combined teleop drive pitch check check-interfaces shell -h --help) do if /i "%~1"=="%%C" set "CMD="
+for %%C in (image build test sim combined teleop drive control pitch check check-interfaces shell -h --help) do if /i "%~1"=="%%C" set "CMD="
 set "RUN=exec"
 if "%SENTRY_DRYRUN%"=="1" set "RUN=pwd && printf {%%s}"
 echo WSL distro [%DISTRO%], repository %SENTRY_REPO%

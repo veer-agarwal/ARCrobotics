@@ -38,6 +38,8 @@ def test_combined_overrides_only_autoaim_arguments():
 
 def test_combined_defaults():
     combined = _dict_literal(COMBINED, 'COMBINED_DEFAULTS')
+    assert combined['target'] == 'robot'                  # robot 2 replaces the single plate here
+    assert _autoaim_arguments()['target'] == 'plate'       # run-autoaim.sh keeps it
     assert combined['gimbal_mode'] == 'tracking'          # the robot's own gimbal aims
     assert combined['with_camera'] == 'auto'              # the operator camera as in sim.launch.py
     assert _autoaim_arguments()['gimbal_mode'] == 'fixed'  # run-autoaim.sh keeps the fixed camera

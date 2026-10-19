@@ -12,6 +12,7 @@ Usage:
   ./scripts/run-sim.sh combined [--lite] [LAUNCH_ARGUMENTS...]
   ./scripts/run-sim.sh teleop
   ./scripts/run-sim.sh drive [--legacy]
+  ./scripts/run-sim.sh control
   ./scripts/run-sim.sh pitch RADIANS
   ./scripts/run-sim.sh check [CHECK_ARGUMENTS...]
   ./scripts/run-sim.sh check-interfaces [--mode any|forward|sideways|turn|stopped]
@@ -36,6 +37,9 @@ Commands:
   teleop  Drive the running Sentry from the keyboard (see sentry_sim README)
   drive   Drive the running Sentry: W/S A/D Q/E (drive_teleop.py on /cmd_vel); C toggles the
           chase camera. --legacy uses teleop_twist_keyboard instead
+  control The one controller for a running "combined" sim: W/A/S/D + Q/E the Sentry and I/J/K/L + U/O
+          robot 2 at the same time, the arrow keys spin robot 2, P/M/1-5/R its modes, H help
+          (sentry_autoaim_sim autoaim_control.py)
   pitch   Command the gimbal pitch in radians (positive is nose down)
   check   Check the live Odin1 cloud (see check_odin1_cloud.py --help)
   check-interfaces  Passively validate Part 2 cloud and odometry
@@ -270,6 +274,17 @@ case "${command_name}" in
             teleop="exec ros2 run sentry_sim drive_teleop.py"
         fi
         exec "${docker_command[@]}" exec -it "${container_name}" bash -lc "${workspace_setup} && ${teleop}"
+        ;;
+    control)
+        require_running_sim
+        # Only a combined run has robot 2 and its driver: it runs in the auto-aim image, whose compose
+        # service sets CV_DETECTION_DIR. run-autoaim.sh control there sources that run's workspace.
+        if [[ -z "$("${docker_command[@]}" exec "${container_name}" printenv CV_DETECTION_DIR 2>/dev/null)" ]]; then
+            echo "The running simulation is run-sim.sh sim, which has no robot 2 or auto-aim."
+            echo "Drive the Sentry with ./scripts/run-sim.sh drive, or start ./scripts/run-sim.sh combined."
+            exit 1
+        fi
+        exec "${docker_command[@]}" exec -it "${container_name}" ./scripts/run-autoaim.sh control "$@"
         ;;
     pitch)
         if [[ $# -ne 1 || ! "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
