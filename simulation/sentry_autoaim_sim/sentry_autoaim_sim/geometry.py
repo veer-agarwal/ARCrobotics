@@ -415,23 +415,44 @@ def field_bounds(boxes, margin):
 class KeyboardTarget:
     """Target pose driven by velocity commands (trajectory:=keyboard).
 
-    Commands are geometry_msgs/Twist in the target body frame: linear.x along the direction the plate
-    faces, linear.y to its left, angular.z counter-clockwise. A command holds for `timeout` seconds,
-    then the target stops (teleop_twist_keyboard repeats while a key is held). The centre stays inside
-    `bounds` (x_min, x_max, y_min, y_max), if given.
+    Commands are geometry_msgs/Twist, in one of two frames:
+      body   (/aim_target/cmd_vel) linear.x along the direction the plate faces, linear.y to its left
+      world  (/aim_target/cmd_vel_world) linear.x / linear.y along world x / y, so a spinning robot 2
+             still drives in a straight line
+    angular.z is counter-clockwise either way. A command holds for `timeout` seconds, then the target
+    stops (teleop_twist_keyboard repeats while a key is held). The centre stays inside `bounds`
+    (x_min, x_max, y_min, y_max), if given.
     """
+
+    FRAMES = ('body', 'world')
 
     def __init__(self, x, y, yaw, bounds=None, timeout=0.5):
         self.x, self.y, self.yaw = x, y, yaw
         self.bounds = bounds
         self.timeout = timeout
         self.velocity = (0.0, 0.0, 0.0)
+        self.frame = 'body'
         self.command_time = None
         self.time = None
 
-    def command(self, t, vx, vy, wz):
+    def command(self, t, vx, vy, wz, frame='body'):
+        if frame not in self.FRAMES:
+            raise ValueError(f'frame must be one of {", ".join(self.FRAMES)}')
         self.velocity = (vx, vy, wz)
+        self.frame = frame
         self.command_time = t
+
+    def limit_to(self, x, y, yaw, max_lead_m, max_lead_rad):
+        """Keep the commanded pose within max_lead_m / max_lead_rad of a measured one (anti-windup for a
+        target that can be blocked, target:=robot): a robot driven into a wall does not build up a
+        reference far inside it, so it does not lurch when it is let go."""
+        dx, dy = self.x - x, self.y - y
+        lead = math.hypot(dx, dy)
+        if lead > max_lead_m > 0:
+            self.x, self.y = x + dx * max_lead_m / lead, y + dy * max_lead_m / lead
+        dyaw = self.yaw - yaw
+        if abs(dyaw) > max_lead_rad > 0:
+            self.yaw = yaw + math.copysign(max_lead_rad, dyaw)
 
     def step(self, t):
         """Advance to time t; returns (x, y, yaw)."""
@@ -440,9 +461,13 @@ class KeyboardTarget:
             vx, vy, wz = self.velocity
             if self.command_time is None or t - self.command_time > self.timeout:
                 vx = vy = wz = 0.0
-            c, s = math.cos(self.yaw), math.sin(self.yaw)
-            self.x += (c * vx - s * vy) * dt
-            self.y += (s * vx + c * vy) * dt
+            if self.frame == 'world':
+                self.x += vx * dt
+                self.y += vy * dt
+            else:
+                c, s = math.cos(self.yaw), math.sin(self.yaw)
+                self.x += (c * vx - s * vy) * dt
+                self.y += (s * vx + c * vy) * dt
             self.yaw += wz * dt
             if self.bounds is not None:
                 x_min, x_max, y_min, y_max = self.bounds

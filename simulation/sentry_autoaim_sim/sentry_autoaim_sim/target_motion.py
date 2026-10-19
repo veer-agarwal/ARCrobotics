@@ -24,7 +24,14 @@ up 47 radians turns back by at most half a revolution instead of unwinding every
 
 Pause is the exception, and resets nothing: it freezes the target where it is and stops the trajectory
 phase, and resuming continues the same sweep from the same place.
+
+Take-over is the other exception (robot 2's controller keys): it switches to manual driving from where
+the target is, without the trip home, so pressing I/J/K/L while robot 2 strafes simply takes it over.
+
+Robot 2 (target:=robot) is solid and can be blocked, so it is not commanded by pose: VelocityTracker
+turns the commanded pose into joint velocities with feedback from the measured joints.
 """
+import math
 
 import numpy as np
 
@@ -49,8 +56,10 @@ class TargetMotion:
                 is built around does not matter: it is re-anchored immediately.
     """
 
-    def __init__(self, trajectory, keyboard, rebuild=None, sentry_position=None):
+    def __init__(self, trajectory, keyboard, rebuild=None, sentry_position=None, speed_limits=None):
         self.trajectory = trajectory
+        # How fast the target can travel home: the joint controllers' caps, or robot 2's tracker limits.
+        self.speed_limits = dict(CMD_MAX if speed_limits is None else speed_limits)
         self.keyboard = keyboard
         self._rebuild = rebuild if rebuild is not None else (lambda kind: trajectory)
         self.clock = TrajectoryClock()
@@ -89,9 +98,9 @@ class TargetMotion:
     def settle_time(self, pose):
         """How long the joints need to travel from `pose` back to base, at their velocity limits."""
         target = self.base_pose_from(pose)
-        return SETTLE_MARGIN_S + max(abs(target[0] - pose[0]) / CMD_MAX['x'],
-                                     abs(target[1] - pose[1]) / CMD_MAX['y'],
-                                     abs(target[2] - pose[2]) / CMD_MAX['yaw'])
+        return SETTLE_MARGIN_S + max(abs(target[0] - pose[0]) / self.speed_limits['x'],
+                                     abs(target[1] - pose[1]) / self.speed_limits['y'],
+                                     abs(target[2] - pose[2]) / self.speed_limits['yaw'])
 
     def nearest_turn(self, goal, yaw):
         """`goal` expressed as the equivalent angle nearest `yaw`, so the turn is at most half a
@@ -130,6 +139,17 @@ class TargetMotion:
         self.return_to_base(now)
         return changed
 
+    def take_over(self, pose, now):
+        """Manual driving from `pose` (where the target is now), with no trip home and no velocity: the
+        controller's robot-2 keys taking the target from a trajectory. Returns True when the mode changed."""
+        changed = not self.manual
+        self.trajectory = self._rebuild(MANUAL_KIND)
+        self.paused = False
+        self.hand_to_keyboard(pose, now)
+        self.pose = tuple(pose)
+        self.anchor(self.pose, now)
+        return changed
+
     def return_to_base(self, now):
         """Stop the target, put it back at the base pose, and restart the trajectory phase so it begins
         once the target has had time to get there."""
@@ -165,12 +185,13 @@ class TargetMotion:
         return self.return_to_base(now)
 
     # ---- commands and output ----------------------------------------------------------------------
-    def command(self, now, vx, vy, wz):
-        """A manual Twist. Accepted only in manual mode and only while not paused, so an automatic
-        trajectory can never be fought by a stale manual command. Returns True when it was accepted."""
+    def command(self, now, vx, vy, wz, frame='body'):
+        """A manual Twist, in the target's body frame or the world frame (KeyboardTarget). Accepted only
+        in manual mode and only while not paused, so an automatic trajectory can never be fought by a
+        stale manual command. Returns True when it was accepted."""
         if not self.manual or self.paused:
             return False
-        self.keyboard.command(now, vx, vy, wz)
+        self.keyboard.command(now, vx, vy, wz, frame)
         return True
 
     def step(self, now):
@@ -191,3 +212,51 @@ class TargetMotion:
         if self.start_time is None or self.clock.t0 is None:
             return None
         return max(0.0, now - self.clock.t0 - self.clock.paused_total)
+
+
+class VelocityTracker:
+    """Joint velocities that make robot 2 follow a commanded pose (target:=robot).
+
+    Robot 2's x / y / yaw joints take velocity commands (robot_model.py) and can be blocked, so the
+    commanded pose is followed rather than imposed:
+
+      command = feedforward (how fast the commanded pose moved since the last call)
+                + kp * (commanded - measured), linear speed and yaw rate clamped.
+
+    The joints are world x, world y and yaw, so the result is the joint command as it is. Poses are
+    (x, y, yaw) with unwrapped yaw, as the joints report it; a pause in the calls (dt > max_gap_s) drops
+    the feedforward for that step.
+    """
+
+    def __init__(self, kp_pos=5.0, kp_yaw=6.0, max_speed=3.0, max_yaw_rate=12.0, max_gap_s=0.2):
+        self.kp_pos = kp_pos
+        self.kp_yaw = kp_yaw
+        self.max_speed = max_speed
+        self.max_yaw_rate = max_yaw_rate
+        self.max_gap_s = max_gap_s
+        self.last = None            # (time, commanded pose)
+
+    def limits(self):
+        """Per-axis travel speeds, for TargetMotion's settle time."""
+        return {'x': self.max_speed, 'y': self.max_speed, 'yaw': self.max_yaw_rate}
+
+    def reset(self):
+        self.last = None
+
+    def command(self, now, commanded, measured):
+        """(vx, vy, wz) joint velocities for this step."""
+        feedforward = (0.0, 0.0, 0.0)
+        if self.last is not None:
+            dt = now - self.last[0]
+            if 0.0 < dt <= self.max_gap_s:
+                previous = self.last[1]
+                feedforward = tuple((commanded[i] - previous[i]) / dt for i in range(3))
+        self.last = (now, tuple(commanded))
+        vx = feedforward[0] + self.kp_pos * (commanded[0] - measured[0])
+        vy = feedforward[1] + self.kp_pos * (commanded[1] - measured[1])
+        wz = feedforward[2] + self.kp_yaw * (commanded[2] - measured[2])
+        speed = math.hypot(vx, vy)
+        if speed > self.max_speed:
+            vx, vy = vx * self.max_speed / speed, vy * self.max_speed / speed
+        wz = max(-self.max_yaw_rate, min(self.max_yaw_rate, wz))
+        return vx, vy, wz
