@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""One interactive controller for a running auto-aim simulation: drive the Sentry, drive the target, and
-switch the target between manual driving and its automatic trajectories, from a single terminal.
+"""One interactive controller for a running auto-aim simulation: drive the Sentry and the target (robot 2,
+or the single plate) at the same time, spin the target, and switch it between manual driving and its
+automatic trajectories, from a single terminal.
 
-    ./scripts/run-autoaim-docker.sh control        # Docker
+    ./scripts/run-sim.sh control                   # Docker, the combined sim (run-sim.sh combined)
+    ./scripts/run-autoaim-docker.sh control        # Docker, run-autoaim-docker.sh run
     ./scripts/run-autoaim.sh control               # native
     ros2 run sentry_autoaim_sim autoaim_control.py # directly, with ROS_DOMAIN_ID set
 
@@ -10,16 +12,17 @@ It connects to a simulation that is already running; it never starts or stops no
 
   Sentry        geometry_msgs/Twist on /cmd_vel, the same topic and the same ramping as
                 sentry_sim's drive_teleop.py (its DriveLogic is reused, not copied).
-  Target manual geometry_msgs/Twist on /aim_target/cmd_vel, read by aim_target_driver.py while its
-                trajectory is 'keyboard'.
+  Target manual geometry_msgs/Twist on /aim_target/cmd_vel_world (world frame, as seen from the Sentry's
+                side; mirrored for team blue), read by aim_target_driver.py while its trajectory is
+                'keyboard'. A target key during a trajectory calls its take_over service first.
   Target auto   the `trajectory` and `paused` parameters of aim_target_driver.py, set through its
                 parameter service. That node stays the only publisher of the target's joint commands,
                 so automatic motion and manual driving never fight; see sentry_autoaim_sim/control.py.
 
-Keys: TAB switch actor, WASD + Q/E drive, Shift boost, SPACE stop, +/- speed, P pause/resume the
-target, M manual, 1-5 trajectory, R reset the target to its spawn pose, C chase/free camera, H help,
-ESC quit (both actors are stopped). TAB changes only which actor the keys reach, and the mode keys
-change only the target: the two never interfere.
+Keys (sentry_autoaim_sim/control.py): W/A/S/D + Q/E the Sentry, I/J/K/L + U/O the target, at the same
+time; arrow keys spin the target (Left/Right start CCW/CW, Up faster, Down stop); Shift boost, SPACE stop
+both, +/- speed, P pause/resume the target, M manual, 1-5 trajectory, R reset the target to its spawn
+pose, C chase/free camera, H help, ESC quit (both robots are stopped).
 
 gimbal_mode and the auto-aim stack stay launch-time arguments: gimbal_mode decides the yaw joint of the
 spawned robot model, and changing it at run time would desync the Type C emulator, the ground-truth
@@ -44,8 +47,10 @@ CONTROL_RATE_HZ = 30.0
 DRIVER_NODE = 'aim_target_driver'
 EMULATOR_NODE = 'typec_gimbal_emulator'
 SENTRY_TOPIC = '/cmd_vel'
-TARGET_TOPIC = '/aim_target/cmd_vel'
+TARGET_TOPIC = '/aim_target/cmd_vel_world'
 RESET_SERVICE = 'reset_target'
+TAKE_OVER_SERVICE = 'take_over'
+METRICS_NODE = 'aim_metrics'
 
 
 def load_drive_logic():
@@ -98,6 +103,7 @@ class DriverParameters:
         self.get = node.create_client(GetParameters, f'/{name}/get_parameters')
         self.set = node.create_client(SetParameters, f'/{name}/set_parameters')
         self.reset = node.create_client(Trigger, f'/{name}/{RESET_SERVICE}')
+        self.take = node.create_client(Trigger, f'/{name}/{TAKE_OVER_SERVICE}')
         self.name = name
         self._get_request = GetParameters.Request
         self._set_request = SetParameters.Request
@@ -140,14 +146,29 @@ class DriverParameters:
 
     def reset_target(self):
         """Ask the driver to put the target back at its spawn pose. Returns (ok, message)."""
+        return self.trigger(self.reset, RESET_SERVICE)
+
+    def take_over(self):
+        """Ask the driver for manual driving from where the target is. Returns (ok, message)."""
+        return self.trigger(self.take, TAKE_OVER_SERVICE)
+
+    def trigger(self, client, service):
         import rclpy
-        if not self.reset.service_is_ready():
-            return False, f'{self.name} has no {RESET_SERVICE} service (rebuild the workspace?)'
-        future = self.reset.call_async(self._trigger_request())
+        if not client.service_is_ready():
+            return False, f'{self.name} has no {service} service (rebuild the workspace?)'
+        future = client.call_async(self._trigger_request())
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=self.timeout_s)
         if not future.done() or future.result() is None:
             return False, f'{self.name} did not answer'
         return future.result().success, future.result().message
+
+
+def read_team(node, timeout_s=2.0):
+    """The Sentry's team, from the metrics node ('red' when it does not answer)."""
+    try:
+        return DriverParameters(node, METRICS_NODE, timeout_s).read(['team']).get('team', 'red') or 'red'
+    except Exception:
+        return 'red'
 
 
 def read_gimbal_mode(node, timeout_s=2.0):
@@ -197,6 +218,7 @@ def redraw(lines, previous):
 
 def main():
     import rclpy
+    import rclpy.parameter
     from geometry_msgs.msg import Twist
     from rclpy.utilities import remove_ros_args
 
@@ -220,7 +242,10 @@ def main():
     import tty
     drive_logic = load_drive_logic()
     rclpy.init(args=sys.argv)
-    node = rclpy.create_node('autoaim_control')
+    # Simulation time like every other node of the run (smoke_check.py checks use_sim_time on all of them);
+    # the key loop itself runs on the wall clock (time.monotonic).
+    node = rclpy.create_node('autoaim_control', parameter_overrides=[
+        rclpy.parameter.Parameter('use_sim_time', value=True)])
     sentry_pub = node.create_publisher(Twist, SENTRY_TOPIC, 10)
     target_pub = node.create_publisher(Twist, TARGET_TOPIC, 10)
     driver = DriverParameters(node)
@@ -238,7 +263,7 @@ def main():
     state = control.ControlState(
         lambda: drive_logic(args.linear_speed, args.yaw_rate, args.boost),
         target_mode=control.mode_of_kind(current.get('trajectory', 'keyboard')),
-        paused=bool(current.get('paused', False)))
+        paused=bool(current.get('paused', False)), team=read_team(node))
     gimbal_mode = read_gimbal_mode(node)
 
     fd = sys.stdin.fileno()
@@ -280,6 +305,10 @@ def main():
                 elif request[0] == control.RESET_TARGET:
                     ok, reason = driver.reset_target()
                     state.message = reason if reason else state.message
+                elif request[0] == control.TAKE_OVER:
+                    ok, reason = driver.take_over()
+                    if not ok:
+                        state.message = f'take over refused: {reason}'
             if now - last >= period:
                 velocities = state.step(now, now - last)
                 last = now
@@ -301,7 +330,7 @@ def main():
             publish(target_pub, (0.0, 0.0, 0.0))
             time.sleep(0.02)
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        print('\nboth actors stopped; the simulation keeps running', flush=True)
+        print('\nboth robots stopped; the simulation keeps running', flush=True)
         node.destroy_node()
         rclpy.try_shutdown()
     return 0

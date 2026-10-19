@@ -2,37 +2,34 @@
 
 scripts/autoaim_control.py is the thin ROS and terminal wrapper; everything that decides what happens
 when a key is pressed lives here, with no ROS and no terminal, so it is unit-tested
-(test/test_control.py).
+(test/test_control.py, test/test_keys.py).
 
-Two actors, one keyboard:
+Two actors, one keyboard, each with its own keys, so both can be driven at once:
 
-  Sentry   geometry_msgs/Twist on /cmd_vel, exactly what sentry_sim's drive_teleop.py publishes. Its
-           ramping and key handling are reused from that script (DriveLogic), not reimplemented.
-  Target   geometry_msgs/Twist on /aim_target/cmd_vel while the target is in manual mode, plus the
-           trajectory and pause of aim_target_driver.py, which it sets as parameters.
+  Sentry    W/S A/D Q/E: geometry_msgs/Twist on /cmd_vel, exactly what sentry_sim's drive_teleop.py
+            publishes. Its ramping and key handling are reused from that script (DriveLogic), not
+            reimplemented.
+  Target    I/K J/L U/O (robot 2, or the single plate): geometry_msgs/Twist on
+            /aim_target/cmd_vel_world while the target is in manual mode, in the WORLD frame as seen from
+            the Sentry's side (I away from the Sentry's start side, J to its left; mirrored for team
+            blue), so a spinning robot 2 still drives straight. The arrow keys spin it like a spinning
+            top: Left / Right start spinning counter-clockwise / clockwise, Up spins faster, Down stops.
+            The target's trajectory and pause are aim_target_driver.py's parameters, which it sets.
 
 Who may move the target is the part worth being careful about. aim_target_driver.py is the only
-publisher of the target's joint commands, and it reads /aim_target/cmd_vel only while its trajectory is
+publisher of the target's joint commands, and it reads manual commands only while its trajectory is
 'keyboard'. This state machine adds a second guarantee on top of that one: it publishes a target Twist
 only in manual mode, and when it leaves manual mode it sends zeros first. So automatic motion and manual
 driving cannot both be moving the target, whichever order the keys are pressed in.
 
-The inactive actor keeps being published while it decelerates to zero, so switching actors does not
-leave a robot coasting.
-
 Three rules keep the transitions predictable:
 
-  TAB changes only which actor the keys reach. It never changes the target's mode, its pause state or
-  its trajectory, and it works from every target state.
-  The mode keys change only the target. They never move the keyboard to another actor, so WASD stays
-  where it was put. While the target is in an automatic mode, WASD simply does not reach it, and the
-  status block says so.
-  Manual means manual: M puts the target in manual AND clears a pause, so taking the target by hand
-  always works immediately, including out of a paused spin.
-
-Entering an automatic mode starts it from the target's current pose at phase 0; that happens in
-aim_target_driver.py (target_motion.TargetMotion), so a mode switch never makes the target travel back
-to where it spawned.
+  The target's keys take it over. Pressing I/J/K/L/U/O or an arrow while the target follows a
+  trajectory or is paused asks aim_target_driver.py to hand it over where it is (its take_over service)
+  and puts it in manual mode, so the key works at once and nothing jumps.
+  The mode keys change only the target. M and 1-5 restart the target from its base pose
+  (target_motion.TargetMotion); P freezes it where it is and resumes the same sweep.
+  Manual means manual: M puts the target in manual AND clears a pause.
 """
 
 ACTOR_SENTRY = 'sentry'
@@ -45,32 +42,36 @@ AUTO_MODES = ('static', 'constant', 'strafe', 'circle', 'spin')
 TARGET_MODES = (MANUAL,) + AUTO_MODES
 DRIVER_KIND = {MANUAL: 'keyboard'}
 MODE_KEYS = {'m': MANUAL, '1': 'static', '2': 'constant', '3': 'strafe', '4': 'circle', '5': 'spin'}
+# The target's keys, as the Sentry's DriveLogic understands them (case kept, so Shift still boosts).
+TARGET_KEYS = {'i': 'w', 'k': 's', 'j': 'a', 'l': 'd', 'u': 'q', 'o': 'e'}
+SENTRY_KEYS = frozenset('wasdqe')
 # Zero target commands sent after leaving manual mode, so the driver's integrator stops before the
 # automatic trajectory takes over (its command timeout would do it a little later anyway).
 FLUSH_TICKS = 3
 # What take_requests() returns, for the node to carry out.
 PARAM = 'param'                 # (PARAM, name, value) -> set it on aim_target_driver
 RESET_TARGET = 'reset_target'   # (RESET_TARGET,)       -> call its reset service
+TAKE_OVER = 'take_over'         # (TAKE_OVER,)          -> call its take_over service
+# Spinning top: the rates Up steps through (rad/s), and how fast the spin ramps (rad/s^2).
+SPIN_LEVELS = (4.0, 6.0, 8.0, 10.0, 12.0)
+SPIN_ACCEL = 8.0
 
 HELP = """\
-keys
-  TAB      switch the actor WASD drives: Sentry <-> Target. Nothing else changes
-  W/S A/D  forward/back, strafe left/right    Q/E rotate    Shift+key boost
-  SPACE    stop the active actor now (velocity only; poses are not touched)
-  P        pause / resume: freezes the target where it is, resets nothing, and resumes the same
-           sweep from the same place
-  M        target to manual driving, from the base pose, and clear a pause
-  M, 1-5   choose what moves the target. Each one puts it back at its base pose and heading first,
-           then starts from phase 0: 1 static  2 constant  3 strafe  4 circle  5 spin. Pressing the
-           mode it is already in restarts it the same way
-  R        reset the TARGET to its spawn pose: zero velocity, phase 0, same mode. The Sentry is not
-           touched, nothing is respawned and the Gazebo world is not reset
-  C        chase / free camera in the Gazebo GUI
-  H        this help                          ESC quit (both actors are stopped first)
+keys (both robots at once)
+  W/S A/D Q/E  Sentry: forward/back, strafe left/right, rotate     Shift+key boost
+  I/K J/L U/O  target (robot 2): away/toward, left/right as seen from the Sentry's side, turn
+  Left/Right   target spins counter-clockwise / clockwise (spinning top)   Up faster   Down stop
+  SPACE        stop both robots and the spin now (velocity only; poses are not touched)
+  +/-          speed of both                     C chase / free camera in the Gazebo GUI
+  P            pause / resume the target: freezes it where it is and resumes the same sweep
+  M, 1-5       what moves the target: M manual, 1 static  2 constant  3 strafe  4 circle  5 spin.
+               Each one puts it back at its base pose and heading first, then starts from phase 0.
+               The target's keys take it over from any of them, where it is
+  R            reset the TARGET to its spawn pose (the Sentry is untouched)
+  H            this help                         ESC quit (both robots are stopped first)
 not here, on purpose
-  gimbal_mode and the auto-aim stack are launch-time: gimbal_mode selects the yaw joint in the spawned
-  robot model, and switching it would desync the emulator, the detector and the scorer. Restart the run
-  with gimbal_mode:=tracking / enable_autoaim:=false instead.
+  gimbal_mode, target (robot 2 or the plate) and the auto-aim stack are launch-time: they decide what is
+  spawned and how the emulator, the detector and the scorer run. Restart the run to change them.
   There is no Sentry reset and no world reset. The Sentry is physics-driven, so teleporting it mid-run
   leaves its wheels turning; stop it with SPACE. Gazebo's own world reset (Ctrl+R in its window) also
   resets simulation time, which desyncs the aim stack and the scorer: do not use it during a run."""
@@ -147,30 +148,98 @@ def mode_of_kind(kind):
     return kind if kind in TARGET_MODES else MANUAL
 
 
+class SpinState:
+    """The target's spinning-top rate: Left / Right start CCW / CW at the current level, Up raises the
+    level (SPIN_LEVELS), Down stops. The rate ramps at SPIN_ACCEL, like a chassis spinning up."""
+
+    def __init__(self):
+        self.level = 0
+        self.direction = 0              # +1 counter-clockwise, -1 clockwise, 0 stopped
+        self.rate = 0.0                 # the ramped rate actually commanded (rad/s, CCW positive)
+
+    def press(self, key):
+        if key == KEY_LEFT:
+            self.direction = 1
+        elif key == KEY_RIGHT:
+            self.direction = -1
+        elif key == KEY_UP:
+            self.level = min(self.level + 1, len(SPIN_LEVELS) - 1)
+        elif key == KEY_DOWN:
+            self.direction = 0
+
+    @property
+    def target(self):
+        return self.direction * SPIN_LEVELS[self.level]
+
+    @property
+    def active(self):
+        """Spinning, or still spinning down."""
+        return self.direction != 0 or abs(self.rate) > 1e-9
+
+    def step(self, dt):
+        limit = SPIN_ACCEL * dt
+        self.rate += max(-limit, min(limit, self.target - self.rate))
+        if self.direction == 0 and abs(self.rate) < 1e-9:
+            self.rate = 0.0
+        return self.rate
+
+    def stop(self):
+        self.direction = 0
+        self.rate = 0.0
+
+    def describe(self):
+        if not self.active:
+            return f'off (Left/Right start it at {SPIN_LEVELS[self.level]:g} rad/s)'
+        way = {1: 'CCW', -1: 'CW', 0: 'stopping'}[self.direction]
+        return f'{way} {abs(self.rate):.1f} rad/s (level {SPIN_LEVELS[self.level]:g})'
+
+
 class ControlState:
-    """Active actor, target mode, pause, and the velocity of both actors.
+    """Target mode, pause, spin, and the velocity of both actors.
 
     `logic_factory()` returns one key-state-and-ramping object per actor (sentry_sim's DriveLogic): it
     needs press(char, now) -> 'quit' | 'camera' | None, target(now), step(now, dt) -> (vx, vy, wz),
-    `keys` and `velocity`.
+    `keys`, `velocity` and `scale`. `team` 'blue' mirrors the target's I/J/K/L: the Sentry then looks
+    down world -x.
     """
 
-    def __init__(self, logic_factory, target_mode=MANUAL, paused=False):
-        self.active = ACTOR_SENTRY          # deterministic: the Sentry is what a demo drives first
+    def __init__(self, logic_factory, target_mode=MANUAL, paused=False, team='red'):
         self.target_mode = target_mode if target_mode in TARGET_MODES else MANUAL
         self.paused = bool(paused)
+        self.mirror = -1.0 if str(team).lower() == 'blue' else 1.0
         self.logic = {actor: logic_factory() for actor in ACTORS}
-        self.requests = []                  # (parameter, value) for aim_target_driver.py
+        self.spin = SpinState()
+        self.requests = []                  # for aim_target_driver.py: PARAM, RESET_TARGET, TAKE_OVER
         self.flush = 0                      # remaining zero target commands to send
         self.message = ''                   # one line of feedback for the status block
 
     # ---- keys ---------------------------------------------------------------------------------------
-    def press(self, char, now):
-        """Handle one character. Returns 'quit', 'help', 'camera' or None."""
-        if char == '\t':
-            self.switch_actor()
+    def press(self, key, now):
+        """Handle one key (a character, or an arrow by name). Returns 'quit', 'help', 'camera' or None."""
+        if key in ARROW_KEYS:
+            self.take_target()
+            self.spin.press(key)
             return None
-        lowered = char.lower()
+        if key in (ESC, '\x03'):
+            return 'quit'
+        if key == '\t':
+            self.message = 'no TAB any more: W/A/S/D drive the Sentry and I/J/K/L the target, at once'
+            return None
+        if key == ' ':
+            self.stop_all()
+            self.message = 'both robots stopped'
+            return None
+        if key in ('+', '=', '-', '_'):
+            for logic in self.logic.values():
+                logic.press(key, now)
+            return None
+        lowered = key.lower()
+        if lowered in TARGET_KEYS:
+            self.take_target()
+            mapped = TARGET_KEYS[lowered]
+            return self.logic[ACTOR_TARGET].press(mapped.upper() if key.isupper() else mapped, now)
+        if lowered in SENTRY_KEYS or lowered == 'c':
+            return self.logic[ACTOR_SENTRY].press(key, now)
         if lowered == 'p':
             self.set_paused(not self.paused)
             return None
@@ -180,18 +249,22 @@ class ControlState:
         if lowered == 'r':
             self.reset_target()
             return None
-        if lowered == 'h' or char == '?':
+        if lowered == 'h' or key == '?':
             return 'help'
-        return self.logic[self.active].press(char, now)
+        return None
 
-    def switch_actor(self):
-        """Give the keyboard to the other actor; the one left behind decelerates to zero."""
-        self.stop(self.active)
-        self.active = ACTOR_TARGET if self.active == ACTOR_SENTRY else ACTOR_SENTRY
-        self.message = f'driving {self.active}'
+    def take_target(self):
+        """A target key while a trajectory or a pause owns the target: take it over where it is."""
+        if self.target_mode == MANUAL and not self.paused:
+            return
+        self.requests.append((TAKE_OVER,))
+        self.target_mode = MANUAL
+        self.paused = False
+        self.flush = 0
+        self.message = 'target taken over where it is'
 
     def set_target_mode(self, mode):
-        """Change what moves the target. The active actor is never changed here: TAB owns that."""
+        """Change what moves the target (from its base pose); the Sentry is never touched."""
         if mode not in TARGET_MODES:
             return
         # Asking for the mode that is already running still resets the target: a mode key means "start
@@ -219,10 +292,12 @@ class ControlState:
         self.message = 'target reset to its spawn pose (the sentry is untouched)'
 
     def stop(self, actor):
-        """Drop the held keys and the ramped velocity of one actor."""
+        """Drop the held keys and the ramped velocity of one actor (and the target's spin)."""
         logic = self.logic[actor]
         logic.keys.clear()
         logic.velocity = [0.0, 0.0, 0.0]
+        if actor == ACTOR_TARGET:
+            self.spin.stop()
 
     def stop_all(self):
         for actor in ACTORS:
@@ -230,45 +305,52 @@ class ControlState:
 
     # ---- output -------------------------------------------------------------------------------------
     def step(self, now, dt):
-        """{actor: (vx, vy, wz)} to publish. The target is None when nothing may drive it manually, so
-        the caller publishes nothing and the trajectory keeps the target to itself."""
-        velocities = {actor: tuple(self.logic[actor].step(now, dt)) for actor in ACTORS}
+        """{actor: (vx, vy, wz)} to publish. The target's is in the world frame (mirrored for blue) and
+        None when nothing may drive it manually, so the caller publishes nothing and the trajectory keeps
+        the target to itself."""
+        sentry = tuple(self.logic[ACTOR_SENTRY].step(now, dt))
+        vx, vy, wz = self.logic[ACTOR_TARGET].step(now, dt)
+        spin = self.spin.step(dt)
+        if self.spin.active:
+            wz = spin                       # the spin owns the target's yaw rate; U/O wait for it
+        target = (self.mirror * vx, self.mirror * vy, wz)
         if self.target_mode != MANUAL or self.paused:
             if self.flush > 0:
                 self.flush -= 1
-                velocities[ACTOR_TARGET] = (0.0, 0.0, 0.0)
+                target = (0.0, 0.0, 0.0)
             elif self.paused and self.target_mode == MANUAL:
-                velocities[ACTOR_TARGET] = (0.0, 0.0, 0.0)   # hold still, keep publishing zeros
+                target = (0.0, 0.0, 0.0)    # hold still, keep publishing zeros
             else:
-                velocities[ACTOR_TARGET] = None
-        return velocities
+                target = None
+        return {ACTOR_SENTRY: sentry, ACTOR_TARGET: target}
 
     def take_requests(self):
-        """The parameter changes to send to aim_target_driver.py, oldest first."""
+        """The requests for aim_target_driver.py, oldest first."""
         requests, self.requests = self.requests, []
         return requests
 
     # ---- status -------------------------------------------------------------------------------------
     def status(self, gimbal_mode='', extra=''):
         """The status block, as a list of lines."""
-        velocities = {actor: tuple(self.logic[actor].velocity) for actor in ACTORS}
-        scale = self.logic[self.active].scale
+        sentry = tuple(self.logic[ACTOR_SENTRY].velocity)
+        vx, vy, wz = self.logic[ACTOR_TARGET].velocity
+        if self.spin.active:
+            wz = self.spin.rate
+        scale = self.logic[ACTOR_SENTRY].scale
         lines = [
             'AUTOAIM SIM CONTROL',
             '',
-            f'Active actor:  {self.active.upper()}   (speed x{scale:.2f})',
-            f'Target mode:   {self.target_mode.upper()}',
+            f'Target mode:   {self.target_mode.upper()}   (speed x{scale:.2f})',
             f'Target paused: {"YES" if self.paused else "NO"}',
+            f'Target spin:   {self.spin.describe()}',
             f'Gimbal:        {gimbal_mode.upper() or "?"} (launch-time)',
             '',
             '          vx      vy      wz',
-            '  Sentry  {:+.2f}   {:+.2f}   {:+.2f}{}'.format(
-                *velocities[ACTOR_SENTRY],
-                '   <- WASD' if self.active == ACTOR_SENTRY else ''),
-            '  Target  {:+.2f}   {:+.2f}   {:+.2f}{}'.format(
-                *velocities[ACTOR_TARGET], self.target_note()),
+            '  Sentry  {:+.2f}   {:+.2f}   {:+.2f}   <- WASD QE'.format(*sentry),
+            '  Target  {:+.2f}   {:+.2f}   {:+.2f}{}'.format(self.mirror * vx, self.mirror * vy, wz,
+                                                             self.target_note()),
             '',
-            'TAB actor | P pause | M manual | 1-5 trajectory | H help | ESC exit',
+            'WASD Sentry | IJKL UO target | arrows spin | P pause | M 1-5 mode | H help | ESC exit',
         ]
         if extra:
             lines.append(extra)
@@ -278,7 +360,7 @@ class ControlState:
     def target_note(self):
         """Why the target is or is not listening to the keys."""
         if self.target_mode != MANUAL:
-            return f'   ({self.target_mode} drives it; M for manual)'
+            return f'   ({self.target_mode} drives it; IJKL takes it over)'
         if self.paused:
-            return '   (paused; P to resume)'
-        return '   <- WASD' if self.active == ACTOR_TARGET else ''
+            return '   (paused; IJKL or P to resume)'
+        return '   <- IJKL UO, arrows (world frame)'
