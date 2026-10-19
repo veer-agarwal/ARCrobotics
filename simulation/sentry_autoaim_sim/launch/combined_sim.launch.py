@@ -13,11 +13,15 @@ autoaim_sim.launch.py already includes sentry_sim's sim.launch.py, so this one r
   the nav sim    Gazebo (arc_arena by default), the Sentry with the Odin1 lidar and IMU, /clock,
                  /odin1/cloud_raw, /odin1/imu, /robot/odometry, /joint_states, /tf, /cmd_vel into the
                  swerve controller: everything ./scripts/run-sim.sh sim provides
-  the auto-aim   the target and its driver, /sim/armor_truth, the ground-truth detector, CV_Detection's
+  robot 2        target:=robot (robot_model.py): a solid opponent with four armor plates, which walls and
+                 the Sentry block, driven by aim_target_driver.py (scripts/run-sim.sh control: I/J/K/L
+                 moves it, U/O turns it, the arrow keys spin it). Its plates are what the auto-aim sees.
+  the auto-aim   robot 2's driver, /sim/armor_truth, the ground-truth detector, CV_Detection's
                  tracker, processor and solver (aim_solution), the Type C gimbal emulator
                  (gimbal/attitude), the metrics (/aim/*) and the truth evaluation
 
 Defaults that differ from autoaim_sim.launch.py:
+  target [robot]  robot 2 instead of the single armor plate; target:=plate brings the plate back
   gimbal_mode [tracking]  the Sentry's own gimbal aims: a gimbal yaw joint and the Type C emulation. The
                  Sentry can drive while it aims (./scripts/run-sim.sh drive, or run-autoaim.sh drive); the
                  gimbal holds its world heading. With it, pitch_link hangs under gimbal_yaw_link in TF.
@@ -45,6 +49,7 @@ from launch.substitutions import LaunchConfiguration
 
 # The only defaults that differ from autoaim_sim.launch.py.
 COMBINED_DEFAULTS = {
+    'target': 'robot',
     'gimbal_mode': 'tracking',
     'with_camera': 'auto',
     'rviz_config': 'combined',
