@@ -33,13 +33,15 @@ MOUNT_RPY = (-math.pi / 2.0, 0.0, math.pi / 2.0)
 BAR_COLORS = {'red': '1 0.05 0.05', 'blue': '0 0.4 1'}
 
 
-def plate_model_name(color):
-    return f'armor_plate_{color}'
+def plate_model_name(color, index=None):
+    return f'armor_plate_{color}' if index is None else f'armor_plate_{color}_{index}'
 
 
-def prepare_plate_model(source_dir, out_root, color):
+def prepare_plate_model(source_dir, out_root, color, index=None, topic=PLATE_POSE_TOPIC):
     """Write <out_root>/armor_plate_<color>/ from the committed model: bar colour set to `color`, and an
-    OdometryPublisher on the plate link. Returns out_root (add it to GZ_SIM_RESOURCE_PATH)."""
+    OdometryPublisher on the plate link publishing on `topic`. Returns out_root (add it to
+    GZ_SIM_RESOURCE_PATH). With `index` the copy is armor_plate_<color>_<index>, one per plate of a
+    robot with several (robot_model.py), each with its own pose topic."""
     if color not in BAR_COLORS:
         raise ValueError(f'color must be one of {", ".join(BAR_COLORS)}')
     with open(os.path.join(source_dir, 'model.sdf'), encoding='utf-8') as f:
@@ -55,15 +57,16 @@ def prepare_plate_model(source_dir, out_root, color):
     sdf = re.sub(r'<visual name="bar_(left|right)_v">.*?</visual>', recolor, sdf, flags=re.S)
     # The target is visual only (like the rest of the target body): no contacts with the arena or the Sentry.
     sdf = re.sub(r'\s*<collision name="[^"]*">.*?</collision>', '', sdf, flags=re.S)
-    name = plate_model_name(color)
+    name = plate_model_name(color, index)
     sdf = sdf.replace('<model name="armor_plate">', f'<model name="{name}">', 1)
+    tf_topic = '/aim_target/plate_tf' if index is None else topic.rsplit('/', 1)[0] + '/tf'
     publisher = f'''
     <!-- Added at launch by sentry_autoaim_sim: world pose of the plate frame for the ground truth. -->
     <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
       <odom_frame>world</odom_frame>
       <robot_base_frame>armor_plate</robot_base_frame>
-      <odom_topic>{PLATE_POSE_TOPIC}</odom_topic>
-      <tf_topic>/aim_target/plate_tf</tf_topic>
+      <odom_topic>{topic}</odom_topic>
+      <tf_topic>{tf_topic}</tf_topic>
       <odom_publish_frequency>200</odom_publish_frequency>
       <dimensions>3</dimensions>
     </plugin>
