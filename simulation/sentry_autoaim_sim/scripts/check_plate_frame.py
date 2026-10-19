@@ -12,6 +12,11 @@ Gazebo reports, so a wrong mount (roll, yaw, flipped y) shows up as an error. Ex
 differs by 1 mm or more.
 
   ros2 run sentry_autoaim_sim check_plate_frame.py [--model PATH] [--tolerance-mm 1.0]
+  ros2 run sentry_autoaim_sim check_plate_frame.py --topic /aim_target/plate_0/pose --tilt-deg 15
+
+--topic picks the plate (robot 2 has four, /aim_target/plate_<i>/pose; check the one facing the camera)
+and --tilt-deg the lean the expectation allows for: robot 2's plates lean back 15 deg (robot_model.py),
+so +z into the robot points that much downward, and y is "down" tilted with it.
 """
 import argparse
 import os
@@ -39,6 +44,9 @@ def main():
         get_package_share_directory('sentry_sim'), 'models', 'armor_plate', 'model.sdf'))
     parser.add_argument('--tolerance-mm', type=float, default=1.0)
     parser.add_argument('--timeout', type=float, default=60.0)
+    parser.add_argument('--topic', default=PLATE_POSE_TOPIC, help='plate pose topic (default %(default)s)')
+    parser.add_argument('--tilt-deg', type=float, default=0.0,
+                        help='expected lean of the plate, top away from the camera (default 0)')
     args, _ = parser.parse_known_args()
 
     rclpy.init()
@@ -46,7 +54,7 @@ def main():
     buffer = Buffer()
     TransformListener(buffer, node)
     pose = {}
-    node.create_subscription(Odometry, PLATE_POSE_TOPIC, lambda m: pose.update(msg=m), 10)
+    node.create_subscription(Odometry, args.topic, lambda m: pose.update(msg=m), 10)
     end = time.monotonic() + args.timeout
     link = None
     while time.monotonic() < end and (link is None or 'msg' not in pose):
@@ -74,11 +82,16 @@ def main():
     centre = r_cam.T @ (t_plate - cam_pos)
     hw, hh = CV_WIDTH / 2.0, CV_HEIGHT / 2.0
     fixture = np.array([[-hw, hh, 0.0], [-hw, -hh, 0.0], [hw, -hh, 0.0], [hw, hh, 0.0]])
-    # Expected plate axes in the world: +z horizontal, away from the camera; y straight down; x = y cross z.
+    # Expected plate axes in the world: +z away from the camera, horizontal for an upright plate and
+    # tilt-deg below horizontal for a leaning one; y "down" in the plate plane; x = y cross z.
     away = t_plate - cam_pos
     away[2] = 0.0
-    z_axis = away / np.linalg.norm(away)
-    y_axis = np.array([0.0, 0.0, -1.0])
+    away /= np.linalg.norm(away)
+    tilt = np.radians(args.tilt_deg)
+    z_axis = np.cos(tilt) * away + np.array([0.0, 0.0, -np.sin(tilt)])
+    down = np.array([0.0, 0.0, -1.0])
+    y_axis = down - np.dot(down, z_axis) * z_axis
+    y_axis /= np.linalg.norm(y_axis)
     r_expected = np.column_stack([np.cross(y_axis, z_axis), y_axis, z_axis])
     expected = (r_cam.T @ ((r_expected @ fixture.T).T + t_plate - cam_pos).T).T
     axes = r_expected.T @ r_plate   # Gazebo plate axes in the expected frame; identity when they agree
