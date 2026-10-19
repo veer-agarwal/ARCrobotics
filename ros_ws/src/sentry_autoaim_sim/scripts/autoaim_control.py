@@ -158,6 +158,33 @@ def read_gimbal_mode(node, timeout_s=2.0):
         return ''
 
 
+# How long to wait for the rest of an escape sequence before a lone ESC counts as the Esc key.
+ESC_WAIT_S = 0.05
+
+
+def read_keys(fd):
+    """The keys in what the terminal has sent (control.tokenize): characters, and the arrow keys by name.
+    None when the terminal is gone. An escape sequence split across reads is completed first; ESC with
+    nothing after it within ESC_WAIT_S is Esc."""
+    from sentry_autoaim_sim.control import tokenize
+    pending = ''
+    keys = []
+    while True:
+        try:
+            data = os.read(fd, 64).decode(errors='ignore')
+        except OSError:
+            data = ''
+        if not data:
+            return None if not keys and not pending else keys + tokenize(pending, final=True)[0]
+        more, pending = tokenize(pending + data)
+        keys += more
+        if not pending:
+            return keys
+        ready, _, _ = select.select([fd], [], [], ESC_WAIT_S)
+        if not ready:
+            return keys + tokenize(pending, final=True)[0]
+
+
 def redraw(lines, previous):
     """Draw the status block in place. Returns the number of lines drawn."""
     out = f'\033[{previous}A' if previous else ''
@@ -232,17 +259,12 @@ def main():
             ready, _, _ = select.select([fd], [], [], period)
             now = time.monotonic()
             if ready:
-                try:
-                    data = os.read(fd, 64).decode(errors='ignore')
-                except OSError:
-                    data = ''
-                if not data:            # the terminal or the docker exec client went away
+                keys = read_keys(fd)
+                if keys is None:        # the terminal or the docker exec client went away
                     break
-                if data.startswith('\x1b') and len(data) > 1:
-                    continue            # an arrow or function key, not Esc
                 action = None
-                for char in data:
-                    action = state.press(char, now) or action
+                for key in keys:
+                    action = state.press(key, now) or action
                 if action == 'quit':
                     break
                 if action == 'help':

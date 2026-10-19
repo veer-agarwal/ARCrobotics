@@ -76,6 +76,64 @@ not here, on purpose
   resets simulation time, which desyncs the aim stack and the scorer: do not use it during a run."""
 
 
+# ---- terminal input -----------------------------------------------------------------------------------
+# Named keys tokenize() returns for the arrow keys; every other key is its one-character string.
+KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT = 'UP', 'DOWN', 'RIGHT', 'LEFT'
+ARROW_KEYS = (KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT)
+_ARROW_FINAL = {'A': KEY_UP, 'B': KEY_DOWN, 'C': KEY_RIGHT, 'D': KEY_LEFT}
+ESC = '\x1b'
+
+
+def tokenize(buffer, final=False):
+    """Split what the terminal sent into keys. Returns (keys, rest).
+
+    keys  one-character strings, and KEY_UP / KEY_DOWN / KEY_RIGHT / KEY_LEFT for the arrows. A terminal
+          sends an arrow as an escape sequence: CSI, ESC [ then parameter bytes, intermediate bytes and a
+          final byte (ESC [ A, or ESC [ 1 ; 2 A with Shift), or SS3, ESC O A. Every other escape sequence
+          (function keys, Home, Alt+key) is dropped. ESC on its own is the Esc key.
+    rest  an escape sequence cut off at the end of the buffer, to be completed by the next read. With
+          final=True nothing more is coming: a lone ESC there is the Esc key and a cut-off sequence is
+          dropped.
+    """
+    keys = []
+    i, n = 0, len(buffer)
+    while i < n:
+        char = buffer[i]
+        if char != ESC:
+            keys.append(char)
+            i += 1
+            continue
+        if i + 1 == n:                          # ESC last: Esc, or the start of a sequence
+            if final:
+                keys.append(ESC)
+                return keys, ''
+            return keys, buffer[i:]
+        kind = buffer[i + 1]
+        if kind == '[':                         # CSI: parameters 0x30-0x3F, intermediates 0x20-0x2F
+            j = i + 2
+            while j < n and '\x30' <= buffer[j] <= '\x3f':
+                j += 1
+            while j < n and '\x20' <= buffer[j] <= '\x2f':
+                j += 1
+            if j == n:
+                return (keys, '') if final else (keys, buffer[i:])
+            if buffer[j] in _ARROW_FINAL:
+                keys.append(_ARROW_FINAL[buffer[j]])
+            i = j + 1
+        elif kind == 'O':                       # SS3: one final byte
+            if i + 2 == n:
+                return (keys, '') if final else (keys, buffer[i:])
+            if buffer[i + 2] in _ARROW_FINAL:
+                keys.append(_ARROW_FINAL[buffer[i + 2]])
+            i += 3
+        elif kind == ESC:                       # Esc pressed twice: the first one is a key
+            keys.append(ESC)
+            i += 1
+        else:                                   # Alt+key: dropped, so Alt+W does not quit
+            i += 2
+    return keys, ''
+
+
 def driver_kind(mode):
     """The aim_target_driver.py trajectory for one of this controller's target modes."""
     return DRIVER_KIND.get(mode, mode)
