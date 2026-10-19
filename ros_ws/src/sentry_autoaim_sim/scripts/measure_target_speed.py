@@ -25,11 +25,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--window', type=float, default=8.0, help='wall seconds to record (default 8)')
     parser.add_argument('--timeout', type=float, default=60.0)
+    parser.add_argument('--topic', default=PLATE_POSE_TOPIC,
+                        help='plate pose topic (default %(default)s; robot 2: /aim_target/plate_<i>/pose)')
     args, _ = parser.parse_known_args()
     rclpy.init()
     node = Node('measure_target_speed', parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
     samples, t0 = [], []
-    node.create_subscription(Odometry, PLATE_POSE_TOPIC, lambda m: samples.append(
+    node.create_subscription(Odometry, args.topic, lambda m: samples.append(
         (Time.from_msg(m.header.stamp).nanoseconds * 1e-9,
          np.array([m.pose.pose.position.x, m.pose.pose.position.y]))), 200)
     node.create_subscription(Float64, T0_TOPIC, lambda m: t0.append(m.data),
