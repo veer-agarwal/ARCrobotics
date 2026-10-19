@@ -41,71 +41,134 @@ def drive(state, char, now=0.0, ticks=30):
     return out
 
 
-def test_default_active_actor_is_the_sentry():
-    """Deterministic on purpose: a demo starts by driving the robot."""
-    assert fresh().active == control.ACTOR_SENTRY
-    assert fresh().target_mode == control.MANUAL
-    assert fresh().paused is False
+def target_velocity(state, char, now=0.0, ticks=30):
+    return drive(state, char, now, ticks)[control.ACTOR_TARGET]
 
 
-def test_tab_switches_the_actor_and_stops_the_one_left_behind():
+def held(state, char, seconds, now=0.0):
+    """Hold a key (the terminal repeats it every tick) and step; returns the target's velocity."""
+    out = None
+    for _ in range(int(round(seconds / DT))):
+        state.press(char, now)
+        now += DT
+        out = state.step(now, DT)
+    return out[control.ACTOR_TARGET]
+
+
+def test_defaults():
     state = fresh()
-    drive(state, 'w')
-    assert state.logic[control.ACTOR_SENTRY].velocity[0] > 0.0
-    state.press('\t', 1.0)
-    assert state.active == control.ACTOR_TARGET
-    assert state.logic[control.ACTOR_SENTRY].velocity == [0.0, 0.0, 0.0]   # no coasting robot
-    state.press('\t', 2.0)
-    assert state.active == control.ACTOR_SENTRY
+    assert state.target_mode == control.MANUAL
+    assert state.paused is False
+    assert state.spin.active is False
 
 
 def test_sentry_keys_only_move_the_sentry():
-    state = fresh()
-    velocities = drive(state, 'w')
+    velocities = drive(fresh(), 'w')
     assert velocities[control.ACTOR_SENTRY][0] > 0.0
     assert velocities[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
 
 
 def test_target_keys_only_move_the_target():
-    state = fresh()
-    state.press('\t', 0.0)
-    velocities = drive(state, 'w', now=0.0)
+    velocities = drive(fresh(), 'i')
     assert velocities[control.ACTOR_TARGET][0] > 0.0
     assert velocities[control.ACTOR_SENTRY] == (0.0, 0.0, 0.0)
 
 
-def test_an_automatic_mode_stops_the_controller_driving_the_target():
-    """In an automatic mode the controller publishes no target command at all, so the trajectory owns
-    the target (aim_target_driver.py ignores manual commands then as well)."""
+def test_both_robots_at_once():
+    """The point of dedicated keys: no TAB, both drive together."""
     state = fresh()
-    state.press('\t', 0.0)
-    drive(state, 'w', now=0.0)
+    now, out = 0.0, None
+    for _ in range(30):
+        state.press('w', now)
+        state.press('j', now)
+        now += DT
+        out = state.step(now, DT)
+    assert out[control.ACTOR_SENTRY][0] > 0.0
+    assert out[control.ACTOR_TARGET][1] > 0.0
+
+
+@pytest.mark.parametrize('key, axis, sign', [('i', 0, 1), ('k', 0, -1), ('j', 1, 1), ('l', 1, -1),
+                                             ('u', 2, 1), ('o', 2, -1)])
+def test_ijkl_uo_map_onto_the_target_axes(key, axis, sign):
+    velocity = held(fresh(), key, 0.5)
+    assert velocity[axis] * sign > 0.0
+    assert all(v == 0.0 for i, v in enumerate(velocity) if i != axis)
+
+
+def test_shift_boosts_the_target_too():
+    assert held(fresh(), 'I', 1.5)[0] > held(fresh(), 'i', 1.5)[0]
+
+
+def test_team_blue_mirrors_the_target_but_not_its_turn():
+    red, blue = held(fresh(), 'i', 0.5), held(fresh(team='blue'), 'i', 0.5)
+    assert blue[0] == pytest.approx(-red[0]) and red[0] > 0.0
+    assert held(fresh(team='blue'), 'u', 0.5)[2] > 0.0           # CCW is CCW for both teams
+
+
+def test_tab_is_gone_and_says_so():
+    state = fresh()
+    assert state.press('\t', 0.0) is None
+    assert 'I/J/K/L' in state.message
+    assert state.take_requests() == []
+
+
+def test_an_automatic_mode_stops_the_controller_driving_the_target():
+    """In an automatic mode the controller publishes no target command, so the trajectory owns it."""
+    state = fresh()
+    drive(state, 'i')
     state.press('3', 1.0)                      # strafe
     assert state.target_mode == 'strafe'
     assert (control.PARAM, 'trajectory', 'strafe') in state.requests
-    # The zeros that stop the driver's integrator, then silence.
     flushed = [state.step(1.0 + i * DT, DT)[control.ACTOR_TARGET] for i in range(control.FLUSH_TICKS)]
     assert flushed == [(0.0, 0.0, 0.0)] * control.FLUSH_TICKS
     assert state.step(2.0, DT)[control.ACTOR_TARGET] is None
-    # A mode key never moves the keyboard to another actor: TAB owns that, and only that.
-    assert state.active == control.ACTOR_TARGET
     assert 'strafe drives it' in '\n'.join(state.status())
+    # The Sentry keeps driving whatever the target does.
+    assert drive(state, 'w', now=2.0)[control.ACTOR_SENTRY][0] > 0.0
 
 
-def test_manual_mode_takes_the_target_back_from_the_trajectory():
+def test_a_target_key_takes_the_target_over_from_a_trajectory():
     state = fresh(target_mode='strafe')
     assert state.step(0.0, DT)[control.ACTOR_TARGET] is None
+    velocity = target_velocity(state, 'j', now=0.0)
+    assert state.target_mode == control.MANUAL
+    assert (control.TAKE_OVER,) in state.requests
+    assert [r for r in state.requests if r[0] == control.PARAM] == []   # no trip home, no mode key
+    assert velocity[1] > 0.0
+
+
+def test_an_arrow_takes_the_target_over_too():
+    state = fresh(target_mode='circle')
+    state.press(control.KEY_LEFT, 0.0)
+    assert state.target_mode == control.MANUAL
+    assert (control.TAKE_OVER,) in state.requests
+
+
+def test_a_target_key_while_paused_resumes_by_taking_over():
+    state = fresh(paused=True)
+    assert state.step(0.0, DT)[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
+    assert target_velocity(state, 'i', now=0.0)[0] > 0.0
+    assert state.paused is False
+    assert (control.TAKE_OVER,) in state.requests
+
+
+def test_target_keys_in_manual_mode_need_no_take_over():
+    state = fresh()
+    drive(state, 'i')
+    assert state.take_requests() == []
+
+
+def test_manual_mode_key_still_restarts_from_base():
+    state = fresh(target_mode='strafe')
     state.press('m', 1.0)
     assert state.target_mode == control.MANUAL
     assert (control.PARAM, 'trajectory', 'keyboard') in state.requests   # the driver's name
-    state.press('\t', 1.0)
-    assert drive(state, 'w', now=1.0)[control.ACTOR_TARGET][0] > 0.0
+    assert (control.TAKE_OVER,) not in state.requests
 
 
 def test_pause_holds_the_target_still_and_resume_gives_it_back():
     state = fresh()
-    state.press('\t', 0.0)
-    drive(state, 'w', now=0.0)
+    drive(state, 'i')
     state.press('p', 1.0)
     assert state.paused is True
     assert (control.PARAM, 'paused', True) in state.requests
@@ -114,7 +177,7 @@ def test_pause_holds_the_target_still_and_resume_gives_it_back():
     state.press('p', 2.0)
     assert state.paused is False
     assert (control.PARAM, 'paused', False) in state.requests
-    assert drive(state, 'w', now=2.0)[control.ACTOR_TARGET][0] > 0.0
+    assert target_velocity(state, 'i', now=2.0)[0] > 0.0
 
 
 def test_a_paused_automatic_target_is_still_not_driven_manually():
@@ -122,12 +185,11 @@ def test_a_paused_automatic_target_is_still_not_driven_manually():
     assert state.step(0.0, DT)[control.ACTOR_TARGET] is None
 
 
-def test_no_mode_change_can_leave_two_nonzero_target_commands():
+def test_no_mode_change_can_leave_a_nonzero_command_outside_manual():
     """Whatever order the keys come in, a nonzero manual command exists only in manual mode."""
     state = fresh()
-    state.press('\t', 0.0)
     now = 0.0
-    for char in ('w', '2', 'w', 'm', 'w', 'p', 'w', 'p', '4', 'w', 'm'):
+    for char in ('i', '2', 'w', 'm', 'i', 'p', 'w', 'p', '4', 'w', control.KEY_LEFT, '5', 'm'):
         now += 0.5
         state.press(char, now)
         for _ in range(5):
@@ -139,31 +201,104 @@ def test_no_mode_change_can_leave_two_nonzero_target_commands():
                 assert velocity == (0.0, 0.0, 0.0), f'{char}: {state.target_mode} moved manually'
 
 
+def test_space_stops_both_robots_and_the_spin():
+    state = fresh()
+    now = 0.0
+    state.press(control.KEY_LEFT, now)
+    for _ in range(30):
+        state.press('w', now)
+        state.press('i', now)
+        now += DT
+        state.step(now, DT)
+    state.press(' ', now)
+    velocities = state.step(now + DT, DT)
+    assert velocities[control.ACTOR_SENTRY] == (0.0, 0.0, 0.0)
+    assert velocities[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
+    assert state.spin.active is False
+
+
 def test_stopping_everything_zeroes_both_actors():
     state = fresh()
     drive(state, 'w')
-    state.press('\t', 1.0)
-    drive(state, 'w', now=1.0)
+    drive(state, 'i', now=1.0)
     state.stop_all()
     velocities = state.step(2.0, DT)
     assert velocities[control.ACTOR_SENTRY] == (0.0, 0.0, 0.0)
     assert velocities[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
 
 
-def test_space_stops_the_active_actor_at_once():
+def test_plus_and_minus_change_both_speeds():
     state = fresh()
-    drive(state, 'w')
-    state.press(' ', 1.0)
-    assert state.step(1.0, DT)[control.ACTOR_SENTRY] == (0.0, 0.0, 0.0)
+    state.press('+', 0.0)
+    assert state.logic[control.ACTOR_SENTRY].scale == state.logic[control.ACTOR_TARGET].scale > 1.0
 
 
-def test_help_and_quit_are_reported_to_the_caller():
+def test_help_quit_and_camera_are_reported_to_the_caller():
     state = fresh()
     assert state.press('h', 0.0) == 'help'
     assert state.press('?', 0.0) == 'help'
     assert state.press('\x1b', 0.0) == 'quit'
     assert state.press('\x03', 0.0) == 'quit'
     assert state.press('c', 0.0) == 'camera'
+
+
+# ---- the spinning top ----------------------------------------------------------------------------------
+def spin_rate(state, seconds, start=0.0):
+    now, out = start, None
+    for _ in range(int(round(seconds / DT))):
+        now += DT
+        out = state.step(now, DT)[control.ACTOR_TARGET]
+    return out[2], now
+
+
+def test_left_and_right_spin_counter_clockwise_and_clockwise_with_a_ramp():
+    state = fresh()
+    state.press(control.KEY_LEFT, 0.0)
+    first, _ = spin_rate(state, DT)
+    assert 0.0 < first <= control.SPIN_ACCEL * DT + 1e-9          # ramped, not a step
+    rate, now = spin_rate(state, 1.0)
+    assert rate == pytest.approx(control.SPIN_LEVELS[0])
+    state.press(control.KEY_RIGHT, now)
+    rate, _ = spin_rate(state, 2.0, now)
+    assert rate == pytest.approx(-control.SPIN_LEVELS[0])
+
+
+def test_up_spins_faster_and_down_stops():
+    state = fresh()
+    state.press(control.KEY_LEFT, 0.0)
+    state.press(control.KEY_UP, 0.0)
+    rate, now = spin_rate(state, 1.5)
+    assert rate == pytest.approx(control.SPIN_LEVELS[1])
+    for _ in range(10):
+        state.press(control.KEY_UP, now)
+    rate, now = spin_rate(state, 2.0, now)
+    assert rate == pytest.approx(control.SPIN_LEVELS[-1])          # capped
+    state.press(control.KEY_DOWN, now)
+    rate, now = spin_rate(state, 2.0, now)
+    assert rate == pytest.approx(0.0)
+    assert state.spin.active is False
+
+
+def test_spin_overrides_u_and_o_and_keeps_ijkl():
+    state = fresh()
+    state.press(control.KEY_LEFT, 0.0)
+    spin_rate(state, 1.0)
+    now, out = 1.0, None
+    for _ in range(30):
+        state.press('o', now)                  # turn clockwise: ignored while spinning
+        state.press('i', now)                  # but driving still works
+        now += DT
+        out = state.step(now, DT)[control.ACTOR_TARGET]
+    assert out[2] == pytest.approx(control.SPIN_LEVELS[0])
+    assert out[0] > 0.0
+
+
+def test_a_mode_key_stops_the_spin():
+    state = fresh()
+    state.press(control.KEY_LEFT, 0.0)
+    spin_rate(state, 1.0)
+    state.press('1', 1.0)
+    assert state.spin.active is False
 
 
 def test_every_mode_key_maps_to_a_trajectory_the_driver_knows():
@@ -175,12 +310,64 @@ def test_every_mode_key_maps_to_a_trajectory_the_driver_knows():
     assert control.mode_of_kind('nonsense') == control.MANUAL
 
 
+def test_target_and_sentry_keys_do_not_overlap_the_other_keys():
+    others = set(control.MODE_KEYS) | {'p', 'r', 'h', 'c'}
+    assert not (set(control.TARGET_KEYS) & others) and not (control.SENTRY_KEYS & others)
+    assert not (set(control.TARGET_KEYS) & control.SENTRY_KEYS)
+
+
 def test_status_block_shows_the_state():
     state = fresh(target_mode='strafe', paused=True)
     text = '\n'.join(state.status(gimbal_mode='tracking'))
-    assert 'SENTRY' in text and 'STRAFE' in text and 'Target paused: YES' in text
-    assert 'TRACKING' in text
+    assert 'STRAFE' in text and 'Target paused: YES' in text and 'TRACKING' in text
+    assert 'Target spin:' in text and 'IJKL' in text
     assert max(len(line) for line in state.status()) <= 100   # the block is redrawn in place
+
+
+def test_manual_clears_a_pause_so_the_target_is_drivable_at_once():
+    state = fresh(target_mode='spin', paused=True)
+    state.press('m', 0.0)
+    assert state.target_mode == control.MANUAL
+    assert state.paused is False
+    assert (control.PARAM, 'paused', False) in state.requests
+    assert target_velocity(state, 'i', now=0.0)[0] > 0.0
+
+
+def test_manual_while_already_manual_only_clears_a_pause():
+    state = fresh(target_mode=control.MANUAL, paused=True)
+    state.press('m', 0.0)
+    assert state.paused is False
+    assert state.target_mode == control.MANUAL
+    assert [r for r in state.requests if r[0] == control.RESET_TARGET] == []   # nothing destructive
+
+
+def test_the_reset_key_asks_only_for_a_target_reset():
+    state = fresh()
+    drive(state, 'i')
+    state.press('r', 1.0)
+    assert (control.RESET_TARGET,) in state.requests
+    assert [r for r in state.requests if r[0] == control.PARAM] == []   # no mode or pause change
+    assert state.target_mode == control.MANUAL
+    assert state.step(1.0, DT)[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
+    assert state.logic[control.ACTOR_SENTRY].velocity == [0.0, 0.0, 0.0]
+
+
+def test_a_rapid_sequence_leaves_both_robots_drivable():
+    """M -> 5 -> P -> M -> 3 -> 1, then the Sentry and the target must both behave."""
+    state = fresh()
+    now = 0.0
+    for char in ('m', '5', 'p', 'm', '3', '1'):
+        now += 0.25
+        state.press(char, now)
+        for _ in range(3):
+            now += DT
+            target = state.step(now, DT)[control.ACTOR_TARGET]
+            if target is not None and (state.target_mode != control.MANUAL or state.paused):
+                assert target == (0.0, 0.0, 0.0)
+    assert state.target_mode == 'static' and state.paused is False
+    assert drive(state, 'w', now=now)[control.ACTOR_SENTRY][0] > 0.0
+    assert state.step(now + 1.0, DT)[control.ACTOR_TARGET] is None
+    assert target_velocity(state, 'i', now=now + 1.0)[0] > 0.0      # and IJKL takes it back
 
 
 # ---- the wrappers ------------------------------------------------------------------------------------
@@ -210,113 +397,6 @@ def test_the_docker_wrapper_runs_the_controller_in_the_running_container():
     # ones the simulation uses, and it checks that a container is actually running first.
     assert 'docker_command[@]}" exec -it "${container_name}" ./scripts/run-autoaim.sh' in text
     assert 'require_running' in text
-
-
-def test_tab_gives_the_sentry_the_keys_from_every_target_state():
-    """The live bug: after a mode key the keyboard stayed where it was put, but an earlier version
-    moved it, so the next TAB landed on the automatic target and WASD appeared dead."""
-    for mode_key in ('m', '1', '2', '3', '4', '5'):
-        state = fresh()
-        state.press('\t', 0.0)                 # drive the target
-        drive(state, 'w', now=0.0)
-        state.press(mode_key, 1.0)             # change the target's mode
-        assert state.active == control.ACTOR_TARGET, f'{mode_key} moved the keyboard'
-        state.press('\t', 1.0)                 # TAB: now the sentry
-        assert state.active == control.ACTOR_SENTRY
-        velocities = drive(state, 'w', now=1.0)
-        assert velocities[control.ACTOR_SENTRY][0] > 0.0, f'{mode_key}: the sentry did not move'
-
-
-def test_tab_works_while_the_target_is_paused_and_changes_nothing_about_it():
-    state = fresh(target_mode='spin', paused=True)
-    state.press('\t', 0.0)
-    state.take_requests()
-    assert state.active == control.ACTOR_TARGET
-    assert drive(state, 'w', now=0.0)[control.ACTOR_TARGET] is None   # the trajectory still owns it
-    state.press('\t', 1.0)
-    assert drive(state, 'w', now=1.0)[control.ACTOR_SENTRY][0] > 0.0
-    assert state.target_mode == 'spin' and state.paused is True       # TAB changed neither
-    assert state.take_requests() == []                               # and asked the driver for nothing
-
-
-def test_manual_to_spin_then_tab_to_the_sentry_and_drive():
-    state = fresh()
-    state.press('\t', 0.0)
-    drive(state, 'w', now=0.0)                 # drive the target by hand
-    state.press('5', 1.0)                      # spin
-    state.press('\t', 1.0)
-    assert state.active == control.ACTOR_SENTRY
-    velocities = drive(state, 'd', now=1.0)
-    assert velocities[control.ACTOR_SENTRY][1] < 0.0        # strafing right
-    assert velocities[control.ACTOR_TARGET] is None         # the spin keeps the target
-
-
-def test_manual_to_circle_then_tab_twice_and_back_to_manual():
-    state = fresh()
-    state.press('\t', 0.0)
-    drive(state, 'w', now=0.0)
-    state.press('4', 1.0)                      # circle
-    state.press('\t', 1.0)                     # to the sentry
-    state.press('\t', 1.5)                     # back to the target
-    assert state.active == control.ACTOR_TARGET
-    # The zeros that stopped the driver's integrator come first, then the circle has the target alone.
-    for tick in range(control.FLUSH_TICKS):
-        assert state.step(1.5 + tick * DT, DT)[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
-    assert state.step(1.6, DT)[control.ACTOR_TARGET] is None
-    state.press('m', 2.0)                      # manual again
-    assert state.target_mode == control.MANUAL
-    assert drive(state, 'w', now=2.0)[control.ACTOR_TARGET][0] > 0.0
-
-
-def test_manual_clears_a_pause_so_the_target_is_drivable_at_once():
-    state = fresh(target_mode='spin', paused=True)
-    state.press('m', 0.0)
-    assert state.target_mode == control.MANUAL
-    assert state.paused is False
-    assert (control.PARAM, 'paused', False) in state.requests
-    state.press('\t', 0.0)
-    assert drive(state, 'w', now=0.0)[control.ACTOR_TARGET][0] > 0.0
-
-
-def test_manual_while_already_manual_only_clears_a_pause():
-    state = fresh(target_mode=control.MANUAL, paused=True)
-    state.press('m', 0.0)
-    assert state.paused is False
-    assert state.target_mode == control.MANUAL
-    assert [r for r in state.requests if r[0] == control.RESET_TARGET] == []   # nothing destructive
-
-
-def test_the_reset_key_asks_only_for_a_target_reset():
-    state = fresh()
-    state.press('\t', 0.0)
-    drive(state, 'w', now=0.0)
-    state.press('r', 1.0)
-    assert (control.RESET_TARGET,) in state.requests
-    assert [r for r in state.requests if r[0] == control.PARAM] == []   # no mode or pause change
-    assert state.target_mode == control.MANUAL
-    # The target's manual velocity is dropped, and the sentry is not touched at all.
-    assert state.step(1.0, DT)[control.ACTOR_TARGET] == (0.0, 0.0, 0.0)
-    assert state.logic[control.ACTOR_SENTRY].velocity == [0.0, 0.0, 0.0]
-
-
-def test_the_rapid_sequence_from_the_live_session():
-    """M -> 5 -> P -> M -> TAB -> TAB -> 3 -> 1, then the sentry and the target must both behave."""
-    state = fresh()
-    now = 0.0
-    for char in ('m', '5', 'p', 'm', '\t', '\t', '3', '1'):
-        now += 0.25
-        state.press(char, now)
-        for _ in range(3):
-            now += DT
-            velocities = state.step(now, DT)
-            target = velocities[control.ACTOR_TARGET]
-            if target is not None and (state.target_mode != control.MANUAL or state.paused):
-                assert target == (0.0, 0.0, 0.0)
-    assert state.target_mode == 'static'
-    assert state.paused is False
-    assert state.active == control.ACTOR_SENTRY
-    assert drive(state, 'w', now=now)[control.ACTOR_SENTRY][0] > 0.0
-    assert state.step(now + 1.0, DT)[control.ACTOR_TARGET] is None
 
 
 def bash_control_mode(interactive, *arguments):
