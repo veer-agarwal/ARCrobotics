@@ -24,6 +24,7 @@ install(PROGRAMS
   scripts/check_gt_detections.py
   scripts/measure_target_speed.py
   scripts/save_camera_frame.py
+  scripts/check_robot_target.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
@@ -37,6 +38,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_camera_calibration test/test_camera_calibration.py TIMEOUT 60)
   ament_add_pytest_test(test_control test/test_control.py TIMEOUT 60)
   ament_add_pytest_test(test_target_motion test/test_target_motion.py TIMEOUT 60)
+  ament_add_pytest_test(test_layout test/test_layout.py TIMEOUT 60)
+  ament_add_pytest_test(test_combined_launch test/test_combined_launch.py TIMEOUT 60)
+  ament_add_pytest_test(test_keys test/test_keys.py TIMEOUT 60)
+  ament_add_pytest_test(test_robot_model test/test_robot_model.py TIMEOUT 60)
+  ament_add_pytest_test(test_robot_motion test/test_robot_motion.py TIMEOUT 60)
 endif()
 
 ament_package()
