@@ -1,0 +1,107 @@
+<?xml version="1.0" ?>
+<!--
+  armor_plate — rough mockup of a DJI RoboMaster SMALL armor module (boxes only, no meshes).
+
+  Geometry (DJI small armor, approximate; swap for large: bar spacing 0.230):
+    plate body        0.140 wide x 0.125 tall x 0.010 thick, dark grey/black
+    light bars (x2)   0.010 wide x 0.055 tall, centres 0.135 apart, red emissive
+                      (0.055 x 0.135 = CV_Detection's small-armor PnP keypoint box, small_armor_height_m /
+                      small_armor_width_m; the source mockup had 0.056, changed so the ground-truth corners
+                      equal the PnP model exactly)
+    sticker           0.070 x 0.070 white square between the bars (texture swappable later)
+
+  Local frame = CV_Detection plate convention:
+    origin  = centre of the plate FRONT face
+    +x      = right (toward the right light bar, as seen by the camera)
+    +y      = DOWN
+    +z      = INTO the robot (behind the face)
+    => the four plate corners lie at z = 0:
+       (-0.070, -0.0625, 0) (0.070, -0.0625, 0) (0.070, 0.0625, 0) (-0.070, 0.0625, 0)
+    => light-bar corners (what the detector actually outputs), at z = 0:
+       left  bar: x = -0.0675 ± 0.005, y = ± 0.0275
+       right bar: x =  0.0675 ± 0.005, y = ± 0.0275
+       PnP keypoints (bar centre lines): (±0.0675, ±0.0275, 0)
+
+  Because +y is DOWN, mount this model with a roll of -90 deg about x, then a yaw of
+  (direction of +z, into the robot) - 90 deg; SDF rpy = (-pi/2, 0, yaw_into - pi/2).
+  (The source mockup said +90 deg and pose "1.5708 0 3.1416"; that puts +y UP and faces the
+  plate toward world -Y, verified numerically.) Example, plate facing world -X at 0.12 m height
+  (+z into the robot = +X, so yaw = 0 - pi/2):
+    <include>
+      <uri>model://armor_plate</uri>
+      <name>armor_front</name>
+      <pose>-0.20 0 0.12 -1.5708 0 -1.5708</pose>
+    </include>
+  Change TEAM colour: edit the two "bar_*" materials (blue = 0 0.4 1).
+-->
+<sdf version="1.9">
+  <model name="armor_plate">
+    <static>false</static>
+    <link name="plate_link">
+      <inertial>
+        <mass>0.15</mass>
+        <inertia><ixx>1e-4</ixx><iyy>1e-4</iyy><izz>1e-4</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+
+      <!-- plate body: sits BEHIND the face (+z into robot), front face exactly at z=0 -->
+      <visual name="plate_body_v">
+        <pose>0 0 0.005 0 0 0</pose>
+        <geometry><box><size>0.140 0.125 0.010</size></box></geometry>
+        <material>
+          <ambient>0.05 0.05 0.06 1</ambient>
+          <diffuse>0.08 0.08 0.09 1</diffuse>
+          <specular>0.2 0.2 0.2 1</specular>
+        </material>
+      </visual>
+      <collision name="plate_body_c">
+        <pose>0 0 0.005 0 0 0</pose>
+        <geometry><box><size>0.140 0.125 0.010</size></box></geometry>
+      </collision>
+
+      <!-- left light bar (negative x), proud of the face by 2 mm, red emissive -->
+      <visual name="bar_left_v">
+        <pose>-0.0675 0 -0.001 0 0 0</pose>
+        <geometry><box><size>0.010 0.055 0.002</size></box></geometry>
+        <material>
+          <ambient>1 0 0 1</ambient>
+          <diffuse>1 0.05 0.05 1</diffuse>
+          <specular>0.3 0.1 0.1 1</specular>
+          <emissive>1 0.05 0.05 1</emissive>
+        </material>
+      </visual>
+
+      <!-- right light bar (positive x) -->
+      <visual name="bar_right_v">
+        <pose>0.0675 0 -0.001 0 0 0</pose>
+        <geometry><box><size>0.010 0.055 0.002</size></box></geometry>
+        <material>
+          <ambient>1 0 0 1</ambient>
+          <diffuse>1 0.05 0.05 1</diffuse>
+          <specular>0.3 0.1 0.1 1</specular>
+          <emissive>1 0.05 0.05 1</emissive>
+        </material>
+      </visual>
+
+      <!-- white sticker between the bars (replace with a textured plane later) -->
+      <visual name="sticker_v">
+        <pose>0 0 -0.0005 0 0 0</pose>
+        <geometry><box><size>0.070 0.070 0.001</size></box></geometry>
+        <material>
+          <ambient>0.9 0.9 0.9 1</ambient>
+          <diffuse>1 1 1 1</diffuse>
+          <specular>0.1 0.1 0.1 1</specular>
+        </material>
+      </visual>
+
+      <!-- crude black glyph on the sticker so it isn't a blank square -->
+      <visual name="sticker_glyph_v">
+        <pose>0 0 -0.0011 0 0 0</pose>
+        <geometry><box><size>0.024 0.040 0.0005</size></box></geometry>
+        <material>
+          <ambient>0 0 0 1</ambient>
+          <diffuse>0.02 0.02 0.02 1</diffuse>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>
