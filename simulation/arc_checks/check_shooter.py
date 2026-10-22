@@ -86,6 +86,14 @@ def main():
             raise RuntimeError('opponent paused parameter is not a bool')
         paused = reply.values[0].bool_value
         pause(True)
+        # A new node needs seconds to discover the bridge (DDS participant
+        # discovery); until then its lazily created /cmd_vel publisher and the
+        # commands on it are invisible here.
+        deadline = time.monotonic() + 10
+        while 'arc_dashboard_bridge' not in node.get_node_names():
+            if time.monotonic() > deadline:
+                raise RuntimeError('arc_dashboard_bridge not discovered within 10 s')
+            spin(0.05)
         def control(body):
             request = urllib.request.Request('http://127.0.0.1:8767/control',
                 data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
