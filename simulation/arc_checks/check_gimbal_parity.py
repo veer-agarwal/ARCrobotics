@@ -14,6 +14,13 @@ Listens only.
             increasing stamps (what the bridge accepts)
   tracking  while solutions arrive, the attitude converges on the command
 
+With --timing-only (moving gimbal) the check borrows the opponent from its
+driver for the measurement: a target spinning in place makes the aim jump
+between plates, which the firmware filter smooths to a few degrees. It takes
+the opponent over, strafes it side to side in world y (across the line of
+sight of a Sentry facing it along x), and hands it back to the trajectory and
+pause state it had.
+
     check_gimbal_parity.py [--window 4] [--pitch-min -28 --pitch-max 25]
 """
 import argparse
@@ -24,12 +31,91 @@ import time
 
 import rclpy
 from cv_auto_aim_interfaces.msg import AimSolution, GimbalAttitude
+from geometry_msgs.msg import Twist
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.node import Node
 from rclpy.duration import Duration
 from rclpy.time import Time
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from sentry_autoaim_sim import geometry as g
+
+DRIVER = '/aim_target_driver'
+STRAFE_SPEED = 0.3          # m/s; a sweep of +/-0.3 m is about +/-8 deg at 2 m
+STRAFE_HALF_PERIOD = 2.0    # s from one end of the sweep to the other
+STRAFE_LEAD_S = 1.0         # s of strafing before the measurement starts
+
+
+class Opponent:
+    """The opponent, borrowed from aim_target_driver and handed back afterwards."""
+
+    def __init__(self, node):
+        self.node = node
+        self.getter = node.create_client(GetParameters, DRIVER + '/get_parameters')
+        self.setter = node.create_client(SetParameters, DRIVER + '/set_parameters')
+        self.taker = node.create_client(Trigger, DRIVER + '/take_over')
+        self.pub = node.create_publisher(Twist, '/aim_target/cmd_vel_world', 10)
+        self.saved = None
+        self.sign, self.flip = 1.0, 0.0
+
+    def call(self, client, request):
+        # A new node needs seconds to discover the driver (DDS participant discovery).
+        if not client.wait_for_service(timeout_sec=10.0):
+            raise RuntimeError(f'{client.srv_name}: service missing')
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=3.0)
+        if not future.done() or future.result() is None:
+            raise RuntimeError(f'{client.srv_name}: no response')
+        return future.result()
+
+    def set(self, name, value):
+        if isinstance(value, bool):
+            parameter = ParameterValue(type=ParameterType.PARAMETER_BOOL, bool_value=value)
+        else:
+            parameter = ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=value)
+        reply = self.call(self.setter, SetParameters.Request(
+            parameters=[Parameter(name=name, value=parameter)]))
+        if not reply.results[0].successful:
+            raise RuntimeError(f'{name}: {reply.results[0].reason}')
+
+    def borrow(self):
+        reply = self.call(self.getter, GetParameters.Request(names=['trajectory', 'paused']))
+        trajectory, paused = reply.values
+        if (trajectory.type != ParameterType.PARAMETER_STRING
+                or paused.type != ParameterType.PARAMETER_BOOL):
+            raise RuntimeError('opponent trajectory/paused parameters have unexpected types')
+        self.saved = (trajectory.string_value, paused.bool_value)
+        if not self.call(self.taker, Trigger.Request()).success:
+            raise RuntimeError('opponent take_over refused')
+        self.flip = time.monotonic() + STRAFE_HALF_PERIOD / 2    # start mid-sweep
+
+    def drive(self):
+        if self.saved is None:
+            return
+        now = time.monotonic()
+        if now >= self.flip:
+            self.sign, self.flip = -self.sign, self.flip + STRAFE_HALF_PERIOD
+        message = Twist()
+        message.linear.y = self.sign * STRAFE_SPEED
+        self.pub.publish(message)
+
+    def give_back(self):
+        """The saved trajectory (back to base, phase 0), then the saved pause state: choosing a
+        trajectory clears a pause, so the pause goes second."""
+        if self.saved is None:
+            return
+        trajectory, paused = self.saved
+        self.saved = None
+        self.pub.publish(Twist())
+        self.set('trajectory', trajectory)
+        if paused:
+            end = time.monotonic() + 0.2
+            while time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.02)
+            self.set('paused', True)
+        return trajectory
 
 
 def main():
@@ -52,9 +138,6 @@ def main():
     attitudes, solutions = [], []
     node.create_subscription(GimbalAttitude, 'gimbal/attitude', attitudes.append, 200)
     node.create_subscription(AimSolution, 'aim_solution', solutions.append, 200)
-    end = time.monotonic() + args.window + 1.0
-    while time.monotonic() < end:
-        rclpy.spin_once(node, timeout_sec=0.02)
     results, ok = {}, True
 
     def report(name, passed, detail):
@@ -62,6 +145,33 @@ def main():
         ok &= bool(passed)
         results[name] = {'pass': bool(passed), 'detail': detail}
         print(f"{'PASS' if passed else 'FAIL'}  {name:<9} {detail}", flush=True)
+
+    opponent = Opponent(node) if args.timing_only else None
+    try:
+        if opponent:
+            try:
+                opponent.borrow()
+            except RuntimeError as error:
+                report('opponent', False, f'could not borrow the opponent: {error}')
+            end = time.monotonic() + STRAFE_LEAD_S
+            while time.monotonic() < end:
+                opponent.drive()
+                rclpy.spin_once(node, timeout_sec=0.02)
+            attitudes.clear()
+            solutions.clear()
+        end = time.monotonic() + args.window + 1.0
+        while time.monotonic() < end:
+            if opponent:
+                opponent.drive()
+            rclpy.spin_once(node, timeout_sec=0.02)
+    finally:
+        if opponent and opponent.saved:
+            try:
+                trajectory = opponent.give_back()
+                print(f'INFO  opponent  strafed {STRAFE_SPEED} m/s in world y for the measurement; '
+                      f'handed back to {trajectory}', flush=True)
+            except RuntimeError as error:
+                report('opponent', False, f'could not hand the opponent back: {error}')
 
     if args.serial:
         publishers = node.get_publishers_info_by_topic('/gimbal/attitude')
