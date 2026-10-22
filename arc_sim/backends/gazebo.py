@@ -446,6 +446,16 @@ def _echo_once(topic, timeout, msg_type=None):
             + (f' {msg_type}' if msg_type else '') + ' >/dev/null')
 
 
+def _echo_retry(topic, timeout, msg_type=None, attempts=2):
+    """_echo_once, repeated by a new process if one waits in vain.
+
+    Seen once on WSL2: the world ran, but a docker exec'd `ros2 topic echo`
+    received no /clock for its whole wait. A new process discovers afresh.
+    """
+    return (f'for attempt in $(seq {attempts}); do {_echo_once(topic, timeout, msg_type)} && exit 0; '
+            f'echo "no {topic} within {timeout} s (attempt $attempt of {attempts})"; done; exit 1')
+
+
 def gates(scenario):
     """Readiness gates, in order: (name, shell command run in the container, timeout s).
 
@@ -455,7 +465,7 @@ def gates(scenario):
     robot = sentry(scenario)
     topics = ' '.join(shlex.quote(t) for t in required_topics(scenario))
     out = [
-        ('clock', _echo_once('/clock', 120, 'rosgraph_msgs/msg/Clock'), 150),
+        ('clock', _echo_retry('/clock', 150, 'rosgraph_msgs/msg/Clock'), 330),
         ('topics', 'for i in $(seq 90); do list=$(ros2 topic list); '
                    f'ok=1; for t in {topics}; do grep -qx "$t" <<<"$list" || ok=0; done; '
                    '[[ $ok == 1 ]] && exit 0; sleep 1; done; '
