@@ -289,7 +289,7 @@ def _start_bridge(backend, run_dir, loaded=None):
         ok, text = False, 'did not answer within 40 s'
     runs.write(run_dir, bridge={'port': backend.BRIDGE_PORT, 'ok': ok,
                                 'error': None if ok else text[-500:]})
-    say('  dashboard    ok (live map and camera)' if ok else
+    say('  dashboard    ok (live telemetry; camera follows runtime profile)' if ok else
         f'  WARNING: the dashboard bridge did not start, so the dashboard has no live map: {text}')
 
 
@@ -376,6 +376,11 @@ def _build_selected_sources(backend, loaded, args, snapshot):
 
 def start(loaded, backend, args):
     """Start the world and wait for the gates. Returns (run_dir, process)."""
+    loaded["autonomy_profile"] = getattr(args, "autonomy_profile", "validation")
+    if loaded['autonomy_profile'] == 'practice' and not backend.sentry(loaded)['stack']['nav']:
+        raise Abort('Autonomy Practice requires a navigation scenario')
+    if loaded['autonomy_profile'] == 'practice' and backend.sentry(loaded)['stack']['nav']:
+        backend.sentry(loaded)['sensors']['operator_camera'] = False
     source = _configure_sources(backend, args)
     _check_deps(backend)
     view = _view_of(args)
@@ -444,6 +449,7 @@ def start(loaded, backend, args):
                scenario=loaded['path'], container=backend.CONTAINER, pid=process.pid,
                pgid=os.getpgid(process.pid), argv=[str(a) for a in argv],
                gpu_file=gpu_file, display_granted=granted, view=view, foxglove=foxglove,
+               autonomy_profile=loaded['autonomy_profile'],
                chassis=backend.sentry(loaded).get('chassis', 'direct') if hasattr(backend, 'sentry') else None,
                faults=loaded.get('faults', {}),
                debug_gui=view == 'gui',
@@ -500,6 +506,7 @@ def cmd_up(args):
         if args.source_mode != 'local' or not backend.sentry(loaded)['stack']['nav']:
             raise Abort('Controls verification requires Local Development and an autonomy scenario')
         args.detach = False
+        args.autonomy_profile = 'validation'
     if not args.dry_run:
         _interrupt_on_signals()
     run_dir, process = start(loaded, backend, args)
@@ -651,6 +658,7 @@ def cmd_reset(args):
         args.dev_max_linear_speed = source.get('max_linear_speed')
         args.detach = True
         args.view = state.get('view') or ('gui' if state.get('debug_gui') else 'visual')
+        args.autonomy_profile = state.get('autonomy_profile', 'validation')
         args.foxglove = bool(state.get('foxglove'))
         start(loaded, backend, args)
         if not args.dry_run:
@@ -944,6 +952,7 @@ def status_data(deps=True):
             'id': os.path.basename(run_dir), 'dir': run_dir, 'state': state.get('state'),
             'scenario': state.get('scenario'), 'backend': state.get('backend'),
             'controls_source': state.get('controls_source'),
+            'autonomy_profile': state.get('autonomy_profile', 'validation'),
             'events': state.get('events', {}), 'debug_gui': bool(state.get('debug_gui')),
             'view': state.get('view') or ('gui' if state.get('debug_gui') else 'visual'),
             'container_running': alive, 'log': os.path.join(run_dir, 'backend.log')}
@@ -1427,6 +1436,8 @@ def main(argv=None):
     view.add_argument('--debug-gui', action='store_true',
                       help='the Gazebo and RViz windows from the start (physics debugging)')
     p.add_argument('--foxglove', action='store_true', help=argparse.SUPPRESS)
+    p.add_argument('--autonomy-profile', choices=['practice', 'validation'], default='validation',
+                   help='practice: no POV camera, mission manager or wheel diagnostic, 100 Hz ROS clock; validation: full configuration')
     p.add_argument('--no-bridge', action='store_true',
                    help='do not start the dashboard bridge (benchmarks; the live map needs it)')
     p.add_argument('--dry-run', action='store_true')

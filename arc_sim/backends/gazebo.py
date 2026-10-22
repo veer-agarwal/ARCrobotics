@@ -211,12 +211,15 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
              # enable_lidar is sim.launch.py's alias of with_odin1; both
              # launches pass it through.
              f'enable_lidar:={_bool(robot["sensors"]["odin1_lidar"])}']
+    practice = robot['stack']['nav'] and scenario.get('autonomy_profile') == 'practice'
+    camera = robot['sensors']['operator_camera'] and not practice
     if combined(scenario):
-        args.append(f'with_camera:={_bool(robot["sensors"]["operator_camera"])}')
+        args.append(f'with_camera:={_bool(camera)}')
     else:
-        args.append(f'enable_camera:={_bool(robot["sensors"]["operator_camera"])}')
+        args.append(f'enable_camera:={_bool(camera)}')
     if robot['stack']['nav']:
         args.append('autonomy:=true')
+        args.append('autonomy_profile:=' + scenario.get('autonomy_profile', 'validation'))
     if robot.get('shooter'):
         args.append('shooter:=true')
     args.append(f'record:={_bool(scenario["metrics"]["bag"])}')
@@ -431,10 +434,13 @@ def required_topics(scenario):
     robot = sentry(scenario)
     names = ['/clock', '/robot/odometry', '/joint_states', '/tf']
     if robot['stack']['nav']:
-        names += ['/odin1/odometry_highfreq', '/map', '/odin1/cloud_obstacles_host_time', '/mission/state']
+        names += ['/odin1/odometry_highfreq', '/map', '/odin1/cloud_obstacles_host_time']
+        if scenario.get('autonomy_profile') != 'practice':
+            names += ['/mission/state']
     if robot['sensors']['odin1_lidar']:
         names += ['/odin1/cloud_raw', '/odin1/imu']
-    if robot['sensors']['operator_camera']:
+    if robot['sensors']['operator_camera'] and not (
+            robot['stack']['nav'] and scenario.get('autonomy_profile') == 'practice'):
         names += ['/camera/image']
     if combined(scenario):
         names += PLATE_TOPICS + ['/detector/armors', '/aim_solution', '/gimbal/attitude']

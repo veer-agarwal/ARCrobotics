@@ -440,7 +440,7 @@ def launch_setup(context, *args, **kwargs):
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
-        'raw_sensor_topics', 'autonomy')}
+        'raw_sensor_topics', 'autonomy', 'autonomy_profile')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -468,6 +468,8 @@ def launch_setup(context, *args, **kwargs):
     rviz = flags['rviz']
     with_odin1 = flags['lidar']
     with_camera = flags['camera']
+    if autonomy and lc['autonomy_profile'] == 'practice':
+        with_camera = False
     kill_stale = flags['kill_stale']
     chase = flags['chase']
     record = _as_bool(lc['record'])
@@ -681,7 +683,22 @@ def launch_setup(context, *args, **kwargs):
             yaml.safe_dump(entries, f)
             bridge_config = f.name
         from sentry_sim.autonomy import actions as autonomy_actions
-        actions.extend(autonomy_actions())
+        practice = lc['autonomy_profile'] == 'practice'
+        if lc['autonomy_profile'] not in ('practice', 'validation'):
+            raise RuntimeError('autonomy_profile must be practice or validation')
+        if practice:
+            # Only clock delivery changes: physics and sensor rates stay intact.
+            for entry in entries:
+                if entry['ros_topic_name'] == '/clock':
+                    entry['ros_topic_name'] = '/arc/clock_raw'
+            with open(bridge_config, 'w') as f:
+                yaml.safe_dump(entries, f)
+            actions.append(Node(package='topic_tools', executable='throttle',
+                name='arc_clock_throttle', output='screen',
+                arguments=['messages', '/arc/clock_raw', '100.0', '/clock'],
+                parameters=[{'use_wall_clock': True, 'lazy': False}],
+                on_exit=[EmitEvent(event=Shutdown(reason='Practice clock transport exited'))]))
+        actions.extend(autonomy_actions(profile=lc['autonomy_profile']))
     if not flags['bridge_clock']:
         bridge_config = _bridge_config_without_clock(bridge_config)
         actions.append(LogInfo(msg=f'bridge without /clock: {bridge_config}'))
@@ -717,10 +734,13 @@ def launch_setup(context, *args, **kwargs):
                         name='swerve_controller', output='screen',
                         parameters=[swerve_params],
                         remappings=swerve_remaps, **in_ns))
-    actions.append(Node(package='sentry_sim', executable='wheel_odometry.py',
-                        name='wheel_odometry', output='screen',
-                        parameters=[dict(WHEEL_ODOM_PARAMS, drive=drive, use_sim_time=True)],
-                        remappings=namespacing.remappings(ns, WHEEL_ODOM_TOPICS), **in_ns))
+    # Wheel odometry is a comparison diagnostic; production planar Odin pose
+    # remains the navigation source. Practice has no consumers of these outputs.
+    if not (autonomy and lc['autonomy_profile'] == 'practice'):
+        actions.append(Node(package='sentry_sim', executable='wheel_odometry.py',
+                            name='wheel_odometry', output='screen',
+                            parameters=[dict(WHEEL_ODOM_PARAMS, drive=drive, use_sim_time=True)],
+                            remappings=namespacing.remappings(ns, WHEEL_ODOM_TOPICS), **in_ns))
 
     # ---- chase camera: follow the robot from behind once it has spawned ---------------------
     if chase:
@@ -803,6 +823,8 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
 
     return LaunchDescription([
+        DeclareLaunchArgument('autonomy_profile', default_value='validation',
+                              description='practice: bounded clock and no mission manager; validation: full configuration'),
         DeclareLaunchArgument('autonomy', default_value='false',
                               description='Production Jetson nodes with explicitly emulated Odin pose output'),
         DeclareLaunchArgument('world',

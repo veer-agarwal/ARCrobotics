@@ -1,0 +1,69 @@
+Type: geometry_msgs/msg/PoseStamped
+
+Publisher count: 0
+
+Subscription count: 2
+
+Node name: bt_navigator
+Node namespace: /
+Topic type: geometry_msgs/msg/PoseStamped
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.66.de.84.00.30.73.00.00.00.00.00.00.41.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: BEST_EFFORT
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: foxglove_nav_goal
+Node namespace: /
+Topic type: geometry_msgs/msg/PoseStamped
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.66.de.fe.00.11.69.00.00.00.00.00.00.1a.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+/arc_clock_throttle
+/arc_virtual_mcu
+/behavior_server
+/bt_navigator
+/bt_navigator_navigate_through_poses_rclcpp_node
+/bt_navigator_navigate_to_pose_rclcpp_node
+/collision_monitor
+/controller_server
+/foxglove_nav_goal
+/global_costmap/global_costmap
+/local_costmap/local_costmap
+/mapping_cloud_filter
+/mapping_occupancy_relay
+/mcu_velocity_adapter
+/nav_odometry_qos
+/navigation_lifecycle_manager
+/obstacle_cloud_filter
+/octomap_server
+/odin_cloud_restamper
+/parameter_bridge
+/planar_robot_frame
+/planner_server
+/robot_state_publisher
+/simulated_odin_localization_output
+/smoother_server
+/swerve_controller
+/transform_listener_impl_aaaacab19e30
+/transform_listener_impl_aaaade19f9c0
+/transform_listener_impl_aaaae26c7530
+/transform_listener_impl_aaab10fa4560
+/transform_listener_impl_aaab216cbd80
+/transform_listener_impl_aaab27ed4900
+/velocity_smoother
+/waypoint_follower
+/wheel_odometry

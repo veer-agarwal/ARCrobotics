@@ -5,6 +5,7 @@ runs/current points at the run `./arc down` and `./arc status` act on.
 import json
 import os
 import time
+import tempfile
 
 import yaml
 
@@ -46,9 +47,12 @@ def read(path=None):
 def write(path, **fields):
     state = read(path) or {}
     state.update(fields)
-    with open(os.path.join(path, 'run.json'), 'w', encoding='utf-8') as handle:
+    # Dashboard readers must never see a partially written readiness record.
+    with tempfile.NamedTemporaryFile(mode='w', dir=path, prefix='.run-',
+                                     encoding='utf-8', delete=False) as handle:
         json.dump(state, handle, indent=2, sort_keys=True)
         handle.write('\n')
+    os.replace(handle.name, os.path.join(path, 'run.json'))
     return state
 
 

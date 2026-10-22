@@ -1,0 +1,200 @@
+{
+  "label": "baseline-idle",
+  "wall_seconds": 20.825743513996713,
+  "rtf": 0.4227102883320788,
+  "cpu_percent": 754.96,
+  "processes": [
+    {
+      "pid": "241542",
+      "ppid": "241533",
+      "cpu_percent": 98.72,
+      "args": "gz sim -r -s --headless-rendering /arc/workspace/install/sentry_sim/share/sentry_sim/worlds/test_arena.sdf"
+    },
+    {
+      "pid": "244425",
+      "ppid": "241169",
+      "cpu_percent": 59.06,
+      "args": "python3 /arc/simulation/arc_dashboard/dashboard_bridge.py --port 8767 --eval-csv /runs/20261022-125301-jetson_autonomy/eval.csv --autonomy"
+    },
+    {
+      "pid": "241677",
+      "ppid": "241221",
+      "cpu_percent": 43.17,
+      "args": "/opt/ros_gz/install/lib/ros_gz_bridge/parameter_bridge --ros-args -r __node:=parameter_bridge --params-file /tmp/launch_params_7eay3elf"
+    },
+    {
+      "pid": "241688",
+      "ppid": "241221",
+      "cpu_percent": 39.57,
+      "args": "python3 /arc/workspace/install/sentry_sim/lib/sentry_sim/swerve_controller.py --ros-args -r __node:=swerve_controller --params-file /tmp/launch_params_vud3byq3 -r /cmd_vel:=/arc/vmcu/cmd_vel"
+    },
+    {
+      "pid": "241540",
+      "ppid": "241221",
+      "cpu_percent": 39.23,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/filter_obstacle_cloud.py --ros-args -r __node:=obstacle_cloud_filter --params-file /tmp/arc-autonomy-3cy7a88t/mount.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_7sm_er90 -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241621",
+      "ppid": "241221",
+      "cpu_percent": 35.53,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/filter_mapping_cloud.py --ros-args -r __node:=mapping_cloud_filter --params-file /arc/workspace/install/ultraviolet_odin1_nav/share/ultraviolet_odin1_nav/config/octomap_mapping.yaml --params-file /tmp/arc-autonomy-3cy7a88t/occupancy.yaml --params-file /tmp/arc-autonomy-3cy7a88t/mount.yaml --params-file /tmp/launch_params_vy6flxgr"
+    },
+    {
+      "pid": "241656",
+      "ppid": "241221",
+      "cpu_percent": 35.29,
+      "args": "python3 /arc/workspace/install/sentry_sim/lib/sentry_sim/odin_output_emulator.py --ros-args -r __node:=simulated_odin_localization_output --params-file /tmp/launch_params_akhz2hde"
+    },
+    {
+      "pid": "241690",
+      "ppid": "241221",
+      "cpu_percent": 33.13,
+      "args": "python3 /arc/workspace/install/sentry_sim/lib/sentry_sim/wheel_odometry.py --ros-args -r __node:=wheel_odometry --params-file /tmp/launch_params_atswbf3n"
+    },
+    {
+      "pid": "241660",
+      "ppid": "241221",
+      "cpu_percent": 32.22,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/planar_robot_frame.py --ros-args -r __node:=planar_robot_frame --params-file /tmp/arc-autonomy-3cy7a88t/mount.yaml --params-file /tmp/launch_params_xpieuhwm"
+    },
+    {
+      "pid": "243995",
+      "ppid": "241169",
+      "cpu_percent": 29.63,
+      "args": "python3 /deps/controls_odin1_nav/ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py --ros-args -p device:=/tmp/arc_mcu_radar -p safety_cloud_topic:=/odin1/cloud_obstacles_host_time -p use_sim_time:=true"
+    },
+    {
+      "pid": "241667",
+      "ppid": "241221",
+      "cpu_percent": 28.76,
+      "args": "/usr/bin/python3 /arc/workspace/install/ultraviolet_mission_manager/lib/ultraviolet_mission_manager/mission_manager --ros-args -r __node:=mission_manager --params-file /arc/workspace/install/ultraviolet_mission_manager/share/ultraviolet_mission_manager/config/mission_manager.yaml --params-file /tmp/launch_params_kmite015"
+    },
+    {
+      "pid": "241675",
+      "ppid": "241221",
+      "cpu_percent": 28.71,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/foxglove_nav_goal.py --ros-args -r __node:=foxglove_nav_goal --params-file /tmp/launch_params_bqiywlor -r /foxglove/goal_pose:=/goal_pose"
+    },
+    {
+      "pid": "243757",
+      "ppid": "241169",
+      "cpu_percent": 27.99,
+      "args": "python3 /arc/simulation/arc_hardware/virtual_mcu.py --protocol-dir /deps/controls_odin1_nav/ros_ws/src/ultraviolet_odin1_nav/scripts --link /tmp/arc_mcu_radar --out /arc/vmcu/cmd_vel --wire-signs=1,-1,1 --echo-signs=-1,-1,1 --angular-scale 15000"
+    },
+    {
+      "pid": "241636",
+      "ppid": "241221",
+      "cpu_percent": 27.85,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/relay_mapping_occupancy.py --ros-args -r __node:=mapping_occupancy_relay --params-file /tmp/launch_params_bf47h_av -r /mapping/occupancy:=/map"
+    },
+    {
+      "pid": "241600",
+      "ppid": "241221",
+      "cpu_percent": 27.32,
+      "args": "python3 /arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/restamp_cloud.py --ros-args -r __node:=odin_cloud_restamper --params-file /tmp/launch_params_hw58kzqt -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241553",
+      "ppid": "241221",
+      "cpu_percent": 21.27,
+      "args": "/opt/ros/humble/lib/nav2_bt_navigator/bt_navigator --ros-args -r __node:=bt_navigator --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_x2gskw89 -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241543",
+      "ppid": "241221",
+      "cpu_percent": 19.26,
+      "args": "/opt/ros/humble/lib/nav2_controller/controller_server --ros-args -r __node:=controller_server --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_rse23st8 -r cmd_vel:=cmd_vel_nav -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241549",
+      "ppid": "241221",
+      "cpu_percent": 18.63,
+      "args": "/opt/ros/humble/lib/nav2_planner/planner_server --ros-args -r __node:=planner_server --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_iwofymey -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241607",
+      "ppid": "241221",
+      "cpu_percent": 16.23,
+      "args": "/opt/ros/humble/lib/nav2_lifecycle_manager/lifecycle_manager --ros-args -r __node:=navigation_lifecycle_manager --params-file /tmp/launch_params_km4zm9yo --params-file /tmp/launch_params_vnkwy7cb -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241631",
+      "ppid": "241221",
+      "cpu_percent": 15.85,
+      "args": "/arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/calibrated_octomap_server --ros-args -r __node:=octomap_server --params-file /arc/workspace/install/ultraviolet_odin1_nav/share/ultraviolet_odin1_nav/config/octomap_mapping.yaml --params-file /tmp/arc-autonomy-3cy7a88t/occupancy.yaml --params-file /tmp/launch_params_s2m0b8t4 -r cloud_in:=/mapping/cloud_filtered -r projected_map:=/mapping/occupancy_volatile"
+    },
+    {
+      "pid": "241551",
+      "ppid": "241221",
+      "cpu_percent": 15.75,
+      "args": "/opt/ros/humble/lib/nav2_behaviors/behavior_server --ros-args -r __node:=behavior_server --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params__e73kgyi -r cmd_vel:=cmd_vel_nav -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241546",
+      "ppid": "241221",
+      "cpu_percent": 13.73,
+      "args": "/opt/ros/humble/lib/nav2_smoother/smoother_server --ros-args -r __node:=smoother_server --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_4nf0d85x -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241578",
+      "ppid": "241221",
+      "cpu_percent": 13.54,
+      "args": "/opt/ros/humble/lib/nav2_collision_monitor/collision_monitor --ros-args -r __node:=collision_monitor --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_pbdxlwst -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241555",
+      "ppid": "241221",
+      "cpu_percent": 10.28,
+      "args": "/opt/ros/humble/lib/nav2_waypoint_follower/waypoint_follower --ros-args -r __node:=waypoint_follower --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_vtxo_8ij -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241559",
+      "ppid": "241221",
+      "cpu_percent": 9.99,
+      "args": "/opt/ros/humble/lib/nav2_velocity_smoother/velocity_smoother --ros-args -r __node:=velocity_smoother --params-file /tmp/arc-autonomy-3cy7a88t/nav2.yaml --params-file /tmp/arc-autonomy-3cy7a88t/nav2-profile.yaml --params-file /tmp/launch_params_n1xuckgg -r cmd_vel:=cmd_vel_nav -r cmd_vel_smoothed:=cmd_vel_smoothed -r /robot/odometry:=/arc/nav/odometry"
+    },
+    {
+      "pid": "241535",
+      "ppid": "241221",
+      "cpu_percent": 7.15,
+      "args": "/opt/ros/humble/lib/robot_state_publisher/robot_state_publisher --ros-args -r __node:=robot_state_publisher --params-file /tmp/launch_params_8ghj03xm -r /tf:=/arc/odin/model_tf -r /tf_static:=/arc/odin/model_tf_static"
+    },
+    {
+      "pid": "241646",
+      "ppid": "241221",
+      "cpu_percent": 6.91,
+      "args": "/opt/ros/humble/lib/topic_tools/relay --ros-args -r __node:=nav_odometry_qos --params-file /tmp/launch_params_ckk0bs5l"
+    },
+    {
+      "pid": "241494",
+      "ppid": "241169",
+      "cpu_percent": 0.19,
+      "args": "/usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 42 --rmw-implementation rmw_fastrtps_cpp"
+    },
+    {
+      "pid": "241169",
+      "ppid": "241133",
+      "cpu_percent": 0.0,
+      "args": "/sbin/docker-init -- /arc/docker/entry.sh ros2 launch sentry_sim sim.launch.py world:=test_arena start:=custom x:=-1.8 y:=-1.5 yaw:=0 headless:=true rviz:=false foxglove:=false enable_lidar:=true enable_camera:=true autonomy:=true record:=false chassis_cmd_topic:=/arc/vmcu/cmd_vel"
+    },
+    {
+      "pid": "241221",
+      "ppid": "241169",
+      "cpu_percent": 0.0,
+      "args": "/usr/bin/python3 /opt/ros/humble/bin/ros2 launch sentry_sim sim.launch.py world:=test_arena start:=custom x:=-1.8 y:=-1.5 yaw:=0 headless:=true rviz:=false foxglove:=false enable_lidar:=true enable_camera:=true autonomy:=true record:=false chassis_cmd_topic:=/arc/vmcu/cmd_vel"
+    },
+    {
+      "pid": "241533",
+      "ppid": "241221",
+      "cpu_percent": 0.0,
+      "args": "/bin/sh -c ruby $(which gz) sim -r -s --headless-rendering /arc/workspace/install/sentry_sim/share/sentry_sim/worlds/test_arena.sdf --force-version 8"
+    }
+  ],
+  "measurement_valid": true,
+  "cpu_definition": "sum of per-process CPU time deltas in arc-sim container; 100%=one CPU core",
+  "rtf_definition": "Gazebo sim_time delta / Gazebo real_time delta over ~20 wall seconds",
+  "run_id": "20261022-125301-jetson_autonomy",
+  "configuration": "original: 1ms physics, camera on, mission on, unthrottled clock",
+  "caveat": "Shared interactive Jetson; short sequential samples, background workload not controlled. Intermediate idle sample overlapped offline tests."
+}

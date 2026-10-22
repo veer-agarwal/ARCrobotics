@@ -45,7 +45,7 @@ def simulation_nav_overlay(profile):
     return overlay
 
 
-def actions():
+def actions(profile='validation'):
     from ament_index_python.packages import get_package_share_directory
     from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
     from launch_ros.actions import Node
@@ -89,6 +89,11 @@ def actions():
             kwargs['parameters'] = list(kwargs.get('parameters', [])) + [{'use_sim_time': True}]
             if name == 'behavior_server':
                 kwargs['remappings'] = [('cmd_vel', 'cmd_vel_nav')]
+            if name == 'bt_navigator':
+                # The production validated goal relay already sends the action.
+                # Nav2 also listens to goal_pose by default: avoid double goals.
+                kwargs['remappings'] = list(kwargs.get('remappings', [])) + [
+                    ('goal_pose', '/arc/nav/native_goal_pose')]
             if name == 'mapping_occupancy_relay':
                 kwargs['remappings'] = [('/mapping/occupancy', '/map')]
             if filename == 'odin1_navigation.launch.py':
@@ -114,13 +119,14 @@ def actions():
              parameters=[{'use_sim_time': True}]),
         Node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
              name='planar_robot_frame', output='screen', parameters=[mount, {'use_sim_time': True}]),
-        Node(package='ultraviolet_mission_manager', executable='mission_manager',
-             name='mission_manager', output='screen',
-             parameters=[str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
-                             'config/mission_manager.yaml'), {'use_sim_time': True, 'enabled': True}]),
         # Existing production operator goal interface. No mission goal dispatcher.
         Node(package='ultraviolet_odin1_nav', executable='foxglove_nav_goal.py',
              name='foxglove_nav_goal', output='screen', parameters=[{'use_sim_time': True}],
              remappings=[('/foxglove/goal_pose', '/goal_pose')]),
     ]
+    if profile == 'validation':
+        result.append(Node(package='ultraviolet_mission_manager', executable='mission_manager',
+            name='mission_manager', output='screen',
+            parameters=[str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
+                            'config/mission_manager.yaml'), {'use_sim_time': True, 'enabled': True}]))
     return [GroupAction(actions=result)]

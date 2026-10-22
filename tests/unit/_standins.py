@@ -24,7 +24,8 @@ FAKE_DOCKER = textwrap.dedent('''\
     # the docker group; only a call made through the stand-in sudo succeeds.
     if [[ -f "$S/needs_sudo" && "${FAKE_ROOT:-0}" != 1 ]]; then echo "permission denied"; exit 1; fi
     case "$1" in
-      info|image) exit 0 ;;
+      info) [[ "$*" == *Runtimes* ]] && echo '{"nvidia": {}}'; exit 0 ;;
+      image) exit 0 ;;
       ps) [[ -f "$S/running" && "$*" == *"name=^arc-sim\\$"* ]] && echo c0ffee
           [[ -f "$S/legacy_running" && "$*" == *"name=^ultraviolet-sentry-sim\\$"* ]] && echo beef
           exit 0 ;;

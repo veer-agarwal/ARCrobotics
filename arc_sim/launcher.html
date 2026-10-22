@@ -210,6 +210,10 @@
         <small class="dev" id="controls-source-note"></small>
         <select id="scenario" aria-label="Scenario"></select>
         <div class="desc" id="desc"></div>
+        <label>Autonomy runtime <select id="autonomy-profile">
+          <option value="practice">Autonomy Practice — no POV camera, mission decisions or wheel diagnostics</option>
+          <option value="validation">Engineering validation — full camera, mission manager and clock</option>
+        </select></label>
         <div class="views-choice" role="radiogroup" aria-label="How to run it">
           <label><input type="radio" name="view" value="visual" checked>
             <div><b>Visual / Interactive</b><span>Gazebo and RViz available</span></div></label>
@@ -328,6 +332,7 @@
 const token = new URLSearchParams(location.hash.slice(1)).get("t") || sessionStorage.getItem("arcToken") || "";
 if (token) sessionStorage.setItem("arcToken", token);
 const $ = (id) => document.getElementById(id);
+let pollBusy = false;
 let scenarios = [], status = null, metrics = null, logNext = 0, actionError = null, notice = "";
 let keysFor = null, runsList = [], runDetail = null, playing = null, lastRunShown = null;
 
@@ -452,6 +457,8 @@ function renderStatus() {
   const job = status.job, busy = job && job.running;
   const ready = status.run && status.run.state === "ready";
   const selected = scenarios.find((x) => x.file === $("scenario").value);
+  $("autonomy-profile").parentElement.hidden = selected?.file !== "jetson_autonomy.yaml";
+  $("autonomy-profile").disabled = busy || status.active;
   $("start").disabled = busy || status.active || !selected || !selected.runnable;
   $("stop").disabled = !(status.active || (busy && ["start", "reset"].includes(job.kind)));
   $("check").disabled = busy || !ready;
@@ -475,7 +482,7 @@ function renderStatus() {
   if (status.active) {
     $("active").textContent = status.scenario_title || status.scenario_name || status.run.id;
     const viewLabel = { visual: "Visual / Interactive", headless: "Headless / Testing", gui: "windows open (--debug-gui)" }[status.view] || "";
-    $("active-detail").textContent = `${status.run.state} · ${viewLabel} · ${status.summary || ""}`;
+    $("active-detail").textContent = `${status.run.state} · ${status.run.autonomy_profile === "practice" ? "Autonomy Practice · " : ""}${viewLabel} · ${status.summary || ""}`;
   } else {
     $("active").textContent = "None";
     $("active-detail").textContent = status.run ? `last run: ${status.run.id} (${status.run.state})` : "";
@@ -826,7 +833,7 @@ function renderTruthEstimate() {
 }
 
 async function pollLive() {
-  if (liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
+  if (document.hidden || liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
   liveBusy = true;
   try { live = await api("/api/live/state"); } catch (error) { live = { available: false, reason: error.message }; }
   liveBusy = false;
@@ -1000,6 +1007,8 @@ function renderParityDetail() {
 
 // ---- polling and actions ------------------------------------------------------
 async function poll() {
+  if (pollBusy || document.hidden) return;
+  pollBusy = true;
   try {
     const previousRun = status && status.run && status.run.id;
     status = await api("/api/status");
@@ -1022,7 +1031,7 @@ async function poll() {
     if (parityKey !== parityPolledFor) { parityPolledFor = parityKey; loadParity(); }
   } catch (error) {
     showError("Lost contact with ArcSim", "Is ./arc still running in its terminal? " + error.message);
-  }
+  } finally { pollBusy = false; }
 }
 
 async function act(path, body, message) {
@@ -1153,7 +1162,7 @@ for (const radio of document.querySelectorAll('input[name="view"]')) {
 { const saved = storageGet("arcView"); const radio = document.querySelector(`input[name="view"][value="${saved}"]`); if (radio) radio.checked = true; }
 function sourceSelection() {
   return {scenario: $("scenario").value, view: chosenView(), source_mode: $("controls-mode").value,
-    controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
+    autonomy_profile: $("autonomy-profile").value, controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
 }
 $("controls-mode").addEventListener("change", () => {
   $("controls-local").hidden = $("controls-mode").value !== "local";
