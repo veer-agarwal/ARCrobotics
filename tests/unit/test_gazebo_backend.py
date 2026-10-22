@@ -80,6 +80,24 @@ class SoloLaunch(unittest.TestCase):
         # 1.0 is the world's own value; passing it would add a set_physics call.
         self.assertFalse(any(a.startswith('real_time_factor') for a in args))
 
+    def test_autonomy_practice_keeps_mapping_and_safety_topics(self):
+        loaded = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
+        original = gazebo.launch_args(loaded)
+        self.assertIn('enable_camera:=true', original)
+        self.assertIn('autonomy_profile:=validation', original)
+        loaded['autonomy_profile'] = 'practice'
+        args = gazebo.launch_args(loaded)
+        self.assertIn('enable_camera:=false', args)
+        self.assertFalse(any(a.startswith('physics_step:=') for a in args))
+        self.assertIn('enable_lidar:=true', args)
+        self.assertIn('autonomy:=true', args)
+        topics = gazebo.required_topics(loaded)
+        self.assertNotIn('/mission/state', topics)
+        self.assertNotIn('/camera/image', topics)
+        for topic in ('/map', '/odin1/cloud_raw', '/odin1/cloud_obstacles_host_time',
+                      '/robot/odometry', '/odin1/odometry_highfreq'):
+            self.assertIn(topic, topics)
+
     def test_custom_pose(self):
         args = gazebo.launch_args(_variant(spawn={'x': -4.0, 'y': 1.5, 'yaw': -1.5708}))
         self.assertEqual(args[1:5], ['start:=custom', 'x:=-4', 'y:=1.5', 'yaw:=-1.5708'])

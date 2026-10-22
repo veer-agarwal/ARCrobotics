@@ -25,6 +25,7 @@ from lifecycle_msgs.srv import GetState
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', help='Persist sensor and costmap evidence before shutdown')
+    parser.add_argument('--profile', choices=['practice', 'validation'], default='validation')
     parser.add_argument('--controls-sha')
     parser.add_argument('--max-linear-speed', type=float)
     args = parser.parse_args()
@@ -142,20 +143,28 @@ def main():
                     '/mapping/cloud_filtered', '/map', '/odin1/cloud_obstacles',
                     '/odin1/cloud_clearing', '/odin1/cloud_obstacles_host_time',
                     '/mission/state', '/odin1/localization_source', '/mcu/bridge_healthy'}
+        if args.profile == 'practice':
+            required.remove('/mission/state')
         wait(lambda: required <= latest.keys(), 90, 'Missing streams: ' + str(required - latest.keys()))
         assert 'SIMULATED' in latest['/odin1/localization_source'].data
         with urllib.request.urlopen('http://127.0.0.1:8767/state', timeout=3) as response:
             dashboard = json.load(response)
         assert dashboard['autonomy']['enabled'] and dashboard['autonomy']['map_cells'] > 0
-        with urllib.request.urlopen('http://127.0.0.1:8767/camera.jpg', timeout=3) as response:
-            jpeg = response.read()
-        assert jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000, 'No live robot POV'
         assert latest['/mcu/bridge_healthy'].data
-        assert latest['/mission/state'].data == 'WAITING_FOR_STATE', 'Mission must wait without referee inputs'
+        if args.profile == 'validation':
+            with urllib.request.urlopen('http://127.0.0.1:8767/camera.jpg', timeout=3) as response:
+                jpeg = response.read()
+            assert jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000, 'No live robot POV'
+            assert latest['/mission/state'].data == 'WAITING_FOR_STATE'
         nodes = dict(node.get_node_names_and_namespaces())
         expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'mapping_cloud_filter',
                     'octomap_server', 'mapping_occupancy_relay', 'odin_cloud_restamper',
                     'mission_manager', 'mcu_velocity_adapter', 'foxglove_nav_goal'}
+        if args.profile == 'practice':
+            expected.remove('mission_manager')
+            assert 'mission_manager' not in nodes
+            assert 'wheel_odometry' not in nodes
+            assert 'arc_clock_throttle' in nodes
         assert expected <= nodes.keys(), expected - nodes.keys()
         for name in ('controller_server', 'planner_server', 'bt_navigator',
                      'velocity_smoother', 'collision_monitor'):
@@ -243,7 +252,7 @@ def main():
         report.update(passed=True, start=start, finish=trajectory[-1], minimum_box_clearance=clearance,
                       samples=len(trajectory), stream_counts=counts, tf_parents=parents,
                       peak_commands=peak_commands,
-                      mission=latest['/mission/state'].data)
+                      mission=latest['/mission/state'].data if '/mission/state' in latest else 'omitted in practice')
     except Exception as error:
         report['error'] = str(error)
         raise

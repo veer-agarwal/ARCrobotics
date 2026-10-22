@@ -1,0 +1,16 @@
+{
+  "before": {
+    "requests": 25,
+    "status_probes": 25,
+    "mean_latency_ms": 301.2921473570168,
+    "max_latency_ms": 656.0838049917948
+  },
+  "after": {
+    "requests": 25,
+    "status_probes": 5,
+    "mean_latency_ms": 66.44698975724168,
+    "max_latency_ms": 304.5739829831291
+  },
+  "scenario": "long_range_duel (active run changed; both polling versions used the same bridge)",
+  "method": "25 live_state calls per version, 200 ms requested cadence; actual Docker status subprocesses"
+}

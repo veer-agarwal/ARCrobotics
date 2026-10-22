@@ -22,6 +22,9 @@ that launches ArcSim. No Docker-group membership or socket permission changes ar
 - Run **Jetson autonomy**: production cloud processing, occupancy mapping, Nav2
   and the MCU chassis adapter, with explicitly emulated Odin pose output.
   Send numeric goals or enable **Click map to navigate** in Practice controls.
+  Choose **Autonomy Practice** to omit optional camera, mission and wheel diagnostics,
+  or **Engineering validation** for the full runtime. Production navigation and
+  safety processing stay enabled in both; see the [runtime audit](docs/AUTONOMY_RUNTIME.md).
 - Build the optional attributed RMOSS shooter for manual physical projectiles and
   identified armor/body/wall contacts. Analytical `/aim/hit` remains a separate metric.
 - Select **Stable** pinned sources or **Local Development** for an existing Controls
