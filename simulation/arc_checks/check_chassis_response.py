@@ -10,6 +10,12 @@ in chassis: mcu, the simulated drivetrain's in chassis: direct. In mcu mode the
 adapter's command echo (/mcu/cmd_vel_echo) and health (/mcu/bridge_healthy) are
 checked too.
 
+The production adapter sends zero while its obstacle cloud is late (its safety
+gate, logged on /rosout). On a slow host that can land in a scored move, so a
+move that falls short while the gate closed is retried, up to MAX_RETRIES
+times, once the gate is open again. A move that falls short with the gate open
+fails at once.
+
     check_chassis_response.py --mode mcu|direct --max-linear 0.2 --max-angular 0.35
         --timeout 0.25 [--hold 2.0]
 """
@@ -22,8 +28,13 @@ import time
 import rclpy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import Log
 from rclpy.node import Node
 from std_msgs.msg import Bool
+
+ADAPTER = 'mcu_velocity_adapter'
+MAX_RETRIES = 2
+GATE_REOPEN_TIMEOUT_S = 5.0
 
 
 def limited(vx, vy, wz, max_linear, max_angular):
@@ -44,9 +55,28 @@ class Probe(Node):
         self.create_subscription(Twist, '/mcu/cmd_vel_echo', lambda m: self.echo.append(
             (self.now(), m.linear.x, m.linear.y, m.angular.z)), 50)
         self.create_subscription(Bool, '/mcu/bridge_healthy', lambda m: self.healthy.append(m.data), 10)
+        self.gate_events = []    # (monotonic receipt time, gate open) from the adapter's log lines
+        self.create_subscription(Log, '/rosout', self.on_log, 100)
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def on_log(self, m):
+        if m.name != ADAPTER and not m.name.endswith('.' + ADAPTER):
+            return
+        if 'safety gate is closed' in m.msg:
+            self.gate_events.append((time.monotonic(), False))
+        elif 'safety gate is open' in m.msg:
+            self.gate_events.append((time.monotonic(), True))
+
+    def gate_open(self):
+        return not self.gate_events or self.gate_events[-1][1]
+
+    def gate_closed_during(self, start, end):
+        """Was the adapter's safety gate closed at any time in [start, end] (monotonic)?"""
+        before = [is_open for t, is_open in self.gate_events if t < start]
+        return (bool(before) and not before[-1]) or any(
+            not is_open for t, is_open in self.gate_events if start <= t <= end)
 
     def on_odom(self, m):
         t = m.twist.twist
@@ -69,6 +99,26 @@ def mean_tail(samples, start, end, fraction=0.4):
     if not window:
         return None
     return tuple(sum(s[i] for s in window) / len(window) for i in (1, 2, 3))
+
+
+def score(node, name, command, want, start, end, mode):
+    """The report entry for one held move, judged on the last 40 % of the hold."""
+    got = mean_tail(node.odom, start, end)
+    if got is None:
+        return {'case': name, 'pass': False, 'error': 'no odometry in the window'}
+    lin_err = math.hypot(got[0] - want[0], got[1] - want[1])
+    yaw_err = abs(got[2] - want[2])
+    lin_tol = max(0.03, 0.15 * math.hypot(want[0], want[1]))
+    yaw_tol = max(0.05, 0.15 * abs(want[2]))
+    entry = {'case': name, 'pass': lin_err <= lin_tol and yaw_err <= yaw_tol, 'commanded': command,
+             'expected': want, 'achieved': [round(v, 4) for v in got],
+             'linear_error': round(lin_err, 4), 'yaw_rate_error': round(yaw_err, 4)}
+    if mode == 'mcu':
+        echo = mean_tail(node.echo, start, end)
+        entry['adapter_echo'] = None if echo is None else [round(v, 4) for v in echo]
+        if echo is None or math.dist(echo, want) > 0.01:
+            entry['pass'] = False
+    return entry
 
 
 def main():
@@ -101,35 +151,34 @@ def main():
         cases.append(('over_limit', (args.max_linear * 2.5, 0.0, args.max_angular * 2.5)))
     results, ok = [], True
     for name, command in cases:
-        node.spin_for(1.0, (0.0, 0.0, 0.0))                   # settle
-        start = node.now()
-        node.spin_for(args.hold, command)
-        end = node.now()
         want = limited(*command, args.max_linear, args.max_angular)
-        got = mean_tail(node.odom, start, end)
-        if got is None:
-            results.append({'case': name, 'pass': False, 'error': 'no odometry in the window'})
-            ok = False
-            continue
-        lin_err = math.hypot(got[0] - want[0], got[1] - want[1])
-        yaw_err = abs(got[2] - want[2])
-        lin_tol = max(0.03, 0.15 * math.hypot(want[0], want[1]))
-        yaw_tol = max(0.05, 0.15 * abs(want[2]))
-        passed = lin_err <= lin_tol and yaw_err <= yaw_tol
-        ok &= passed
-        entry = {'case': name, 'pass': passed, 'commanded': command, 'expected': want,
-                 'achieved': [round(v, 4) for v in got], 'linear_error': round(lin_err, 4),
-                 'yaw_rate_error': round(yaw_err, 4)}
-        if args.mode == 'mcu':
-            echo = mean_tail(node.echo, start, end)
-            entry['adapter_echo'] = None if echo is None else [round(v, 4) for v in echo]
-            if echo is None or math.dist(echo, want) > 0.01:
-                entry['pass'] = passed = False
-                ok = False
+        retries = 0
+        while True:
+            node.spin_for(1.0, (0.0, 0.0, 0.0))                   # settle
+            start, began = node.now(), time.monotonic()
+            node.spin_for(args.hold, command)
+            end = node.now()
+            entry = score(node, name, command, want, start, end, args.mode)
+            if entry['pass'] or retries == MAX_RETRIES:
+                break
+            node.spin_for(0.2, (0.0, 0.0, 0.0))                   # a late gate log line
+            if not node.gate_closed_during(began, time.monotonic()):
+                break
+            retries += 1
+            print(f'RETRY {name:<11} the MCU safety gate closed during the move; '
+                  f'retry {retries} of {MAX_RETRIES} once it is open', flush=True)
+            deadline = time.monotonic() + GATE_REOPEN_TIMEOUT_S
+            while not node.gate_open() and time.monotonic() < deadline:
+                node.spin_for(0.1, (0.0, 0.0, 0.0))
+        entry['retries'] = retries
+        ok &= entry['pass']
         results.append(entry)
-        print(f"{'PASS' if passed else 'FAIL'}  {name:<11} commanded {command} expected "
-              f"({want[0]:+.3f}, {want[1]:+.3f}, {want[2]:+.3f}) achieved "
-              f"({got[0]:+.3f}, {got[1]:+.3f}, {got[2]:+.3f})", flush=True)
+        if 'achieved' in entry:
+            got = entry['achieved']
+            print(f"{'PASS' if entry['pass'] else 'FAIL'}  {name:<11} commanded {command} expected "
+                  f"({want[0]:+.3f}, {want[1]:+.3f}, {want[2]:+.3f}) achieved "
+                  f"({got[0]:+.3f}, {got[1]:+.3f}, {got[2]:+.3f})"
+                  + (f', retries {retries}' if retries else ''), flush=True)
     # stop
     node.spin_for(args.hold, (lin, 0.0, 0.0))
     start = node.now()
@@ -158,9 +207,11 @@ def main():
         health = bool(node.healthy) and all(node.healthy[-5:])
         print(f"{'PASS' if health else 'FAIL'}  adapter     /mcu/bridge_healthy {node.healthy[-5:]}")
         ok &= health
+    retries = sum(r.get('retries', 0) for r in results)
+    print(f'INFO  retries     {retries} move(s) repeated after the MCU safety gate closed', flush=True)
     print('PARITY_JSON ' + json.dumps({'chassis_response': {
         'pass': ok, 'mode': args.mode, 'limits': [args.max_linear, args.max_angular],
-        'adapter_healthy': health, 'cases': results}}))
+        'adapter_healthy': health, 'retries': retries, 'cases': results}}))
     node.destroy_node()
     rclpy.try_shutdown()
     return 0 if ok else 1
