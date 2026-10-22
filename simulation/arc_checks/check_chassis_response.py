@@ -51,6 +51,7 @@ class Probe(Node):
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.odom, self.echo, self.healthy = [], [], []
+        self.position = None
         self.create_subscription(Odometry, '/robot/odometry', self.on_odom, 50)
         self.create_subscription(Twist, '/mcu/cmd_vel_echo', lambda m: self.echo.append(
             (self.now(), m.linear.x, m.linear.y, m.angular.z)), 50)
@@ -81,6 +82,18 @@ class Probe(Node):
     def on_odom(self, m):
         t = m.twist.twist
         self.odom.append((self.now(), t.linear.x, t.linear.y, t.angular.z))
+        self.position = (m.pose.pose.position.x, m.pose.pose.position.y)
+
+    def drive_distance(self, distance, speed, timeout=10.0):
+        """Drive straight (body x, backwards for a negative distance) until the odometry has
+        moved |distance| m or the timeout passes, then settle. Returns the distance moved."""
+        start = self.position
+        command = (math.copysign(speed, distance), 0.0, 0.0)
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and math.dist(self.position, start) < abs(distance):
+            self.spin_for(0.05, command)
+        self.spin_for(1.0, (0.0, 0.0, 0.0))
+        return math.dist(self.position, start)
 
     def spin_for(self, seconds, command=None, rate=20.0):
         end = time.monotonic() + seconds
@@ -129,6 +142,8 @@ def main():
     parser.add_argument('--max-angular', type=float, required=True)
     parser.add_argument('--timeout', type=float, required=True)
     parser.add_argument('--hold', type=float, default=2.0)
+    parser.add_argument('--clearance', type=float, default=0.3,
+                        help='m to drive forward before the moves and back after them (0: none)')
     args, _ = parser.parse_known_args()
     rclpy.init()
     node = Probe()
@@ -149,6 +164,12 @@ def main():
     if args.mode == 'mcu':
         # Only where the limit is the robot's (the production adapter's): 2.5 x 0.2 m/s is still slow.
         cases.append(('over_limit', (args.max_linear * 2.5, 0.0, args.max_angular * 2.5)))
+    # hardware_parity_smoke spawns the Sentry 0.37 m in front of an arena wall, inside the
+    # footprint a turn in place sweeps; a few centimetres of drift from the moves before put
+    # turn_left into it. Start the moves further forward, and come back afterwards.
+    cleared = node.drive_distance(args.clearance, lin) if args.clearance > 0 else 0.0
+    if cleared:
+        print(f'INFO  clearance {cleared:.2f} m forward before the moves', flush=True)
     results, ok = [], True
     for name, command in cases:
         want = limited(*command, args.max_linear, args.max_angular)
@@ -202,6 +223,9 @@ def main():
     print(f"{'PASS' if to_ok else 'FAIL'}  timeout     commands stopped; robot still after "
           f"{'never' if stopped_at is None else round(stopped_at - silent_from, 2)} s "
           f"(path timeout {args.timeout} s)")
+    if cleared:
+        back = node.drive_distance(-cleared, lin)
+        print(f'INFO  clearance {back:.2f} m back after the moves', flush=True)
     health = None
     if args.mode == 'mcu':
         health = bool(node.healthy) and all(node.healthy[-5:])
