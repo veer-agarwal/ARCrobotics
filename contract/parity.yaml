@@ -1,0 +1,223 @@
+# Real Sentry against ArcSim, interface by interface: the ONE place the parity
+# matrix lives. docs/PARITY.md explains it; `./arc parity` reports it, combining
+# each row's static status with the live check named in `check` (if any). The
+# report never shows a better status than the row's static `status`.
+#
+# status (static, what the code can achieve today)
+#   MATCHED  same interface, and the production side is the real code
+#   PARTIAL  same interface, but rates, layout or dynamics are approximate
+#   WRONG    an interface exists, but it differs in a way production code notices
+#   MISSING  not provided
+#   SIM_ONLY exists only in simulation; no real counterpart to match
+# evidence: where the real side was read (production repos, read-only, at the pins).
+schema: arc-parity/1
+
+interfaces:
+  - id: chassis_command
+    name: Chassis command interface
+    group: Controls
+    interface: /cmd_vel (geometry_msgs/Twist, body frame base_footprint)
+    real: >-
+      Nav2 -> Collision Monitor -> /cmd_vel -> production mcu_velocity_adapter.py
+      (0.20 m/s, 0.35 rad/s, zero after 0.25 s, fails closed without a fresh
+      obstacle cloud) -> A5 velocity + A3 authority frames at 20 Hz on the MCU
+      radar PTY -> MCU firmware -> motors
+    sim:
+      direct: >-
+        /cmd_vel -> swerve_controller.py (3.0 m/s, 6 rad/s, 0.5 s timeout): the
+        production adapter is skipped
+      mcu: >-
+        /cmd_vel -> the UNCHANGED production mcu_velocity_adapter.py ->
+        ArcSim virtual MCU on a PTY (decodes the same A5/A3 frames, echoes A6)
+        -> swerve_controller.py (motor layer) -> Gazebo
+    status_by_mode: {direct: WRONG, mcu: PARTIAL}
+    differences:
+      - "mcu mode: the adapter's safety cloud is /odin1/cloud_raw, not the filtered /odin1/cloud_obstacles_host_time (no production cloud filter runs in simulation yet)"
+      - "MCU firmware dynamics (accelerations, steering, true limits) are not in these repositories; the virtual MCU uses the simulator's swerve model"
+      - "direct mode: limits and timeout differ from the adapter's"
+    check: chassis_response
+    evidence: controls_odin1_nav ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py, mcu_velocity_protocol.py; docs/decisions/0028
+  - id: chassis_state
+    name: Chassis state / command echo
+    group: Controls
+    interface: /mcu/cmd_vel_echo (Twist), /mcu/bridge_healthy (Bool)
+    real: the production adapter, from MCU A6 echo frames
+    sim:
+      direct: not produced (/swerve/state is simulator-private)
+      mcu: the production adapter, from the virtual MCU's A6 echo frames
+    status_by_mode: {direct: MISSING, mcu: MATCHED}
+    differences:
+      - "wheel and module states are not on ROS on the real robot either"
+    check: chassis_response
+    evidence: mcu_velocity_adapter.py
+  - id: joint_states
+    name: Joint states
+    group: Controls
+    interface: /joint_states (sensor_msgs/JointState)
+    real: none (no URDF joints are published on the real robot)
+    sim: Gazebo joint state publisher
+    status: SIM_ONLY
+    evidence: controls_odin1_nav docs/bringup/ODIN1.md, "Verified ROS interface"
+  - id: lidar
+    name: Odin1 LiDAR
+    group: LiDAR
+    interface: /odin1/cloud_raw (sensor_msgs/PointCloud2), frame lidar
+    real: Odin1 driver, 4 to 10 Hz
+    sim: Gazebo GPU lidar, 15 Hz, 240 x 180 rays, 120 x 90 deg, 0.2-30 m, FLOAT32 x/y/z
+    status: PARTIAL
+    differences:
+      - "rate: 15 Hz in simulation, 4 to 10 Hz measured on the robot"
+      - "the driver's PointCloud2 field layout is not recorded in these repositories; simulation publishes x/y/z float32"
+      - "no noise, dropped scans or latency unless injected (faults)"
+    check: sensors
+    evidence: controls_odin1_nav docs/bringup/ODIN1.md; contract/interfaces.yaml
+  - id: imu
+    name: IMU
+    group: IMU
+    interface: /odin1/imu (sensor_msgs/Imu), frame imu
+    real: Odin1 driver, 400 Hz
+    sim: Gazebo IMU, 200 Hz, typical MEMS noise (not measured)
+    status: PARTIAL
+    differences:
+      - "rate: 200 Hz in simulation, 400 Hz on the robot"
+      - "noise model not fitted to the real sensor"
+    check: sensors
+    evidence: controls_odin1_nav docs/bringup/ODIN1.md
+  - id: odin_odometry
+    name: Odin1 odometry
+    group: Localization
+    interface: /odin1/odometry (10 Hz), /odin1/odometry_highfreq (400 Hz), odom -> imu
+    real: Odin1 on-device SLAM through the driver
+    sim: not produced
+    status: MISSING
+    differences:
+      - "the SLAM runs on the Odin1 device; simulation can only emulate its output"
+    evidence: docs/bringup/ODIN1.md; planar_robot_frame.py (input_topic)
+  - id: robot_odometry
+    name: Robot odometry
+    group: Localization
+    interface: /robot/odometry (nav_msgs/Odometry), odom -> base_footprint
+    real: production planar_robot_frame.py, yaw-only, odom = SLAM start
+    sim: Gazebo ground truth, 3-D world pose, odom = arena frame
+    status: WRONG
+    differences:
+      - "truth, not an estimate; Nav2 would consume truth"
+      - "3-D (rolls and pitches on ramps) instead of yaw-only"
+      - "odom origin is the arena origin, not the start pose"
+    evidence: planar_robot_frame.py; contract/interfaces.yaml
+  - id: map_odom
+    name: Map localization
+    group: Localization
+    interface: TF map -> odom
+    real: Odin relocalization against a saved map
+    sim: none
+    status: MISSING
+    evidence: docs/bringup/ODIN1.md, relocalization
+  - id: tf
+    name: TF tree
+    group: Localization
+    interface: /tf, /tf_static
+    real: odom -> imu -> lidar (driver), imu -> turret_link (static) and odom -> base_footprint (planar_robot_frame)
+    sim: odom -> base_footprint (truth) -> turret_link -> odin1_link -> imu / lidar (robot description)
+    status: WRONG
+    differences:
+      - "imu and turret_link have different parents; production localization cannot run until the simulated tree is restructured (docs/PARITY.md, localization design)"
+    evidence: planar_robot_frame.py (publish_mount_transform, odometry_received)
+  - id: clock
+    name: Simulation time
+    group: Localization
+    interface: /clock
+    real: none (wall time)
+    sim: Gazebo /clock; every simulator node uses use_sim_time
+    status: SIM_ONLY
+    differences:
+      - "production Nav2 and planner configs hard-code use_sim_time: false (19 places): they cannot run in simulation unchanged"
+    evidence: controls_odin1_nav config/nav2_params.yaml, planner_params.yaml
+  - id: camera
+    name: Camera
+    group: Camera
+    interface: camera image for the detector
+    real: Basler a2A1920 1920 x 1200 Bayer, captured inside the detector process (CameraBackend), no ROS image topic
+    sim: operator camera /camera/image 640 x 480 at 30 Hz on pitch_link (scenario sensors.operator_camera)
+    status: MISSING
+    differences:
+      - "the production detector cannot read a ROS image (needs CV_Detection MR CV-1)"
+      - "resolution, sensor and lens differ; the real calibration is not in the repositories"
+    check: sensors
+    evidence: CV_Detection yolo_cpp/include/yolo_cpp/camera_backend.hpp
+  - id: camera_info
+    name: Camera info
+    group: Camera
+    interface: /camera/camera_info (sensor_msgs/CameraInfo)
+    real: none on ROS; the solver uses configured FOV parameters
+    sim: Gazebo camera info, fx = fy = 467.7 for 640 x 480 over 1.2 rad, no distortion
+    status: SIM_ONLY
+    check: sensors
+    evidence: contract/interfaces.yaml, operator_camera
+  - id: detector
+    name: Production detector
+    group: Detector
+    interface: detector/armors (cv_auto_aim_interfaces/Armors)
+    real: CV_Detection YOLO (TensorRT 8) + PnP on Basler frames
+    sim: ideal detector computed from truth (stack.detector ground_truth)
+    status: MISSING
+    differences:
+      - "detector: real needs CV-1 (ROS image backend), CV-2 or CV-3 (inference on the x86 simulator image) and a model choice"
+    evidence: CV_Detection camera_backend.hpp, detector_backend.cpp (setBindingDimensions, enqueueV2)
+  - id: aim_solution
+    name: Autoaim command
+    group: Autoaim
+    interface: aim_solution (cv_auto_aim_interfaces/AimSolution), frame gimbal_inertial
+    real: CV aim_solver_node -> stm32_serial_bridge
+    sim: production solver -> production stm32_serial_bridge -> SP/ST PTY -> virtual Type C in gimbal_transport serial; direct ROS baseline otherwise
+    status: MATCHED
+    check: gimbal
+    evidence: stm32_serial_bridge_node.cpp handle_solution
+  - id: gimbal_attitude
+    name: Gimbal interface
+    group: Gimbal
+    interface: gimbal/attitude (cv_auto_aim_interfaces/GimbalAttitude), frame gimbal_inertial
+    real: stm32_serial_bridge from the Type C board, stamped receive time - attitude_receive_delay_s, source_timestamped false
+    sim: serial mode returns Gazebo-measured SP feedback through production stm32_serial_bridge; ROS baseline publishes TF-derived attitude directly
+    status: PARTIAL
+    differences:
+      - "the gimbal plant (first order, tau 0.035 s) is not fitted to a logged real run"
+      - "serial mode supplies SP attitude only; ST robot_id/referee status are not emulated; ROS baseline bypasses the production serial bridge"
+    check: gimbal
+    evidence: stm32_serial_bridge_node.cpp; typec_gimbal_emulator.py
+  - id: referee
+    name: Referee
+    group: Referee
+    interface: /game_status, /robot_status, /all_robot_hp
+    real: fixed-value fake referee (the real referee transport is not built, ADR 0021)
+    sim: dashboard placeholder state; the fake referee is not started
+    status: PARTIAL
+    evidence: controls_odin1_nav ultraviolet_referee_sim/fake_referee.py
+  - id: mission
+    name: Mission manager
+    group: Referee
+    interface: /mission/state
+    real: production mission_manager
+    sim: not run
+    status: MISSING
+    evidence: ultraviolet_mission_manager
+  - id: nav2
+    name: Nav2
+    group: Nav2
+    interface: navigate_to_pose -> /cmd_vel
+    real: production Nav2 with Odin localization, cloud filters, Collision Monitor
+    sim: not run
+    status: MISSING
+    differences:
+      - "needs CTRL-1 (use_sim_time and topic names) and production-shaped localization"
+    evidence: odin1_navigation.launch.py
+  - id: operator_input
+    name: Operator controller
+    group: Controls
+    interface: operator driving
+    real: DT7 remote to the MCU firmware directly; no ROS path
+    sim: keyboard -> /cmd_vel (ArcSim controller)
+    status: PARTIAL
+    differences:
+      - "the real operator path bypasses ROS, so there is no production mapping to reuse; a gamepad needs the mapping from the firmware team and the joy package in the image"
+    evidence: controls_odin1_nav (no joy/teleop package)

@@ -1,0 +1,921 @@
+"""`./arc` with no command: the ArcSim dashboard.
+
+A small local web server and one page (launcher.html). The page lists the
+scenarios in scenarios/, starts, stops and checks them, shows status and
+metrics, and opens Gazebo or RViz on request. It never launches anything
+itself. Every action runs the same `./arc` commands developers and CI use, as
+child processes, so launch behaviour exists once:
+
+    Start         ./arc up <scenario> --detach [--headless]   (Visual / Interactive, or
+                  Headless / Testing: chosen in the page, never part of a scenario)
+    Stop          ./arc down
+    Run Checks    ./arc check --live-only <active scenario>
+    Open Gazebo   ./arc view gazebo        Open RViz   ./arc view rviz
+    Reset         ./arc reset target|robots|scenario  (Reset Metrics: this page's counters)
+    Recording     ./arc record start|stop, ./arc mark TEXT
+    Runs          arc_sim.runsummary (the same as ./arc runs)
+    Live view     the dashboard bridge in the container (simulation/arc_dashboard), proxied
+                  here as /api/live/state and /api/live/camera.jpg; the static scene
+                  (/api/scene) comes from the arena files on this machine
+    Game state    arc_sim.match: a placeholder state machine, rules/arc2026.yaml
+    Parity        ./arc parity [--drive] (arc_sim/parity.py), saved with the run
+    Controller    browser WASD/gamepad through the ROS bridge, or ./arc control in this terminal
+
+Metrics come from arc_sim.metrics (the run's aim CSV and node summary lines),
+the key reference from the controller's own source. No Foxglove, no account,
+no network: the page and its files are served from this repository.
+
+The page reads status from the same code as `./arc status --json` and from the
+run record those commands write. Scenarios come from the YAML files through
+arc_sim.scenario, so the page holds no copy of them.
+
+Lifetime: Ctrl+C here, SIGTERM or SIGHUP (the terminal closed) stops the
+controller, interrupts a start in progress, and stops any simulation this
+launcher started. Closing the browser tab changes nothing.
+
+Safety: the server listens on 127.0.0.1 only. Every API request must carry the
+random token from the address ./arc opened (header X-Arc-Token), and a local
+Host header, so no other web page or local process can drive it.
+"""
+import http.server
+import json
+import os
+import secrets
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+
+from . import cli, docker, match, metrics, paths, runs, runsummary, scenario as scenario_mod
+from .backends import get as get_backend
+
+ARC = os.path.join(paths.REPO_ROOT, 'arc')
+WEB_DIR = os.path.dirname(os.path.abspath(__file__))
+PAGE = os.path.join(WEB_DIR, 'launcher.html')
+LOG_LIMIT = 4000
+# Overridable so tests can substitute a stand-in, like docker.DOCKER.
+XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN', 'xdg-open')
+TIMELINE_POINTS = 600
+
+
+def _string_constant(path, name):
+    import ast
+    with open(path, encoding='utf-8') as handle:
+        for node in ast.parse(handle.read()).body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return ast.literal_eval(node.value)
+    return None
+
+
+def scene(world_name='arc_2026_3v3'):
+    """The tactical map's static content, from the files Gazebo itself loads:
+    the arena's structural boxes (arc_arena.sdf through field_geometry), the
+    named spawns and the capture point (scenarios/worlds.yaml), the Sentry's
+    footprint (sentry_dims.xacro) and the opponent's (robot_model.py)."""
+    from .sources import field_geometry, sentry_dims
+    world = scenario_mod.worlds()[world_name]
+    if world_name == 'test_arena':
+        import math
+        import xml.etree.ElementTree as ET
+        source = os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'worlds', 'test_arena.sdf')
+        geometry = []
+        def pose(element):
+            return [float(v) for v in element.findtext('pose', '0 0 0 0 0 0').split()]
+        for model in ET.parse(source).getroot().findall('./world/model'):
+            m = pose(model)
+            for link in model.findall('link'):
+                l = pose(link)
+                for c in link.findall('collision'):
+                    p = pose(c)
+                    size = c.findtext('geometry/box/size')
+                    cylinder = c.find('geometry/cylinder')
+                    if size:
+                        dims = tuple(map(float, size.split()))
+                    elif cylinder is not None:
+                        diameter = 2 * float(cylinder.findtext('radius'))
+                        dims = (diameter, diameter, float(cylinder.findtext('length')))
+                    else:
+                        continue  # floor plane has no top-down obstacle footprint
+                    x, y = l[0] + p[0], l[1] + p[1]
+                    geometry.append(field_geometry.Box(model.get('name') + '/' + c.get('name'),
+                        (m[0] + math.cos(m[5])*x - math.sin(m[5])*y,
+                         m[1] + math.sin(m[5])*x + math.cos(m[5])*y, m[2]+l[2]+p[2]),
+                        (m[3]+l[3]+p[3], m[4]+l[4]+p[4], m[5]+l[5]+p[5]), dims))
+    else:
+        geometry = field_geometry.structural_boxes()
+    boxes = []
+    for b in geometry:
+        if b.name == 'floor':
+            continue
+        length = b.size[0] * abs(__import__('math').cos(b.rpy[1])) if b.is_rotated else b.size[0]
+        boxes.append({'name': b.name, 'x': b.pos[0], 'y': b.pos[1], 'top': b.pos[2] + b.size[2] / 2,
+                      'length': round(length, 4), 'width': b.size[1], 'yaw': b.rpy[2],
+                      'kind': 'ramp' if b.name.startswith('ramp') else
+                              'perimeter' if b.name.startswith('perim') else 'obstacle'})
+    dims = sentry_dims.load()
+    robot_model = os.path.join(paths.SIMULATION_DIR, 'sentry_autoaim_sim', 'sentry_autoaim_sim',
+                               'robot_model.py')
+    opponent_box = _string_constant(robot_model, 'COLLISION_BOX')
+    return {
+        'frame': world['gazebo_world'] + '.sdf world frame, metres',
+        'boxes': boxes,
+        'zones': [{'name': name, 'x': p['x'], 'y': p['y'], 'yaw': p['yaw']}
+                  for name, p in world['spawns'].items()],
+        'robots': {'sentry': {'length': dims['armor_len'], 'width': dims['armor_wid']},
+                   'opponent_4plate': {'length': opponent_box[0], 'width': opponent_box[1],
+                                       'plate_width': 0.135}},
+    }
+# Which readiness gates (arc_sim/backends/gazebo.py gates()) each status light stands for.
+LIGHTS = {'sensors': ('clock', 'odometry', 'lidar'), 'cv': ('detections', 'aim_solution'),
+          'autoaim': ('gimbal',)}
+
+
+def _say(text=''):
+    """Print to the terminal; never fail when it has gone away (SIGHUP)."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass
+
+
+def list_scenarios():
+    """Every scenario file in scenarios/, read through arc_sim.scenario."""
+    out = []
+    for name in sorted(os.listdir(paths.SCENARIOS_DIR)):
+        if not name.endswith('.yaml') or name == 'worlds.yaml':
+            continue
+        path = os.path.join(paths.SCENARIOS_DIR, name)
+        item = {'file': name, 'name': name[:-5], 'title': name[:-5], 'description': '',
+                'category': None, 'runnable': False, 'problems': []}
+        try:
+            loaded = scenario_mod.load(path)
+            problems = get_backend(loaded['backend']).capability_errors(loaded)
+            item.update(name=loaded['name'], title=loaded['title'],
+                        target_visibility=loaded['run']['target_visibility'],
+                        description=loaded.get('description', ''),
+                        category=loaded['category'], runnable=not problems, problems=problems,
+                        robots=[{'id': r['id'], 'type': r['type']} for r in loaded['robots']])
+        except scenario_mod.ScenarioError as error:
+            item['problems'] = error.problems
+        out.append(item)
+    # Practice first, then engineering tests; broken files last.
+    order = {'practice': 0, 'test': 1, None: 2}
+    return sorted(out, key=lambda i: (order[i['category']], i['title'].lower()))
+
+
+class Job:
+    """One ./arc child process. Own process group, same session: Ctrl+C in the
+    terminal does not reach it directly, but a cached sudo login still does."""
+
+    def __init__(self, kind, argv, log):
+        self.kind, self.argv, self.log = kind, argv, log
+        self.rc = None
+        self.error = None
+        self.started = time.time()
+        self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                        preexec_fn=os.setpgrp)
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            line = line.rstrip('\n')
+            self.log(line)
+            if line.startswith('ERROR:') and self.error is None:
+                self.error = line[len('ERROR:'):].strip()
+            elif self.error and line.startswith('  ') and len(self.error) < 2000:
+                self.error += '\n' + line.strip()
+        self.rc = self.process.wait()
+
+    def running(self):
+        return self.rc is None
+
+    def interrupt(self, wait=90):
+        """Ctrl+C for this job only: ./arc stops whatever it was starting."""
+        if self.process.poll() is None:
+            try:
+                os.killpg(self.process.pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            try:
+                self.process.wait(timeout=wait)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGKILL)
+        self.thread.join(timeout=5)
+
+    def summary(self):
+        return {'kind': self.kind, 'running': self.running(), 'rc': self.rc,
+                'error': self.error, 'started': self.started}
+
+
+class Launcher:
+    def __init__(self):
+        self.token = secrets.token_urlsafe(18)
+        self.lock = threading.Lock()
+        self.log_lines = []
+        self.log_base = 0          # index of log_lines[0] in the whole log
+        self.job = None
+        self.last_start = None     # the most recent Start job, for its error
+        self.owned_runs = set()    # run ids this launcher started
+        self.controller = None     # the ./arc control process, while it runs
+        self.want_controller = threading.Event()
+        self.shutting_down = False
+        self.interactive = sys.stdin.isatty()
+        self.metrics = metrics.RunMetrics()
+        self._views = (0.0, None, {})     # (when, run id, {gazebo, rviz})
+
+    # ---- log ------------------------------------------------------------
+    def log(self, line):
+        with self.lock:
+            self.log_lines.append(line)
+            if len(self.log_lines) > LOG_LIMIT:
+                drop = len(self.log_lines) - LOG_LIMIT
+                del self.log_lines[:drop]
+                self.log_base += drop
+
+    def log_since(self, index):
+        with self.lock:
+            start = max(index - self.log_base, 0)
+            return self.log_base + len(self.log_lines), self.log_lines[start:]
+
+    # ---- actions --------------------------------------------------------
+    def _busy(self):
+        return self.job is not None and self.job.running()
+
+    def _run_job(self, kind, argv, after=None):
+        if self._busy():
+            raise ActionError(f'{self.job.kind} is still running; wait for it to finish')
+        shown = [os.path.relpath(a, paths.REPO_ROOT) if a.startswith(paths.REPO_ROOT) else a
+                 for a in argv[1:]]
+        self.log('$ ./arc ' + ' '.join(shown))
+        job = Job(kind, argv, self.log)
+        self.job = job
+        if after:
+            threading.Thread(target=self._after, args=(job, after), daemon=True).start()
+        return job
+
+    def _after(self, job, callback):
+        job.thread.join()
+        while job.rc is None:
+            time.sleep(0.05)
+        callback(job)
+
+    def start(self, file, view='visual', source_mode='stable', controls_checkout='', demo=False, verify=False):
+        known = {s['file']: s for s in list_scenarios()}
+        if file not in known:
+            raise ActionError(f'unknown scenario {file!r}')
+        if not known[file]['runnable']:
+            raise ActionError(f'{file} cannot run yet: ' + '; '.join(known[file]['problems']))
+        run = cli.status_data(deps=False)['run']
+        if run and run['state'] in ('starting', 'ready'):
+            raise ActionError(f'a simulation is already running ({run["id"]}); stop it first')
+        if view not in ('visual', 'headless'):
+            raise ActionError(f'view must be visual or headless, not {view!r}')
+        if source_mode not in ('stable', 'local'):
+            raise ActionError('Choose Stable or Local Development')
+        if verify and (source_mode != 'local' or file != 'jetson_autonomy.yaml'):
+            raise ActionError('Local verification requires Local Development and the Jetson autonomy scenario')
+        argv = [ARC, 'up', os.path.join(paths.SCENARIOS_DIR, file), '--detach', '--source-mode', source_mode]
+        if source_mode == 'local':
+            if not isinstance(controls_checkout, str) or not os.path.isabs(os.path.expanduser(controls_checkout)):
+                raise ActionError('Choose an absolute Controls checkout path')
+            argv += ['--controls-checkout', controls_checkout]
+            if demo:
+                argv += ['--dev-max-linear-speed', '0.1']
+            if verify:
+                argv += ['--verify-controls']
+        if view == 'headless':
+            argv.append('--headless')
+        self.last_start = self._run_job('start', argv, self._started(runs.current(), 'up'))
+
+    def _started(self, before, verb):
+        """Callback for a job that starts a world: remember the run as ours,
+        then hand the terminal to the controller."""
+        def done(job):
+            now = runs.current()
+            if now and now != before:
+                self.owned_runs.add(os.path.basename(now))
+                self.metrics = metrics.RunMetrics()
+            if job.rc == 0:
+                state = runs.read(now) or {}
+                loaded, backend = cli._load_scenario(state['scenario'])
+                if state.get('state') == 'ready' and not backend.sentry(loaded)['stack']['nav']:
+                    self.want_controller.set()
+            elif job.error is None:
+                job.error = f'./arc {verb} exited with code {job.rc}; see the log below'
+        return done
+
+    def _quick(self, argv, timeout=90):
+        """A short ./arc command beside any job: its output goes to the log, its
+        ERROR line becomes the page's error."""
+        self.log('$ ./arc ' + ' '.join(argv))
+        try:
+            result = subprocess.run([ARC] + argv, stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=timeout, preexec_fn=os.setpgrp)
+        except subprocess.TimeoutExpired:
+            raise ActionError(f'./arc {" ".join(argv)} did not finish within {timeout} s')
+        for line in (result.stdout + result.stderr).splitlines():
+            self.log(line)
+        if result.returncode != 0:
+            errors = [l[len('ERROR:'):].strip() for l in result.stdout.splitlines()
+                      if l.startswith('ERROR:')]
+            raise ActionError(errors[0] if errors else f'./arc {argv[0]} failed')
+        lines = result.stdout.strip().splitlines()
+        return lines[-1] if lines else 'done'
+
+    def reset(self, what):
+        """Reset Scenario restarts the world (stop, then start the same scenario
+        fresh); Reset Target and Reset Robots act on the running world; Reset
+        Metrics restarts this page's counters. Never a Gazebo world reset."""
+        if what == 'metrics':
+            self.metrics.reset()
+            run = cli.status_data(deps=False)['run']
+            if run:
+                runsummary.add_bookmark(run['dir'], 'metrics reset')
+            self.log('Metrics reset: aim figures count from now.')
+            return 'metrics reset'
+        if what not in ('target', 'robots', 'scenario'):
+            raise ActionError(f'unknown reset {what!r}')
+        if self._busy():
+            raise ActionError(f'{self.job.kind} is still running; wait for it to finish')
+        run = cli.status_data(deps=False)['run']
+        if not run or run['state'] != 'ready':
+            raise ActionError('nothing to reset: no simulation is ready')
+        if what != 'scenario':
+            return self._quick(['reset', what])
+        self.stop_controller()
+        self.last_start = self._run_job('reset', [ARC, 'reset', 'scenario'],
+                                        self._started(runs.current(), 'reset scenario'))
+        return 'restarting'
+
+    def record(self, action, with_cloud=False):
+        if action not in ('start', 'stop'):
+            raise ActionError(f'unknown record action {action!r}')
+        argv = ['record', action] + (['--with-cloud'] if with_cloud and action == 'start' else [])
+        return self._quick(argv, timeout=60)
+
+    def bookmark(self, text):
+        text = ' '.join(str(text).split())[:200]
+        if not text:
+            raise ActionError('a bookmark needs some text')
+        return self._quick(['mark', text])
+
+    # ---- runs -----------------------------------------------------------
+    def _run_dir(self, run):
+        names = {item['run'] for item in runsummary.list_runs(500)}
+        if run in (None, '', 'last'):
+            listed = runsummary.list_runs(1)
+            if not listed:
+                raise ActionError('no runs yet')
+            run = listed[0]['run']
+        if run not in names:
+            raise ActionError(f'unknown run {run!r}')
+        return os.path.join(paths.RUNS_DIR, run)
+
+    def run_detail(self, run):
+        """A saved run: its summary, its aim error over time (the CSV, thinned)
+        and the end of its log. The "replay" this pass offers."""
+        run_dir = self._run_dir(run)
+        summary = runsummary.summarize(run_dir)
+        rows = []
+        import glob
+        files = sorted(glob.glob(os.path.join(run_dir, 'autoaim', 'run_*.csv')),
+                       key=os.path.getmtime)
+        if files:
+            rows = runsummary._aim_rows(files[-1])
+        step = max(1, len(rows) // TIMELINE_POINTS)
+        summary['timeline'] = [[round(t, 3), round(e, 4), h] for t, e, h in rows[::step]]
+        summary['log_tail'] = metrics._tail_lines(os.path.join(run_dir, 'backend.log'),
+                                                  64 * 1024)[-200:]
+        return summary
+
+    def open_folder(self, run):
+        run_dir = self._run_dir(run)
+        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+            raise ActionError(f'no desktop display here; the folder is {run_dir}')
+        try:
+            subprocess.Popen([XDG_OPEN, run_dir], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as error:
+            raise ActionError(f'could not open {run_dir}: {error}')
+        return run_dir
+
+    def stop(self):
+        if self._busy() and self.job.kind in ('start', 'reset'):
+            self.log('Interrupting the start ...')
+            self.job.interrupt()
+        self.stop_controller()
+        self._run_job('stop', [ARC, 'down'])
+
+    def check(self):
+        run = cli.status_data(deps=False)['run']
+        if not run or run['state'] != 'ready':
+            raise ActionError('start a simulation first; checks run against the running world')
+        self._run_job('check', [ARC, 'check', '--live-only', run['scenario']])
+
+    def open_view(self, which):
+        """./arc view gazebo|rviz: a short command, so it runs beside any job."""
+        if which not in ('gazebo', 'rviz'):
+            raise ActionError(f'unknown view {which!r}')
+        result = self._quick(['view', which])
+        self._views = (0.0, None, {})
+        return result
+
+    # ---- live view and game state ------------------------------------------
+    def _bridge(self, path, timeout=1.0, body=None):
+        """(status, body, content type) from the dashboard bridge, or a reason."""
+        import urllib.error
+        import urllib.request
+        from .backends import gazebo
+        run = cli.status_data(deps=False)['run']
+        if not run or run['state'] != 'ready':
+            return None, 'no simulation is running'
+        bridge = (runs.read(run['dir']) or {}).get('bridge') or {}
+        if not bridge.get('ok'):
+            return None, ('the dashboard bridge is not running in this run'
+                          + (f': {bridge["error"]}' if bridge.get('error') else
+                             ' (started with --no-bridge, or before the bridge existed)'))
+        try:
+            request = urllib.request.Request(f'http://127.0.0.1:{gazebo.BRIDGE_PORT}{path}',
+                data=None if body is None else json.dumps(body).encode(),
+                headers={} if body is None else {'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return (response.status, response.read(),
+                        response.headers.get('Content-Type', 'application/json')), None
+        except urllib.error.HTTPError as error:
+            return (error.code, error.read(), 'application/json'), None
+        except OSError as error:
+            return None, f'the dashboard bridge does not answer: {error}'
+
+    def operator_action(self, body):
+        kind = body.get('kind')
+        if kind == 'keyboard':
+            self._bridge('/control', body=dict(body, release=True))
+            self.want_controller.set()
+            return {'ok': True}
+        if kind in ('gamepad', 'browser_keyboard'):
+            self.want_controller.clear()
+            self.stop_controller()
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal'):
+            raise ActionError('Unknown operator action')
+        result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire' else '/control',
+            body=dict(body, release=True) if kind == 'release' else body)
+        if result is None:
+            raise ActionError(reason)
+        data = json.loads(result[1])
+        if result[0] != 200:
+            raise ActionError(data.get('error', 'Control request failed'))
+        return data
+
+    def live_state(self):
+        result, reason = self._bridge('/state')
+        if result is None or result[0] != 200:
+            return {'available': False, 'reason': reason or f'bridge answered {result[0]}'}
+        data = json.loads(result[1])
+        data['available'] = True
+        return data
+
+    def live_camera(self):
+        result, reason = self._bridge('/camera.jpg', timeout=2.0)
+        if result is None:
+            raise ActionError(reason)
+        if result[0] != 200:
+            raise ActionError('no camera frame yet')
+        return result[1]
+
+    def _match_run(self, need_active=True):
+        run = cli.status_data(deps=False)['run']
+        if need_active and (not run or run['state'] not in ('starting', 'ready')):
+            raise ActionError('start a simulation first: the game state belongs to a run')
+        return run
+
+    def match_status(self):
+        run = cli.status_data(deps=False)['run']
+        loaded = None
+        if run and run.get('scenario') and os.path.isfile(run['scenario']):
+            loaded = scenario_mod.load(run['scenario'])
+        active = bool(run and run['state'] in ('starting', 'ready'))
+        return dict(match.status(run['dir'] if active else None, loaded if active else None),
+                    active=active)
+
+    def match_action(self, body):
+        run = self._match_run()
+        try:
+            if body.get('action') == 'set':
+                match.set_value(run['dir'], str(body.get('robot')), str(body.get('field')),
+                                body.get('value'))
+                runsummary.add_bookmark(run['dir'], f'match: {body.get("robot")} '
+                                                    f'{body.get("field")} = {body.get("value")} (manual)')
+            else:
+                match.act(run['dir'], str(body.get('action')))
+                runsummary.add_bookmark(run['dir'], f'match {body.get("action")}')
+        except match.MatchError as error:
+            raise ActionError(str(error))
+        return self.match_status()
+
+    def parity_data(self):
+        """The current run's saved parity report, else the static matrix for its scenario."""
+        from . import parity
+        run = cli.status_data(deps=False)['run']
+        loaded = None
+        if run and run.get('scenario') and os.path.isfile(run['scenario']):
+            loaded = scenario_mod.load(run['scenario'])
+            try:
+                with open(os.path.join(run['dir'], 'parity.json'), encoding='utf-8') as handle:
+                    return dict(json.load(handle), saved=True)
+            except (OSError, ValueError):
+                pass
+        return dict(parity.report(loaded, {}, None, run['id'] if run else None), saved=False)
+
+    def run_parity(self, drive):
+        run = cli.status_data(deps=False)['run']
+        if not run or run['state'] != 'ready':
+            raise ActionError('start a simulation first: parity checks run against the live world')
+        self._run_job('parity', [ARC, 'parity'] + (['--drive'] if drive else []))
+
+    def metrics_data(self):
+        run = cli.status_data(deps=False)['run']
+        return {'run': run['id'] if run else None,
+                'metrics': self.metrics.read(run['dir']) if run else {}}
+
+    def keys(self, file=None):
+        """The controller's key help for a scenario file, or the active run's."""
+        path = None
+        if file:
+            if file not in {s['file'] for s in list_scenarios()}:
+                raise ActionError(f'unknown scenario {file!r}')
+            path = os.path.join(paths.SCENARIOS_DIR, file)
+        else:
+            run = cli.status_data(deps=False)['run']
+            path = run['scenario'] if run else None
+        if not path:
+            return ''
+        loaded = scenario_mod.load(path)
+        return get_backend(loaded['backend']).controller_help(loaded)
+
+    # ---- status ---------------------------------------------------------
+    def _open_views(self, run, backend):
+        """{gazebo, rviz}: which windows are open, asked of the container
+        every few seconds."""
+        stamp, run_id, views = self._views
+        if run_id == run['id'] and time.monotonic() - stamp < 3.0:
+            return views
+        views = {'gazebo': False, 'rviz': False}
+        try:
+            result = subprocess.run(backend.exec_command(docker.command(),
+                                                         backend.views_open_shell()),
+                                    capture_output=True, text=True, timeout=10)
+            for name in result.stdout.split():
+                if name in views:
+                    views[name] = True
+        except (subprocess.SubprocessError, OSError):
+            pass
+        self._views = (time.monotonic(), run['id'], views)
+        return views
+
+    def status(self):
+        data = cli.status_data(deps=False)
+        run = data['run']
+        active = run is not None and run['state'] in ('starting', 'ready')
+        start_failed = (self.last_start is not None and not self.last_start.running()
+                        and self.last_start.rc not in (0, None))
+        loaded = None
+        if run and run.get('scenario') and os.path.isfile(run['scenario']):
+            try:
+                loaded = scenario_mod.load(run['scenario'])
+            except scenario_mod.ScenarioError:
+                loaded = None
+        backend = get_backend(loaded['backend']) if loaded else None
+        gate_names = [g[0] for g in backend.gates(loaded)] if loaded else []
+        events = run['events'] if run else {}
+
+        def light(gates):
+            needed = [g for g in gates if g in gate_names]
+            if loaded and not needed:
+                return 'na'
+            if not active:
+                # After a failed start, the gates that never passed show red.
+                failed = start_failed and needed and not all(g in events for g in needed)
+                return 'fail' if failed else 'off'
+            if needed and all(g in events for g in needed):
+                return 'ok'
+            return 'pending'
+
+        lights = {
+            'backend': ('ok' if active and run['state'] == 'ready' and
+                        run['container_running'] is not False else
+                        'pending' if active else 'fail' if start_failed else 'off'),
+        }
+        lights.update({name: light(gates) for name, gates in LIGHTS.items()})
+        if self.controller is not None and self.controller.poll() is None:
+            controller = 'ok'
+        elif not self.interactive:
+            controller = 'na'
+        else:
+            controller = 'off' if not (active and run['state'] == 'ready') else 'idle'
+        lights['controller'] = controller
+
+        views = {'available': False, 'gazebo': False, 'rviz': False, 'reason': None}
+        if active and run['state'] == 'ready' and loaded:
+            raw = runs.read(run['dir']) or {}
+            views['available'] = bool(raw.get('display')) and run['view'] != 'headless'
+            if run['view'] == 'headless':
+                views['reason'] = ('Headless / Testing mode: no windows in this run. Start it in '
+                                   'Visual / Interactive mode to open Gazebo or RViz.')
+            elif not views['available']:
+                views['reason'] = ('this run was started without a desktop display; '
+                                   'start it from your desktop session to open windows')
+            elif run['container_running']:
+                views.update(self._open_views(run, backend))
+        summary = backend.summary(loaded) if loaded else None
+        raw = runs.read(run['dir']) if run else {}
+        return {
+            'run': run, 'active': active, 'lights': lights, 'views': views, 'summary': summary,
+            'scenario_name': loaded['name'] if loaded else None,
+            'scenario_title': loaded['title'] if loaded else None,
+            'target_visibility': loaded['run']['target_visibility'] if loaded else None,
+            'combined': bool(loaded and backend.combined(loaded)),
+            'recording': (raw or {}).get('recording'),
+            'recordings': len((raw or {}).get('recordings', [])),
+            'display': (raw or {}).get('display'),
+            'view': run['view'] if run else None,
+            'camera': bool(loaded and backend.sentry(loaded)['sensors']['operator_camera']),
+            'faults': (loaded or {}).get('faults') or {},
+            'modes': ({'detector': backend.sentry(loaded)['stack']['detector'],
+                       'localization': backend.sentry(loaded)['stack'].get('localization', 'truth'),
+                       'chassis': backend.sentry(loaded).get('chassis', 'direct'),
+                       'input': backend.sentry(loaded).get('input', 'keyboard')} if loaded else None),
+            'bridge': (raw or {}).get('bridge'),
+            'category': loaded['category'] if loaded else None,
+            'owned': bool(run and run['id'] in self.owned_runs),
+            'job': self.job.summary() if self.job else None,
+            'start_error': self.last_start.error if start_failed else None,
+            'interactive': self.interactive,
+        }
+
+    # ---- the controller, in this terminal ------------------------------
+    def stop_controller(self):
+        proc = self.controller
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def _run_controller(self):
+        _say('\n=== Controller: this terminal now drives the simulation. '
+             'Esc closes the controller; the simulation keeps running. ===')
+        self.controller = subprocess.Popen([ARC, 'control'])
+        try:
+            self.controller.wait()
+        finally:
+            self.controller = None
+            subprocess.run(['stty', 'sane'], stdin=sys.stdin, stderr=subprocess.DEVNULL)
+
+    def terminal_loop(self):
+        """Main thread: run the controller when a start succeeds; otherwise
+        wait for Enter, which reopens it."""
+        while not self.shutting_down:
+            if self.want_controller.is_set():
+                self.want_controller.clear()
+                run = cli.status_data(deps=False)['run']
+                if run and run['state'] == 'ready' and self.interactive:
+                    self._run_controller()
+                    if self.shutting_down:
+                        break
+                    _say('Controller closed. Press Enter to open it again. Stop the '
+                         'simulation from the page, or press Ctrl+C here.')
+                continue
+            if self.interactive:
+                ready, _, _ = select.select([sys.stdin], [], [], 0.3)
+                if ready:
+                    if not sys.stdin.readline():      # end of input
+                        self.interactive = False
+                        continue
+                    run = cli.status_data(deps=False)['run']
+                    if run and run['state'] == 'ready':
+                        self.want_controller.set()
+                    else:
+                        _say('No simulation is running. Start one from the page.')
+            else:
+                time.sleep(0.3)
+
+    # ---- shutdown -------------------------------------------------------
+    def shutdown(self):
+        """Stop everything this launcher started. Never relies on the browser."""
+        if self.shutting_down:
+            return
+        self.shutting_down = True
+        self.stop_controller()
+        if self._busy():
+            if self.job.kind in ('start', 'reset'):
+                _say('Interrupting the start in progress ...')
+            self.job.interrupt()
+        run = cli.status_data(deps=False)['run']
+        if run and run['id'] in self.owned_runs and run['state'] != 'stopped':
+            _say(f'Stopping the simulation this launcher started ({run["id"]}) ...')
+            subprocess.run([ARC, 'down'], stdin=subprocess.DEVNULL)
+        elif run and run['state'] in ('starting', 'ready'):
+            _say(f'Leaving {run["id"]} running: it was not started from this launcher '
+                 '(./arc down stops it).')
+
+
+class ActionError(Exception):
+    pass
+
+
+def make_handler(launcher, port_ref):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = 'ArcSimLauncher'
+
+        def log_message(self, *args):     # the terminal belongs to the controller
+            pass
+
+        def _allowed_host(self):
+            host = self.headers.get('Host', '')
+            return host in (f'127.0.0.1:{port_ref[0]}', f'localhost:{port_ref[0]}')
+
+        def _send(self, code, body, content_type='application/json'):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorized(self):
+            if not self._allowed_host():
+                self._send(403, {'error': 'bad host'})
+                return False
+            if not secrets.compare_digest(self.headers.get('X-Arc-Token', ''), launcher.token):
+                self._send(403, {'error': 'missing or wrong token; open the address ./arc printed'})
+                return False
+            return True
+
+        def do_GET(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path in ('/', '/index.html'):
+                if not self._allowed_host():
+                    return self._send(403, {'error': 'bad host'})
+                with open(PAGE, 'rb') as handle:
+                    return self._send(200, handle.read(), 'text/html; charset=utf-8')
+            if not path.startswith('/api/') or not self._authorized():
+                if not path.startswith('/api/'):
+                    self._send(404, {'error': 'not found'})
+                return
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if path == '/api/scenarios':
+                return self._send(200, {'scenarios': list_scenarios()})
+            if path == '/api/status':
+                return self._send(200, launcher.status())
+            if path == '/api/metrics':
+                return self._send(200, launcher.metrics_data())
+            if path == '/api/keys':
+                try:
+                    text = launcher.keys(query.get('scenario', [None])[0])
+                except ActionError as error:
+                    return self._send(409, {'error': str(error)})
+                return self._send(200, {'keys': text})
+            if path == '/api/scene':
+                state = runs.read(runs.current()) or {}
+                world = 'arc_2026_3v3'
+                if state.get('scenario'):
+                    world = scenario_mod.load(state['scenario'])['world']
+                return self._send(200, scene(world))
+            if path == '/api/live/state':
+                return self._send(200, launcher.live_state())
+            if path == '/api/live/camera.jpg':
+                try:
+                    return self._send(200, launcher.live_camera(), 'image/jpeg')
+                except ActionError as error:
+                    return self._send(404, {'error': str(error)})
+            if path == '/api/match':
+                return self._send(200, launcher.match_status())
+            if path == '/api/parity':
+                return self._send(200, launcher.parity_data())
+            if path == '/api/runs':
+                return self._send(200, {'runs': runsummary.list_runs(30)})
+            if path == '/api/run':
+                try:
+                    return self._send(200, launcher.run_detail(query.get('id', ['last'])[0]))
+                except ActionError as error:
+                    return self._send(409, {'error': str(error)})
+            if path == '/api/log':
+                since = int(query.get('since', ['0'])[0])
+                end, lines = launcher.log_since(since)
+                return self._send(200, {'next': end, 'lines': lines})
+            self._send(404, {'error': 'not found'})
+
+        def do_POST(self):
+            path = urllib.parse.urlparse(self.path).path
+            if not self._authorized():
+                return
+            length = int(self.headers.get('Content-Length') or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b'{}')
+            except ValueError:
+                return self._send(400, {'error': 'body must be JSON'})
+            try:
+                if path == '/api/control':
+                    return self._send(200, launcher.operator_action(body))
+                if path == '/api/start':
+                    launcher.start(str(body.get('scenario', '')), str(body.get('view', 'visual')),
+                                   str(body.get('source_mode', 'stable')), body.get('controls_checkout', ''),
+                                   body.get('demo') is True, body.get('verify') is True)
+                elif path == '/api/stop':
+                    launcher.stop()
+                elif path == '/api/check':
+                    launcher.check()
+                elif path == '/api/view':
+                    return self._send(200, {'result': launcher.open_view(str(body.get('which')))})
+                elif path == '/api/reset':
+                    return self._send(200, {'result': launcher.reset(str(body.get('what')))})
+                elif path == '/api/record':
+                    return self._send(200, {'result': launcher.record(
+                        str(body.get('action')), bool(body.get('with_cloud')))})
+                elif path == '/api/bookmark':
+                    return self._send(200, {'result': launcher.bookmark(body.get('text', ''))})
+                elif path == '/api/match':
+                    return self._send(200, launcher.match_action(body))
+                elif path == '/api/parity':
+                    launcher.run_parity(bool(body.get('drive')))
+                elif path == '/api/open-folder':
+                    return self._send(200, {'result': launcher.open_folder(body.get('run'))})
+                else:
+                    return self._send(404, {'error': 'not found'})
+            except ActionError as error:
+                return self._send(409, {'error': str(error)})
+            self._send(202, {'ok': True})
+
+    return Handler
+
+
+def _keep_sudo_alive(launcher):
+    """Refresh the cached sudo login while the launcher runs, so a long session
+    does not lose Docker access (no-op without sudo)."""
+    while not launcher.shutting_down:
+        time.sleep(240)
+        if docker.needs_sudo():
+            subprocess.run([docker.SUDO, '-n', '-v'], capture_output=True)
+
+
+def main(port=8766, open_browser=True):
+    launcher = Launcher()
+    # Docker access is settled here, in the terminal, where sudo can ask for a
+    # password once; the ./arc children then reuse that login.
+    problem = docker.gpu_problem() if docker.installed() else None
+    if problem:
+        _say(f'WARNING: {problem}')
+    if docker.installed() and not docker.ensure_access(_say):
+        _say('WARNING: Docker is not usable yet; Start will fail until it is.')
+    port_ref = [port]
+    server = None
+    for candidate in ([port] if port == 0 else [port, port + 1, port + 2, 0]):
+        try:
+            server = http.server.ThreadingHTTPServer(('127.0.0.1', candidate),
+                                                     make_handler(launcher, port_ref))
+            break
+        except OSError:
+            continue
+    if server is None:
+        _say('ERROR: could not open a local port for the launcher')
+        return 1
+    server.daemon_threads = True
+    port_ref[0] = server.server_address[1]
+    url = f'http://127.0.0.1:{port_ref[0]}/#t={launcher.token}'
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=_keep_sudo_alive, args=(launcher,), daemon=True).start()
+
+    def on_signal(signum, frame):
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+
+    _say(f'ArcSim launcher: {url}')
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except webbrowser.Error:
+            pass
+    _say('Pick a scenario in the page and press Start. The controller will run in this '
+         'terminal.\nPress Ctrl+C here to quit; that also stops a simulation started '
+         'from the page.')
+    try:
+        launcher.terminal_loop()
+    except KeyboardInterrupt:
+        _say('')
+    finally:
+        launcher.shutdown()
+        server.shutdown()
+        _say('Launcher closed.')
+    return 0

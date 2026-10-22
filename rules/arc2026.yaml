@@ -1,0 +1,29 @@
+# ARC 2026 competition rule values: the ONE place they live.
+#
+# Every value is null until it is copied from the official rulebook, with the
+# section it came from in `source`. ArcSim invents none. Code and the dashboard
+# read this file (arc_sim/match.py); nothing else may hold a rule number.
+#
+# null means "unknown": the dashboard shows it as unknown, the placeholder
+# match timer counts up instead of down, and HP / ammo / heat are only what an
+# operator sets by hand (shown as MANUAL).
+schema: arc-rules/1
+season: ARC 2026 3v3
+source: null            # rulebook title, version and date, once values are filled in
+
+match:
+  duration_s: null       # length of a match
+  countdown_s: null      # pre-match countdown
+
+robots:
+  # One entry per robot type that a scenario can name (scenario robots[].type).
+  sentry:
+    max_hp: null
+    initial_ammo: null
+    heat_limit: null
+    cooling_per_s: null
+  opponent_4plate:       # the simulator's scripted target; not a rulebook robot
+    max_hp: null
+    initial_ammo: null
+    heat_limit: null
+    cooling_per_s: null

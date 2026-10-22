@@ -1,8 +1,7 @@
-# AGX Benchmark: Gazebo versus ManiSkill/SAPIEN
+# Gazebo AGX performance qualification
 
-The backend is chosen by this benchmark, run on the Jetson AGX Orin that will
-carry the simulator. Agree the pass criteria below **before** running it, so
-the result cannot be argued afterwards.
+Gazebo is the maintained backend. This benchmark measures it on the AGX;
+the former ManiSkill stub and installability probe have been retired.
 
 ## Gate 1: can it run there at all
 
@@ -10,32 +9,19 @@ Read-only probes; they install nothing.
 
 ```bash
 ./arc bench gate1 gazebo
-./arc bench gate1 maniskill
 ```
 
-**Gazebo** comes from the `controls_odin1_nav` simulator image. On arm64 that
-image builds `ros_gz` from source. ADR 0031 in that repository lists the arm64
-build and GPU LiDAR rendering on the AGX as not yet verified. Gate 1 passes
+**Gazebo** comes from ArcSim's image (`docker/Dockerfile`, derived from the
+`controls_odin1_nav` simulator image). On arm64 it builds `ros_gz` from source.
+ADR 0031 in `controls_odin1_nav` lists the arm64 build and GPU LiDAR rendering
+on the AGX as not yet verified. Gate 1 passes
 when `./arc bootstrap` and then `./arc check --live` pass on the AGX.
-
-**ManiSkill** (`TR-Simulation-ARCTIC-2026`) asks for Ubuntu 22.04, ROS 2
-Humble, Python 3.10, a Vulkan GPU, `torch` and `mani_skill==3.0.0b22`. The
-probe asks pip whether binary wheels for `mani_skill`, `sapien`, `torch` and
-`coacd` exist for the AGX's architecture and Python. If SAPIEN has no aarch64
-wheel, ManiSkill cannot run there without a source build, and that answers
-gate 1.
-
-Save each probe's output:
-
-```bash
-./arc bench gate1 maniskill > bench/results/gate1-maniskill-$(hostname).txt
-```
 
 ## Gate 2: does it present the contract
 
 One Sentry. The cloud, IMU, odometry, `/clock` and camera topics appear with
-the contract's names, frames and rates (`./arc check --live`). ManiSkill needs
-an adapter first; it does not exist yet.
+the contract's names, frames and rates (`./arc check --live`).
+Use `./arc check --autonomy` for the production navigation chain.
 
 ## Gate 3: performance
 
@@ -43,8 +29,7 @@ Run only for backends that pass gates 1 and 2.
 
 ### Holding it fair
 
-- The same arena geometry. Both backends read `arc_arena.sdf` boxes;
-  ManiSkill converts from its rotated frame (see `docs/CONVENTIONS.md`).
+- The same arena geometry and scenario across repeats.
 - One Sentry with the same sensors: 240 x 180 LiDAR at 15 Hz, IMU at 200 Hz,
   640 x 480 camera at 30 Hz.
 - Headless. The same physics rate target and the same ROS publishing path.
@@ -52,8 +37,8 @@ Run only for backends that pass gates 1 and 2.
   the robot stands still.
 - `sudo nvpmodel -m 0` (MAXN) and `sudo jetson_clocks`. Start only after the
   temperature is steady.
-- The same container base and JetPack for both.
-- 60 s warm-up, a 600 s measured window, 3 repeats. Reboot between backends.
+- Record the container base and JetPack version.
+- 60 s warm-up, a 600 s measured window, 3 repeats. Use consistent host conditions between repeats.
 
 ### Configurations (`bench/configs.yaml`)
 
@@ -63,7 +48,7 @@ Run only for backends that pass gates 1 and 2.
 | B | + Odin1 LiDAR and IMU | Gazebo |
 | C | + RGB camera | Gazebo |
 | D | all Phase 1 sensors | Gazebo |
-| E | D + nav and CV on the same AGX, because in deployment they share it | blocked: nav and CV not wired into `arc` |
+| E | D + nav and CV on the same AGX, because in deployment they share it | blocked: combined Nav2/CV benchmark workload not configured |
 | F | D + 2 and 4 sensor-free scripted robots, a scaling probe | blocked: multi-robot not implemented |
 
 ```bash
@@ -95,8 +80,7 @@ python3 bench/run.py D --dry-run  # print what it would run
 
 ## Not measured yet
 
-- **E** needs nav and CV wired into `arc`.
+- **E** needs a combined workload; standalone production autonomy already passes.
 - **F** needs multi-robot spawning.
-- **ManiSkill gates 2 and 3** need its adapter, and they wait on its gate 1.
 - A **driving trace**: until `arc` can play one, runs measure a standing robot,
   which understates the physics and LiDAR load of a moving one.

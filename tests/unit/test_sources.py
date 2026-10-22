@@ -4,10 +4,8 @@ import unittest
 
 from arc_sim.sources import field_geometry, sentry_dims
 
-from ._deps import needs
 
 
-@needs("controls_odin1_nav")
 class FieldGeometry(unittest.TestCase):
     def test_structural_box_counts(self):
         self.assertEqual(len(field_geometry.structural_boxes()), 21)
@@ -44,7 +42,6 @@ class FieldGeometry(unittest.TestCase):
             field_geometry.structural_boxes(subset='blue_half')
 
 
-@needs("controls_odin1_nav")
 class SentryDims(unittest.TestCase):
     def setUp(self):
         self.d = sentry_dims.load()

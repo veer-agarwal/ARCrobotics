@@ -1,0 +1,46 @@
+# Test: track loss and reacquisition. Visible only for y < -2.1 (tests/unit/test_presets.py).
+schema: arc-scenario/1
+name: target_lost_reacquire
+title: Target lost and reacquired
+category: test
+description: "The opponent strafes behind the blue barrier and shows only at one end of its sweep: the tracker loses it and must pick it up again."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0          # 0: until you stop it
+  target_visibility: intermittent
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: {x: 4.4, y: -1.5, yaw: 0.0}
+    control: scripted
+    motion:
+      trajectory: strafe
+      amplitude: 1.2
+      frequency: 0.15
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false

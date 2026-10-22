@@ -3,6 +3,18 @@ project(sentry_sim)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+option(ARC_BUILD_SHOOTER "Build the optional RMOSS practice shooter" OFF)
+if(ARC_BUILD_SHOOTER)
+  find_package(gz-sim8 REQUIRED)
+  find_package(gz-plugin2 REQUIRED COMPONENTS register)
+
+  # RoboMaster OSS's physical projectile/contact plugin, ported from Fortress.
+  add_library(ProjectileShooter SHARED third_party/rmoss_projectile/ProjectileShooter.cc)
+  target_compile_features(ProjectileShooter PRIVATE cxx_std_17)
+  target_link_libraries(ProjectileShooter PRIVATE gz-sim8::gz-sim8 gz-plugin2::gz-plugin2)
+  install(TARGETS ProjectileShooter LIBRARY DESTINATION lib)
+  install(DIRECTORY third_party/rmoss_projectile DESTINATION share/${PROJECT_NAME}/third_party)
+endif()
 
 # pure-python helper module sentry_sim/swerve_kinematics.py (import sentry_sim.swerve_kinematics)
 ament_python_install_package(${PROJECT_NAME})
@@ -13,11 +25,11 @@ install(DIRECTORY launch worlds models urdf config rviz test meshes
   DESTINATION share/${PROJECT_NAME})
 
 install(PROGRAMS
+  scripts/odin_output_emulator.py
   scripts/swerve_controller.py
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py
   scripts/drive_teleop.py
-  scripts/demo_drive.py
   scripts/build_model.py
   scripts/chase_cam.py
   scripts/diagnose.sh
@@ -29,7 +41,7 @@ install(PROGRAMS
   scripts/smoke_check.py
   DESTINATION lib/${PROJECT_NAME})
 
-# The model checks run without Gazebo or a ROS graph; ./scripts/run-sim.sh test runs the same two.
+# Model checks run without a ROS graph; ./arc test runs the package test suite.
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)

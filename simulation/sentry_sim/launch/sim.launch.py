@@ -125,7 +125,8 @@ WHEEL_ODOM_PARAMS = {
 }
 
 BAG_TOPICS = ['/clock', '/tf', '/tf_static', '/robot/odometry', '/wheel_odom', '/odom_error', '/joint_states',
-              '/cmd_vel', '/odin1/cloud_raw', '/odin1/imu', '/swerve/state']
+              '/cmd_vel', '/odin1/cloud_raw', '/odin1/imu', '/swerve/state',
+              '/shooter/fire', '/referee_system/shoot_info', '/referee_system/attack_info']
 
 # Absolute topic names the controller and odometry nodes use; a namespace remaps them into it.
 SWERVE_TOPICS = (['/cmd_vel', '/joint_states', '/swerve/state']
@@ -369,6 +370,22 @@ def _bridge_config_without_clock(config_path):
     return out
 
 
+def _relocated_bridge_config(config_path, topics, prefix='/arc/raw'):
+    """Copy of the bridge config with the listed ROS topics moved under `prefix` (ArcSim's fault
+    layer republishes them on their real names). Returns its path."""
+    with open(config_path, encoding='utf-8') as f:
+        entries = yaml.safe_load(f)
+    for entry in entries:
+        if entry.get('ros_topic_name') in topics:
+            entry['ros_topic_name'] = prefix + entry['ros_topic_name']
+    out_dir = os.path.join(tempfile.gettempdir(), f'sentry_sim_composed_{os.getuid()}')
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, os.path.splitext(os.path.basename(config_path))[0] + '_relocated.yaml')
+    with open(out, 'w', encoding='utf-8') as f:
+        yaml.safe_dump(entries, f, sort_keys=False)
+    return out
+
+
 def _namespaced_bridge_config(config_path, namespace):
     """Copy of a bridge config with this robot's ROS topics under /<namespace> (namespacing.py).
     Returns its path, next to the no-clock copy."""
@@ -378,6 +395,9 @@ def _namespaced_bridge_config(config_path, namespace):
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.splitext(os.path.basename(config_path))[0]
     out = os.path.join(out_dir, f'{stem}_{namespace}.yaml')
+    for entry in entries:
+        if entry.get('gz_topic_name') == '/sentry/small_shooter/shoot':
+            entry['gz_topic_name'] = f'/{namespace}/small_shooter/shoot'
     with open(out, 'w', encoding='utf-8') as f:
         yaml.safe_dump(namespacing.bridge_entries(entries, namespace), f, sort_keys=False)
     return out
@@ -418,8 +438,9 @@ def launch_setup(context, *args, **kwargs):
     lc = {name: LaunchConfiguration(name).perform(context) for name in (
         'world', 'drive', 'start', 'x', 'y', 'yaw', 'headless', 'gui', 'rviz', 'with_odin1', 'with_camera',
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
-        'aim_gimbal', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
-        'enable_rviz', 'control_rate', 'real_time_factor', 'namespace')}
+        'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
+        'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
+        'raw_sensor_topics', 'autonomy')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -439,6 +460,7 @@ def launch_setup(context, *args, **kwargs):
         with_odin1=lc['with_odin1'], with_camera=lc['with_camera'], lite=lc['lite'], chase=lc['chase'],
         kill_stale=lc['kill_stale'], enable_lidar=lc['enable_lidar'], enable_camera=lc['enable_camera'],
         enable_rviz=lc['enable_rviz'], lite_env=os.environ.get('GAZEBO_LITE', '') == '1')
+    autonomy = _as_bool(lc['autonomy'])
     standalone = _as_bool(lc['standalone'])
     headless = flags['headless']
     gui = flags['gui']
@@ -498,6 +520,9 @@ def launch_setup(context, *args, **kwargs):
     resource_path = ':'.join(parts)
     os.environ['GZ_SIM_RESOURCE_PATH'] = resource_path
     actions.append(SetEnvironmentVariable('GZ_SIM_RESOURCE_PATH', resource_path))
+    plugin_path = os.path.join(get_package_prefix('sentry_sim'), 'lib')
+    plugin_path += os.pathsep + os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH', '')
+    actions.append(SetEnvironmentVariable('GZ_SIM_SYSTEM_PLUGIN_PATH', plugin_path))
 
     # ---- Gazebo -----------------------------------------------------------------------------
     world_path = os.path.join(worlds_dir, world + '.sdf')
@@ -566,19 +591,27 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- robot description ------------------------------------------------------------------
     xacro_file = os.path.join(pkg, 'urdf', 'sentry.urdf.xacro')
+    if autonomy:
+        actions.append(LogInfo(msg='Autonomy integration baseline: ideal LiDAR range (noise sigma 0 m). '
+                                   'Noisy-sensor robustness is not verified by this scenario.'))
     robot_description = ParameterValue(
         Command([FindExecutable(name='xacro'), ' ', xacro_file,
                  ' drive:=', drive,
                  ' with_odin1:=', 'true' if with_odin1 else 'false',
+                 ' odin_range_noise_stddev:=', '0.0' if autonomy else '0.03',
                  ' with_camera:=', 'true' if with_camera else 'false',
                  ' cad_visuals:=', 'true' if cad_visuals else 'false',
-                 ' aim_gimbal:=', 'true' if _as_bool(lc['aim_gimbal']) else 'false']),
+                 ' aim_gimbal:=', 'true' if _as_bool(lc['aim_gimbal']) else 'false',
+                 ' shooter:=', 'true' if _as_bool(lc['shooter']) else 'false']),
         value_type=str)
     if flags['robot_state_publisher']:
         actions.append(Node(package='robot_state_publisher', executable='robot_state_publisher',
                             name='robot_state_publisher', output='screen',
                             parameters=[{'robot_description': robot_description,
-                                         'use_sim_time': True}], **in_ns))
+                                         'use_sim_time': True}],
+                            remappings=[('/tf', '/arc/odin/model_tf'),
+                                        ('/tf_static', '/arc/odin/model_tf_static')] if autonomy else [],
+                            **in_ns))
 
     # ---- spawn once the gz server has loaded the world (create waits for /robot_description) --
     # swerve: spawn the URDF from /robot_description. mecanum/xdrive: spawn the SDF written by
@@ -637,12 +670,30 @@ def launch_setup(context, *args, **kwargs):
     # bridge_clock=False (standalone:=false) bridges the same topics without /clock, which the launch
     # that owns the world publishes.
     bridge_config = os.path.join(pkg, 'config', 'gazebo_bridge.yaml')
+    if autonomy:
+        with open(bridge_config) as f:
+            entries = yaml.safe_load(f)
+        entries = [e for e in entries if e['ros_topic_name'] != '/tf']
+        for entry in entries:
+            if entry['ros_topic_name'] == '/robot/odometry':
+                entry['ros_topic_name'] = '/arc/odin/pose_truth'
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as f:
+            yaml.safe_dump(entries, f)
+            bridge_config = f.name
+        from sentry_sim.autonomy import actions as autonomy_actions
+        actions.extend(autonomy_actions())
     if not flags['bridge_clock']:
         bridge_config = _bridge_config_without_clock(bridge_config)
         actions.append(LogInfo(msg=f'bridge without /clock: {bridge_config}'))
     if ns:
         bridge_config = _namespaced_bridge_config(bridge_config, ns)
         actions.append(LogInfo(msg=f'bridge with ROS topics under /{ns}: {bridge_config}'))
+    # ArcSim fault layer: these sensor topics are bridged under /arc/raw instead, and ArcSim's fault
+    # relay republishes them on their real names with the injected faults. Empty: unchanged.
+    raw_topics = [t.strip() for t in lc['raw_sensor_topics'].split(',') if t.strip()]
+    if raw_topics:
+        bridge_config = _relocated_bridge_config(bridge_config, raw_topics)
+        actions.append(LogInfo(msg=f'bridge with {", ".join(raw_topics)} under /arc/raw: {bridge_config}'))
     bridge = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
             pkg, 'launch', 'gazebo_bridge.launch.py')),
@@ -653,10 +704,19 @@ def launch_setup(context, *args, **kwargs):
     swerve_params = dict(SWERVE_PARAMS, drive=drive, use_sim_time=True)
     if control_rate:
         swerve_params['rate'] = control_rate
+    swerve_remaps = namespacing.remappings(ns, SWERVE_TOPICS)
+    # ArcSim: the motor layer can take its velocity from somewhere other than /cmd_vel (the virtual
+    # MCU behind the production chassis adapter, or the fault layer). Default: /cmd_vel, unchanged.
+    chassis_cmd = lc['chassis_cmd_topic'].strip()
+    if chassis_cmd and chassis_cmd != '/cmd_vel':
+        if ns:
+            raise RuntimeError('chassis_cmd_topic is not supported together with a namespace yet')
+        swerve_remaps = swerve_remaps + [('/cmd_vel', chassis_cmd)]
+        actions.append(LogInfo(msg=f'swerve_controller takes its velocity from {chassis_cmd}'))
     actions.append(Node(package='sentry_sim', executable='swerve_controller.py',
                         name='swerve_controller', output='screen',
                         parameters=[swerve_params],
-                        remappings=namespacing.remappings(ns, SWERVE_TOPICS), **in_ns))
+                        remappings=swerve_remaps, **in_ns))
     actions.append(Node(package='sentry_sim', executable='wheel_odometry.py',
                         name='wheel_odometry', output='screen',
                         parameters=[dict(WHEEL_ODOM_PARAMS, drive=drive, use_sim_time=True)],
@@ -670,8 +730,15 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- visualisation / tooling ------------------------------------------------------------
     if rviz:
+        rviz_path = os.path.join(pkg, 'rviz', 'sentry.rviz')
+        if autonomy:
+            with open(rviz_path) as f:
+                rviz_text = f.read().replace('Fixed Frame: odom', 'Fixed Frame: map')
+            with tempfile.NamedTemporaryFile(mode='w', suffix='.rviz', delete=False) as f:
+                f.write(rviz_text)
+                rviz_path = f.name
         actions.append(Node(package='rviz2', executable='rviz2', name='rviz2', output='screen',
-                            arguments=['-d', os.path.join(pkg, 'rviz', 'sentry.rviz')],
+                            arguments=['-d', rviz_path],
                             parameters=[{'use_sim_time': True}],
                             remappings=namespacing.remappings(ns, RVIZ_TOPICS)))
     if foxglove:
@@ -736,6 +803,8 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
 
     return LaunchDescription([
+        DeclareLaunchArgument('autonomy', default_value='false',
+                              description='Production Jetson nodes with explicitly emulated Odin pose output'),
         DeclareLaunchArgument('world',
                               default_value=EnvironmentVariable('ARENA_VARIANT', default_value='arc_arena'),
                               description='world file in worlds/ without .sdf (default: $ARENA_VARIANT)'),
@@ -771,6 +840,8 @@ def generate_launch_description():
                               description='third-person chase camera in the Gazebo GUI'),
         DeclareLaunchArgument('gz_resource_path', default_value='',
                               description="extra ':'-separated Gazebo resource directories"),
+        DeclareLaunchArgument('shooter', default_value='false',
+                              description='Enable the optional compiled RMOSS practice shooter'),
         DeclareLaunchArgument('aim_gimbal', default_value='false',
                               description='add the gimbal yaw joint and kinematic yaw/pitch (auto-aim sim)'),
         DeclareLaunchArgument('lite', default_value='auto',
@@ -796,6 +867,11 @@ def generate_launch_description():
         DeclareLaunchArgument('real_time_factor', default_value='',
                               description="Gazebo real-time factor (1.0 real time, 0 as fast as possible); "
                                           "empty keeps the world's"),
+        DeclareLaunchArgument('chassis_cmd_topic', default_value='/cmd_vel',
+                              description='ArcSim: the topic swerve_controller takes its velocity from'),
+        DeclareLaunchArgument('raw_sensor_topics', default_value='',
+                              description='ArcSim fault layer: comma-separated sensor topics to bridge '
+                                          'under /arc/raw instead'),
         DeclareLaunchArgument('namespace', default_value='',
                               description="robot namespace ('' = none): this robot's ROS topics and nodes "
                                           'under /<namespace>, Gazebo model named <namespace>'),

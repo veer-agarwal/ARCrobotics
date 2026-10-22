@@ -1,0 +1,21 @@
+schema: arc-scenario/1
+name: jetson_autonomy
+title: Jetson autonomy — production Nav2 / emulated Odin pose
+category: practice
+description: Production cloud filters, live OctoMap, Nav2 and MCU adapter. Ideal Odin pose and noise-free LiDAR range baseline; noisy-sensor robustness is unverified. Mission decisions have no goal dispatcher.
+backend: gazebo
+world: test_arena
+mode: free
+ros: {domain_id: 42}
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: {x: -1.8, y: -1.5, yaw: 0.0}
+    control: stack
+    chassis: mcu
+    input: nav
+    sensors: {odin1_lidar: true, imu: true, operator_camera: true}
+    stack: {nav: true, autoaim: false, localization: odin_emulated}
+referee: {enabled: false}
+metrics: {bag: false}

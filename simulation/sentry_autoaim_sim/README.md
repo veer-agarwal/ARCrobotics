@@ -1,10 +1,14 @@
 # sentry_autoaim_sim
 
+Run this package through `./arc` from the repository root. See [Quickstart](../../QUICKSTART.md)
+for setup and [Current status](../../CURRENT_STATUS.md) for verification. Low-level
+ROS commands below are for the built ArcSim container, not a second host workspace.
+
 Auto-aim simulation for the Sentry. It runs CV_Detection's **real** tracker, processor and aim
 solver (unchanged C++ nodes, the same parameters as the robot) against a moving armor-plate target
 in Gazebo, with ideal detections and the Type C gimbal control emulated, and scores every run.
 
-The target is a chassis box carrying one `armor_plate` (sentry_sim/models/armor_plate, CV_Detection's
+The standalone plate target is a chassis box carrying one `armor_plate` (sentry_sim/models/armor_plate, CV_Detection's
 plate frame: x right, y down, +z into the robot) starting at the capture point of the ARC 2026 field.
 `scripts/check_plate_frame.py` checks the plate in the camera frame against CV_Detection's PnP corners.
 
@@ -14,7 +18,7 @@ light-bar keypoints inside the image, and no arena collision box on the line of 
 publishes nothing, like a real detector that lost the target. Lens and gate are one block,
 `config/camera.yaml` (640 x 480, fx = fy = 386.8: the solver's 79.2 deg FOV; not yet the Basler's real
 calibration). `scripts/check_gt_detections.py` compares published corners with cv2.projectPoints.
-The run uses its own Gazebo partition (`autoaim_<ROS_DOMAIN_ID>`); export it for `gz` CLI tools.
+ArcSim selects the Gazebo partition `arc_<ROS_DOMAIN_ID>`; diagnostic tools must use the running container’s partition.
 
 > **What this validates, and what it does not.** Until the simulated gimbal is fitted to a logged
 > run of the real Sentry, the simulation validates the aiming *logic*: frames, signs, units,
@@ -31,93 +35,22 @@ aim_metrics        --> /aim/markers, /aim/error, /aim/command_error, /aim/hit, C
 
 ## Run it
 
-Both paths need CV_Detection (branch `gazebo-sim-CV`) checked out next to this repository (or
-`CV_DETECTION_DIR`), and take the same commands and launch arguments.
-
-**Docker** (any Linux host; nothing but Docker is needed, ADR 0032):
-
 ```bash
-./scripts/run-autoaim-docker.sh build
-./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking
-./scripts/run-autoaim-docker.sh run headless:=true duration_s:=20
-./scripts/run-autoaim-docker.sh control         # second terminal: one controller for everything
-./scripts/run-autoaim-docker.sh drive            # second terminal: the Sentry only (still supported)
-./scripts/run-autoaim-docker.sh down
+./arc up scenarios/sentry_vs_opponent.yaml --drive
+./arc control  # attach to an already running world
+./arc down
 ```
 
-It runs `scripts/run-autoaim.sh` inside the container, so every command below works the same way.
-CV_Detection is bind-mounted read-only. The workspace builds into `ros_ws/docker_autoaim`, never the
-native `ros_ws/build`. Results stay on the host in `~/sentry_autoaim_runs`. GPU access is detected and
-optional; without it Gazebo renders in software, which is slower but works. Use `headless:=true` on a
-machine with no display.
+The dashboard supplies Browser WASD, gamepad, Fire and Gazebo/POV views. Stable
+sources come from `arc.repos`; Local Development selects the existing Controls
+checkout. Do not use the original Controls shell launchers in this repository.
+Those are retained only as the separate fallback described in
+[MIGRATION.md](../../docs/MIGRATION.md).
 
-**Native**, which needs ROS 2 Humble, Gazebo Harmonic and ros_gz installed on the host (Ubuntu 22.04):
-
-```bash
-./scripts/run-autoaim.sh build
-./scripts/run-autoaim.sh run                                    # static target, Gazebo + RViz
-./scripts/run-autoaim.sh run trajectory:=strafe amplitude:=0.8 frequency:=0.5
-./scripts/run-autoaim.sh run trajectory:=spin spin_rate:=6.0
-./scripts/run-autoaim.sh run headless:=true duration_s:=20      # one scored run, then exit
-./scripts/run-autoaim.sh sweep aim_solver_node.actuator_delay_s 0 0.1 0.2 -- trajectory:=constant
-./scripts/run-autoaim.sh drive      # second terminal, during a gimbal_mode:=tracking run
-./scripts/run-autoaim.sh run trajectory:=keyboard               # the target waits for the keyboard
-./scripts/run-autoaim.sh drive-target                           # second terminal: drive the target
-```
-
-`drive` runs `sentry_sim`'s `drive_teleop.py` on `/cmd_vel` to move the Sentry while the gimbal
-emulation keeps aiming: `W`/`S` forward/back, `A`/`D` strafe, `Q`/`E` rotate, Shift boost, Space
-stop, `+`/`-` speed, `C` chase/free camera, Esc quit (`drive --legacy`: `teleop_twist_keyboard`). It refuses a `gimbal_mode:=fixed` run, where the camera is the fixed
-`camera_pose` and would not follow the robot.
-
-`drive-target` drives the target the same way during a `trajectory:=keyboard` run, in either gimbal
-mode: the same keys on `/aim_target/cmd_vel`, read by `aim_target_driver.py`. `W`/`S` move it along
-the direction its plate faces (towards / away from the Sentry at the start), `A`/`D` sideways, `Q`/`E`
-turn it (the plate leaves the camera's view past 75 deg), Space stops it, and it stops on its own
-0.5 s after the last command. Speeds are the teleop's (`+`/`-`; `target_speed_scale` does not apply).
-Commands before the run starts (`start_delay_s`) are ignored. The target's centre stays 0.6 m
-inside the arena's outer walls; it has no collisions, so it passes through inner walls and blocks.
-Runs are scored like any other (`trajectory` = `keyboard` in the summary).
-
-Everything runs on ROS domain 42, separate from the robot's vision stack (domain 37).
-
-### Combined: the nav sim and auto-aim on one Sentry
-
-`launch/combined_sim.launch.py` runs one Gazebo world (`arc_arena`), one Sentry and one Gazebo
-partition with both halves on the same robot: everything `./scripts/run-sim.sh sim` provides (the
-Odin1 cloud and IMU, `/robot/odometry`, `/clock`, `/tf`, `/cmd_vel` into the swerve controller) and the
-whole auto-aim pipeline above. It is this package's launch with three other defaults:
-`gimbal_mode:=tracking` (the Sentry's own gimbal aims, so it can drive while it aims),
-`with_camera:=auto` (the operator camera, as in `sim.launch.py`) and `rviz/combined.rviz` (the aim
-view plus the Odin1 cloud and the odometry). `gimbal_mode:=fixed` gives the fixed-camera mode back;
-every other argument below goes through unchanged.
-
-```bash
-./scripts/run-autoaim.sh run --combined                  # native (./scripts/run-autoaim.sh build first)
-./scripts/run-autoaim-docker.sh run --combined           # Docker, container ultraviolet-sentry-autoaim
-./scripts/run-sim.sh combined                            # Docker, container ultraviolet-sentry-sim
-./scripts/run-sim.sh combined headless:=true start:=red trajectory:=strafe
-./scripts/run-sim.sh control                             # second terminal: both robots, one window
-```
-
-On Windows, `scripts/windows/combined-sim.bat` (copy it to the desktop) starts Docker Desktop if needed,
-runs `run-sim.sh combined` and opens a drive window once the simulation is up; launch arguments pass
-through (`combined-sim.bat trajectory:=strafe`, `combined-sim.bat --lite`).
-
-In the combined sim the target is **robot 2** (`target:=robot`, below) instead of the single plate, and
-`./scripts/run-sim.sh control` drives both robots at once (`W`/`A`/`S`/`D` the Sentry, `I`/`J`/`K`/`L`
-robot 2, the arrow keys spin it).
-
-`run-sim.sh combined` uses the container name of `run-sim.sh sim`, so `drive`, `control`, `check`,
-`check-interfaces`, `shell`, `scripts/smoke_test.sh` and arc's `./arc check --live` work on it. It runs
-in the auto-aim image and workspace (`./scripts/run-autoaim-docker.sh image`, then `build`, once), because
-the sim image cannot build CV_Detection; `check` and `check-interfaces` also need
-`./scripts/run-sim.sh build`. After pulling new files, run both builds again: a symlink install picks up
-edits but not new files.
-
-With `gimbal_mode:=tracking` the gimbal's yaw joint puts `gimbal_yaw_link` between `turret_link` and
-`pitch_link`; `smoke_check.py` expects that tree when it sees it (27 checks with the aim stack). On WSL2
-the GUI costs real time (RTF 0.80 measured); use `--lite` (0.92) or `headless:=true` (0.99).
+The combined launch shares the Sentry, world and clock. Main practice selects
+production serial chassis and gimbal adapters; other presets can use direct ROS
+baselines. `/aim/hit` is analytical scoring, independent of optional physical
+RMOSS projectile contacts.
 
 ### Launch arguments
 
@@ -149,7 +82,7 @@ the GUI costs real time (RTF 0.80 measured); use `--lite` (0.92) or `headless:=t
 | `start`, `x`, `y`, `yaw` | auto | where the Sentry spawns. `auto`: the layout above (`camera_standoff`). `red`, `blue`, `custom` (with `x y yaw`): `sim.launch.py`'s spawns, as a nav run uses. The target still starts at the capture point and `camera_pose` follows the camera mount |
 | `with_camera`, `enable_camera`, `enable_lidar`, `foxglove`, `record`, `bag_dir`, `physics_step`, `real_time_factor`, `control_rate`, `kill_stale`, `chase` | false; the rest as `sim.launch.py` | passed to `sentry_sim`'s `sim.launch.py` |
 | `rviz_config` | autoaim | an RViz file, or the name of one in `rviz/` (`combined`) |
-| `namespace` | | robot namespace (multi-robot groundwork): the robot's topics and the aim nodes under `/<namespace>` (`aim_solution`, `gimbal/attitude`, `/aim/*`, `/odin1/*`, `/robot/odometry`, `/cmd_vel`, ...); `/clock`, `/tf`, `/aim_target/*` and `/sim/armor_truth` stay shared. Gazebo topics and TF frames are not prefixed yet, so a world still holds one robot. `run-autoaim.sh drive` and `control` do not follow it yet |
+| `namespace` | | robot namespace (multi-robot groundwork): the robot's topics and the aim nodes under `/<namespace>` (`aim_solution`, `gimbal/attitude`, `/aim/*`, `/odin1/*`, `/robot/odometry`, `/cmd_vel`, ...); `/clock`, `/tf`, `/aim_target/*` and `/sim/armor_truth` stay shared. Gazebo topics and TF frames are not prefixed yet, so a world still holds one robot. multi-robot operator control is not supported |
 
 Solver and tracker gains can also be changed while it runs:
 `ros2 param set /aim_solver_node actuator_delay_s 0.1` (parameters marked `[live]` in
@@ -157,74 +90,11 @@ Solver and tracker gains can also be changed while it runs:
 
 ## One controller for a running simulation
 
-One terminal, one command: `--control` puts the launch in the background with its output in a log file
-and gives the terminal to the controller, which drives the Sentry, drives the target, and switches the
-target between manual driving and its automatic trajectories.
-
-```bash
-./scripts/run-autoaim-docker.sh run --control gimbal_mode:=tracking trajectory:=strafe
-```
-
-```
-launch log: /home/ros/sentry_autoaim_runs/logs/autoaim_20261005_193918.log
-            follow it elsewhere with: tail -f /home/ros/.../autoaim_20261005_193918.log
-starting the simulation (Gazebo, the target and the aim stack) ..... ready
-```
-
-Ctrl-C or `ESC` stops the controller and the simulation together and prints the log path with its last
-eight lines. Plain `run` is unchanged: the launch keeps the terminal and its output streams there.
-A headless or timed (`duration_s`) run, and any run whose stdin is not a terminal (a sweep, CI), stays
-non-interactive: `--control` says so and runs the launch in the terminal as usual.
-
-The controller can also attach to a simulation that is already running, in a second terminal, which is
-what the separate `control` command does:
-
-```bash
-./scripts/run-autoaim-docker.sh control
-```
-
-For the combined sim in Docker it is `./scripts/run-sim.sh control` (the desktop `combined-sim.bat`
-opens it by itself). Each robot has its own keys, so both drive at the same time:
-
-```
-AUTOAIM SIM CONTROL
-
-Target mode:   MANUAL   (speed x1.00)
-Target paused: NO
-Target spin:   CCW 6.0 rad/s (level 6)
-Gimbal:        TRACKING (launch-time)
-
-          vx      vy      wz
-  Sentry  +0.50   +0.00   +0.00   <- WASD QE
-  Target  +0.80   +0.00   +6.00   <- IJKL UO, arrows (world frame)
-
-WASD Sentry | IJKL UO target | arrows spin | P pause | M 1-5 mode | H help | ESC exit
-```
-
-| Key | Does |
-|---|---|
-| `W`/`S` `A`/`D` `Q`/`E` | the Sentry: forward/back, strafe, rotate (`Shift` boosts) |
-| `I`/`K` `J`/`L` `U`/`O` | the target (robot 2): away from / toward the Sentry's side, left / right as seen from there, turn. World frame, so it drives straight while it spins; mirrored for `team:=blue` |
-| `Left` / `Right` | the target spins counter-clockwise / clockwise (spinning top), ramped at 8 rad/s^2; `U`/`O` wait while it spins |
-| `Up` / `Down` | spin faster (4, 6, 8, 10, 12 rad/s) / stop spinning |
-| `SPACE` | stop both robots and the spin now. Velocity only: no pose is moved and nothing is respawned |
-| `+`/`-` | speed of both robots |
-| `P` | pause / resume the target: freezes it **where it is**, resets nothing, and resumes the same sweep from the same place |
-| `M` | target to manual driving **from the base pose**, clearing a pause |
-| `1` `2` `3` `4` `5` | target trajectory: static, constant, strafe, circle, spin. Each one **returns the target to the base pose and heading first**, then starts at phase 0 |
-| `R` | the same return to base, keeping the current mode. The Sentry is untouched |
-| `C` | chase / free camera in the Gazebo GUI |
-| `H` | help |
-| `ESC` | quit; both robots are stopped first, the simulation keeps running |
-
-The target's keys take it over: pressing `I`/`J`/`K`/`L`/`U`/`O` or an arrow while a trajectory or a pause
-owns the target asks the driver to hand it over **where it is** (`aim_target_driver.py`'s `~/take_over`),
-with no trip home, so the key works at once. The mode keys still restart from the base pose. The Sentry's
-keys never touch the target and the target's never touch the Sentry.
-
-One demo, no restarts: drive the Sentry with `WASD` while `IJKL` moves robot 2 and `Left` spins it; press
-`3` for a strafe (it goes home first, then sweeps), `P` to freeze it mid-sweep, `P` again to continue, and
-`I` to take it back by hand from wherever it is.
+Use Practice controls in the dashboard or `./arc control`. The terminal's current
+help is authoritative for target trajectories and keyboard bindings. Browser WASD
+controls the Sentry only; do not assume terminal target keys work in the browser.
+Manual input is disabled in the Nav2 autonomy scenario. For ownership, release and
+stop behavior see [DASHBOARD.md](../../docs/DASHBOARD.md).
 
 ### Where a mode starts: the base pose
 
@@ -475,27 +345,10 @@ ports that path (`sentry_autoaim_sim/typec.py`) with two variants, values and so
 
 Pitch is clamped to +25 / -28 deg of IMU pitch (`robot_sentry.h:24-25`); the Sentry's yaw is unlimited.
 
-## Earlier results (schema 1, gimbal_mode tracking, current robot gains, accel_limited, 35 ms plant: not calibrated)
-
-| Trajectory | Result |
-|---|---|
-| static, 3 m, 15 deg off-axis | lock in 0.56 s, 0.06 deg RMS, every shot after lock hits |
-| constant 1 m/s, +-1 m | ~5 deg RMS, 2-4 % hits |
-| strafe 0.8 m at 0.5 Hz | 4 % hits |
-| circle 0.8 m at 0.15 rev/s | lock 1.0 s, 2.2 deg RMS, 23 % hits |
-| spin 6 rad/s | 27 % hits |
-| constant, `actuator_delay_s` 0 / 0.1 / 0.2 | 2 / 2 / 57 % hits after settling |
-
-On moving targets the solver's lead has the right sign and about 90 % of the right size; the error
-is the gimbal trailing its command by about 4-5 deg. With these firmware values that lag is expected:
-the slew rate is error x 8/s (2.4 deg behind a target crossing at 19 deg/s), plus the 0.2 packet filter
-and the plant. `actuator_delay_s` is 0 on the robot, so the solver does not lead for it. Whether this
-is the real "a little slow" depends on the firmware actually flashed and on the plant calibration.
-
 ## Limits of the model
 
 - Motor loops are a first-order lag (`plant_tau_s`); real cascaded PID dynamics, saturation and
-  backlash are not modelled until Phase 3 fits them to a real log.
+  backlash are not calibrated; fitting requires recorded physical feedback.
 - The gimbal joints follow the emulator kinematically; chassis tilt is not compensated in pitch.
 - Detections are perfect plate poses unless noise, latency or dropout are set; no camera image,
   exposure, motion blur or YOLO/PnP errors.

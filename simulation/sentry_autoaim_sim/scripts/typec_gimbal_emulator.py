@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Simulated Jetson-to-Type-C link and Type C gimbal control for the auto-aim simulation.
 
-Replaces stm32_serial_bridge (CV_Detection) and the Type C board, and keeps their contracts:
+transport=serial: the unchanged production stm32_serial_bridge speaks SP/ST over
+serial_port (PTY). This node consumes only serial commands and returns measured
+feedback as SP packets; the production bridge owns gimbal/attitude. The same
+firmware model and Gazebo joint commands are used in both modes.
+
+transport=ros (baseline): replaces stm32_serial_bridge and the Type C board, with:
   in   aim_solution (cv_auto_aim_interfaces/AimSolution), validated like
        stm32_serial_bridge_node.cpp handle_solution(): has_solution, output_mode "absolute", frame
        gimbal_inertial, increasing stamp no older than command_timeout_s, finite angles. An accepted
@@ -35,6 +40,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim.camera import parse_camera_pose
 from sentry_autoaim_sim.typec import FirstOrderPlant, TypeCVision
+from sentry_autoaim_sim.typec_serial import TypeCSerial
 
 FIRMWARE_PARAMS = {
     'variant': 'accel_limited', 'yaw_max_slew_deg_s': 60.0, 'pitch_max_slew_deg_s': 60.0,
@@ -54,7 +60,7 @@ class TypeCGimbalEmulator(Node):
             'plant_tau_s': 0.035, 'plant_max_rate_deg_s': 0.0, 'attitude_rate': 100.0,
             'attitude_stamp_offset_s': 0.0, 'command_timeout_s': 0.25, 'world_frame': 'odom',
             'base_frame': 'base_footprint', 'gimbal_link': 'pitch_link', 'mode': 'tracking',
-            'camera_pose': '',
+            'camera_pose': '', 'transport': 'ros', 'serial_port': '/tmp/arc_typec',
         }
         for name, value in node_params.items():
             self.declare_parameter(name, value)
@@ -62,6 +68,11 @@ class TypeCGimbalEmulator(Node):
         if self.p['mode'] not in ('fixed', 'tracking'):
             raise ValueError('mode must be fixed or tracking')
         self.fixed = self.p['mode'] == 'fixed'
+        if self.p['transport'] not in ('ros', 'serial'):
+            raise ValueError('transport must be ros or serial')
+        if self.fixed and self.p['transport'] == 'serial':
+            raise ValueError('serial Type C requires a moving tracking gimbal')
+        self.serial = TypeCSerial(self.p['serial_port']) if self.p['transport'] == 'serial' else None
         firmware = {name: self.get_parameter('firmware.' + name).value for name in FIRMWARE_PARAMS}
         self.board = TypeCVision(**firmware)
         self.dt = firmware['ctrl_dt_s']
@@ -84,9 +95,14 @@ class TypeCGimbalEmulator(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.yaw_pub = self.create_publisher(Float64, 'gimbal/yaw_cmd', 10)
         self.pitch_pub = self.create_publisher(Float64, 'gimbal/pitch_cmd', 10)
-        self.attitude_pub = self.create_publisher(GimbalAttitude, 'gimbal/attitude', 100)
+        self.attitude_pub = (None if self.serial else
+                             self.create_publisher(GimbalAttitude, 'gimbal/attitude', 100))
         self.commanded_pub = self.create_publisher(Vector3Stamped, '/aim/commanded', 10)
-        self.create_subscription(AimSolution, 'aim_solution', self.on_solution, 10)
+        if self.serial:
+            self.get_logger().info(f'virtual Type C SP/ST PTY: {self.p["serial_port"]}; '
+                                   'commands and feedback use the production serial bridge')
+        else:
+            self.create_subscription(AimSolution, 'aim_solution', self.on_solution, 10)
 
         self.measured = None          # (yaw_total_deg, pitch_deg, roll_rad) from TF
         self.chassis_yaw = 0.0        # world yaw of base_footprint, ROS sign (rad)
@@ -98,6 +114,7 @@ class TypeCGimbalEmulator(Node):
         self.has_target = False
         self.yaw_joint_cmd = 0.0
         self.previous_plant = None
+        self.previous_measurement = None
         self.rates = (0.0, 0.0)
         if self.fixed:
             self.measured = self.fixed_attitude
@@ -123,6 +140,15 @@ class TypeCGimbalEmulator(Node):
                 self.yaw_turns += 1
         self.last_yaw_wrapped = yaw_deg
         self.measured = (yaw_deg + 360.0 * self.yaw_turns, math.degrees(pitch), roll)
+        if self.serial:
+            stamp = Time.from_msg(link.header.stamp).nanoseconds
+            if self.previous_measurement is not None:
+                previous_stamp, previous_yaw, previous_pitch = self.previous_measurement
+                if stamp > previous_stamp:
+                    dt = (stamp - previous_stamp) * 1e-9
+                    self.rates = (math.radians(self.measured[0] - previous_yaw) / dt,
+                                  math.radians(self.measured[1] - previous_pitch) / dt)
+            self.previous_measurement = (stamp, *self.measured[:2])
         qb = base.transform.rotation
         rb = g.quaternion_to_matrix(qb.x, qb.y, qb.z, qb.w)
         self.chassis_yaw = math.atan2(rb[1, 0], rb[0, 0])
@@ -171,13 +197,19 @@ class TypeCGimbalEmulator(Node):
             self.yaw_plant.angle, self.pitch_plant.angle = yaw, pitch
             self.board.hold(yaw, pitch)
             self.initialized = True
+        if self.serial:
+            for mode, target_yaw, target_pitch in self.serial.receive():
+                self.has_target = mode != 0
+                self.last_valid_time = now
+                self.board.on_packet(now, math.degrees(target_yaw), math.degrees(target_pitch),
+                                     yaw, pitch, aim=self.has_target)
         # The bridge sends a no-target packet once commands stop arriving.
         if self.has_target and now - self.last_valid_time > self.p['command_timeout_s']:
             self.has_target = False
             self.board.on_packet(now, 0.0, 0.0, yaw, pitch, aim=False)
         yaw_cmd, pitch_cmd = self.board.tick(now, yaw, pitch)
         plant = (self.yaw_plant.step(yaw_cmd, self.dt), self.pitch_plant.step(pitch_cmd, self.dt))
-        if self.previous_plant is not None:
+        if self.previous_plant is not None and not self.serial:
             self.rates = tuple(math.radians(a - b) / self.dt for a, b in zip(plant, self.previous_plant))
         self.previous_plant = plant
 
@@ -192,6 +224,10 @@ class TypeCGimbalEmulator(Node):
         if self.measured is None:
             return
         yaw_deg, pitch_deg, roll = self.measured
+        if self.serial:
+            self.serial.feedback(g.wrap_angle(math.radians(yaw_deg)), math.radians(pitch_deg),
+                                 roll, *self.rates)
+            return
         now = self.get_clock().now()
         msg = GimbalAttitude()
         msg.header.stamp = Time(nanoseconds=now.nanoseconds - int(self.p['attitude_stamp_offset_s'] * 1e9)).to_msg()
@@ -204,6 +240,14 @@ class TypeCGimbalEmulator(Node):
         msg.roll = roll
         msg.yaw_rate, msg.pitch_rate = self.rates
         self.attitude_pub.publish(msg)
+
+    def destroy_node(self):
+        if self.serial:
+            self.get_logger().info(f'Type C serial: {self.serial.parser.frames} valid commands, '
+                                   f'{self.serial.parser.rejected} rejected')
+            self.serial.close()
+            self.serial = None
+        return super().destroy_node()
 
 
 def main():

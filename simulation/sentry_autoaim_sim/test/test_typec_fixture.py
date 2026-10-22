@@ -3,7 +3,7 @@
 Compiles a small C++ program against yolo_cpp/test/fixtures/typec_vision_reference.hpp (generated from
 the Type C firmware by CV_Detection's tools/snapshot-typec-vision.py), feeds it and the Python port the
 same random packets and ticks, and compares every command. Skipped when CV_Detection or a C++ compiler
-is not available. Set CV_DETECTION_DIR to the checkout (default: ../CV_Detection next to this repo).
+is not available. Set CV_DETECTION_DIR to the checkout (default: ArcSim's deps/CV_Detection).
 """
 import os
 from pathlib import Path
@@ -17,8 +17,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sentry_autoaim_sim.typec import TypeCVision  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[4]
-FIXTURE = Path(os.environ.get('CV_DETECTION_DIR', REPO.parent / 'CV_Detection')) \
+REPO = Path(__file__).resolve().parents[3]
+FIXTURE = Path(os.environ.get('CV_DETECTION_DIR', REPO / 'deps' / 'CV_Detection')) \
     / 'yolo_cpp' / 'test' / 'fixtures' / 'typec_vision_reference.hpp'
 
 HARNESS = r'''

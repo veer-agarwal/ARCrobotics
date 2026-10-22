@@ -1,0 +1,58 @@
+# The combined simulator: one Sentry running the real auto-aim pipeline against
+# the four-plate opponent, both driven from one controller in the terminal.
+# Normally started from the ArcSim dashboard (./arc). From the CLI:
+#   ./arc up scenarios/sentry_vs_opponent.yaml --drive
+# How it is watched (Visual or Headless) is chosen when it starts, not here.
+#
+# Real: CV_Detection's armor tracker, processor and aim solver.
+# Simulated: chassis (swerve virtual MCU), gimbal (virtual Type C board), Odin1.
+# Idealized: detections come from ground truth, not from a camera image.
+schema: arc-scenario/1
+name: sentry_vs_opponent
+title: Sentry vs opponent (free practice)
+category: practice
+description: Red Sentry with auto-aim against the four-plate opponent; one controller drives both.
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    chassis: mcu
+    gimbal_transport: serial
+    shooter: true
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      # The Robot POV in the dashboard. It costs GPU (640 x 480, 30 Hz); the
+      # other scenarios leave it off.
+      operator_camera: true
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      # Still until you drive it: I/J/K/L, U/O and the arrow keys take over at
+      # once; 1-5 switch trajectory (5 = spin).
+      trajectory: static
+run:
+  duration_s: 0          # 0: until you stop it
+  target_visibility: always
+referee:
+  enabled: false
+metrics:
+  bag: false

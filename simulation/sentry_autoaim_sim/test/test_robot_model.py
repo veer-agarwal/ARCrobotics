@@ -85,7 +85,7 @@ def test_robot_sdf_structure():
     assert publisher.findtext('topic') == tm.JOINT_STATE_TOPIC
 
 
-def test_collision_box_starts_above_the_floor_tiles_and_covers_the_plates():
+def test_collision_box_clears_floor_and_leaves_armor_exposed():
     root = ET.fromstring(rm.robot_sdf(0.192))
     collision = root.find('model/link[@name="body"]/collision')
     z = float(collision.findtext('pose').split()[2])
@@ -93,7 +93,7 @@ def test_collision_box_starts_above_the_floor_tiles_and_covers_the_plates():
     bottom = 0.192 + z - sz / 2.0
     assert bottom == pytest.approx(rm.COLLISION_BOTTOM_Z)
     assert bottom > 0.012 + 0.007 + 0.01                   # floor top + 7 mm tiles + margin
-    assert sx / 2.0 > rm.ARMOR_RADIUS_M and sy / 2.0 > rm.ARMOR_RADIUS_M
+    assert sx / 2.0 < rm.ARMOR_RADIUS_M - 0.03 and sy / 2.0 < rm.ARMOR_RADIUS_M - 0.03
     assert 0.192 + z + sz / 2.0 > 0.192 + 0.0625           # above the top edge of the plates
 
 
@@ -113,7 +113,7 @@ def test_robot_plate_copies_each_have_their_own_topic(tmp_path):
     for index in range(4):
         text = (tmp_path / f'armor_plate_red_{index}' / 'model.sdf').read_text()
         assert f'<model name="armor_plate_red_{index}">' in text
-        assert '<collision' not in text
+        assert ET.fromstring(text).find('model/link/collision').get('name') == 'target_collision'
         topics.append(ET.fromstring(text).find('model/plugin/odom_topic').text)
         assert f'<tf_topic>/aim_target/plate_{index}/tf</tf_topic>' in text
         config = (tmp_path / f'armor_plate_red_{index}' / 'model.config').read_text()

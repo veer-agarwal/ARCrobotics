@@ -1,5 +1,8 @@
 # 0002: Repurpose This Repository as the ARC Simulator
 
+Historical decision: runtime ownership was superseded by [ADR 0003](0003-own-the-simulator-packages.md). Use the root Quickstart for current commands.
+
+
 - Status: proposed
 - Date: 2026-10-16
 - Supersedes: [0001](0001-make-isaac-sim-a-standalone-repository.md)

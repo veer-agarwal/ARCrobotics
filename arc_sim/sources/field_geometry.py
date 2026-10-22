@@ -4,8 +4,8 @@ Pure standard library, so it runs under any Python 3 and is unit-testable
 without a simulator. It exists so a non-Gazebo backend (ManiSkill, for one) can
 build exactly the arena Gazebo uses, from the same file.
 
-Source of truth, in the pinned controls_odin1_nav (deps/controls_odin1_nav):
-    ros_ws/src/sentry_sim/worlds/arc_arena.sdf
+Source of truth, ArcSim's own simulator package:
+    simulation/sentry_sim/worlds/arc_arena.sdf
 
 That world is a single static model built from the team Onshape CAD. Every
 element is an axis-aligned or pitched box. There are no meshes, no cylinders,
@@ -20,12 +20,12 @@ The world also holds 108 bumpy-road tiles and 25 visual markers.
 those out; `TILE_PREFIXES` names what it filters and why. `all_boxes()`
 returns everything.
 """
+import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
 from .. import paths
 
-DEP = 'controls_odin1_nav'
 
 # Elements structural_boxes() leaves out. Keyed by name prefix.
 #   tile    108 bumpy-road tiles, 0.4 x 0.4 x 0.007, 7 mm proud of the floor.
@@ -67,8 +67,8 @@ class Box:
 
 
 def default_world_path():
-    """arc_arena.sdf in the sibling controls_odin1_nav checkout."""
-    return paths.dep_file(DEP, 'ros_ws', 'src', 'sentry_sim', 'worlds', 'arc_arena.sdf')
+    """simulation/sentry_sim/worlds/arc_arena.sdf."""
+    return os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'worlds', 'arc_arena.sdf')
 
 
 def _pose(element):

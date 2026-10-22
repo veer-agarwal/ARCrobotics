@@ -31,7 +31,7 @@ PLATE_COUNT = 4
 ARMOR_RADIUS_M = 0.26                     # CV_Detection aim_params.yaml robot_estimator.armor_radius_m
 PLATE_TILT_RAD = math.radians(15.0)       # geometry.TargetGeometry's default lean
 CHASSIS_VISUAL = (0.46, 0.46, 0.15)
-COLLISION_BOX = (0.56, 0.56, 0.22)        # covers the plates (their collisions are stripped)
+COLLISION_BOX = (0.40, 0.40, 0.22)        # inside the armor faces at radius 0.26 m
 COLLISION_BOTTOM_Z = 0.04                 # world z of the collision box bottom: clear of the 7 mm tiles
 FRICTION = 0.3                            # low, so a spinning robot 2 slides along a wall
 BODY_MASS_KG = 6.0
@@ -64,7 +64,7 @@ def plate_mounts(count=PLATE_COUNT, radius=ARMOR_RADIUS_M, tilt=PLATE_TILT_RAD):
 def prepare_robot_plates(source_dir, out_root, color, count=PLATE_COUNT):
     """Per-plate copies armor_plate_<color>_<i>, each publishing its pose on plate_topics()[i]."""
     for index, topic in enumerate(plate_topics(count)):
-        prepare_plate_model(source_dir, out_root, color, index=index, topic=topic)
+        prepare_plate_model(source_dir, out_root, color, index=index, topic=topic, physical=True)
     return out_root
 
 

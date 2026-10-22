@@ -7,6 +7,7 @@ drift apart. No ROS or Gazebo needed:
     python3 -m pytest test/test_odin1_mount.py
 """
 import math
+import os
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -19,8 +20,12 @@ TEST_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TEST_DIR))
 from check_model import render_urdf  # noqa: E402
 
-REPO_ROOT = TEST_DIR.parents[3]
-PROFILE = REPO_ROOT / 'config' / 'deployments' / 'shanghai_sentry.yaml'
+REPO_ROOT = TEST_DIR.parents[2]
+# The deployment profile is production configuration, so it stays in controls_odin1_nav: ArcSim
+# fetches it to deps/, and ./arc test points SENTRY_DEPLOYMENT_PROFILE at it in the container.
+PROFILE = Path(os.environ.get(
+    'SENTRY_DEPLOYMENT_PROFILE',
+    REPO_ROOT / 'deps' / 'controls_odin1_nav' / 'config' / 'deployments' / 'shanghai_sentry.yaml'))
 
 # Manifold Odin1 technical specifications:
 # https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html
@@ -181,3 +186,124 @@ def test_lidar_matches_the_odin1_datasheet(urdf, profile):
     minimum_range = profile['odin1']['minimum_range_m']
     assert float(sensor.findtext('lidar/range/min')) == pytest.approx(minimum_range)
     assert float(sensor.findtext('lidar/range/max')) == pytest.approx(MAX_RANGE_M)
+
+
+def test_ideal_range_baseline_changes_only_added_noise():
+    default, _ = render_urdf()
+    ideal, _ = render_urdf({'odin_range_noise_stddev': '0.0'})
+    default_tree, ideal_tree = ET.fromstring(default), ET.fromstring(ideal)
+    path = ".//sensor[@type='gpu_lidar']/lidar/noise/stddev"
+    assert float(default_tree.find(path).text) == .03
+    assert float(ideal_tree.find(path).text) == 0.
+    default_tree.find(path).text = ideal_tree.find(path).text
+    assert ET.tostring(default_tree) == ET.tostring(ideal_tree)
+
+
+def test_odin_output_callback_handles_tuple_quaternions():
+    """Exercise the actual callback with Humble's tuple return type, without ROS.
+
+    The live emulator previously died on its second moving pose. Include a
+    quaternion-sign reversal too: q and -q must describe the same attitude.
+    """
+    import ast
+    import copy
+    from types import SimpleNamespace as NS
+
+    def vector():
+        return NS(x=0., y=0., z=0.)
+
+    def quaternion():
+        return NS(x=0., y=0., z=0., w=1.)
+
+    def odometry():
+        return NS(header=NS(stamp=NS(sec=0, nanosec=0), frame_id='odom'),
+                  child_frame_id='base_footprint',
+                  pose=NS(pose=NS(position=vector(), orientation=quaternion())),
+                  twist=NS(twist=NS(linear=vector(), angular=vector())))
+
+    def transform():
+        return NS(header=None, child_frame_id='',
+                  transform=NS(translation=vector(), rotation=quaternion()))
+
+    def multiply(a, b):
+        av, bv = np.asarray(a[:3]), np.asarray(b[:3])
+        xyz = a[3]*bv + b[3]*av + np.cross(av, bv)
+        return tuple(xyz) + (a[3]*b[3] - np.dot(av, bv),)
+
+    def matrix(q):
+        # This regression uses yaw-only poses and an identity mount.
+        yaw = 2 * math.atan2(q[2], q[3])
+        c, s = math.cos(yaw), math.sin(yaw)
+        return np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+
+    source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
+    tree = ast.parse(source.read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
+    namespace = dict(Node=object, np=np, copy=copy, Time=lambda: None,
+                     Odometry=odometry, TransformStamped=transform,
+                     quaternion_matrix=matrix, quaternion_multiply=multiply)
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+    node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
+    node.model = NS(lookup_transform=lambda *args: transform())
+    emitted = []
+    node.tf = NS(sendTransform=lambda msg: None)
+    node.pubs = [NS(publish=lambda msg: emitted.append(msg))]
+    node.previous = None
+    for stamp, x, yaw, sign in ((0, 0., 0., 1), (100000000, .1, .1, 1),
+                                (200000000, .1, .1, -1)):
+        msg = odometry()
+        msg.header.stamp.nanosec = stamp
+        msg.pose.pose.position.x = x
+        msg.pose.pose.orientation.z = sign * math.sin(yaw/2)
+        msg.pose.pose.orientation.w = sign * math.cos(yaw/2)
+        node.pose(msg)
+    assert len(emitted) == 3
+    assert emitted[1].twist.twist.angular.z == pytest.approx(1.)
+    assert emitted[1].twist.twist.linear.x == pytest.approx(math.cos(.1))
+    assert emitted[2].twist.twist.angular.z == pytest.approx(0., abs=1e-9)
+    assert emitted[2].child_frame_id == 'imu'
+
+
+def test_odin_static_snapshot_survives_late_subscribers():
+    """Humble retains just the last static TF message from each publisher."""
+    import ast
+    from types import SimpleNamespace as NS
+
+    source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
+    cls = next(n for n in ast.parse(source.read_text()).body
+               if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
+    namespace = dict(Node=object)
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+    node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
+    identity = NS(child_frame_id='odom', header=NS(frame_id='map'))
+    node.static_transforms = {'odom': identity}
+    node.model = NS(set_transform_static=lambda *args: None)
+    retained = []
+    node.static_tf = NS(sendTransform=lambda transforms: retained.__setitem__(slice(None), transforms))
+    lidar = NS(child_frame_id='lidar')
+    node.static_model(NS(transforms=[lidar, NS(child_frame_id='imu'), NS(child_frame_id='turret_link')]))
+    assert {t.child_frame_id for t in retained} == {'odom', 'lidar'}
+    updated_lidar = NS(child_frame_id='lidar')
+    node.static_model(NS(transforms=[NS(child_frame_id='camera_link'), updated_lidar]))
+    assert {t.child_frame_id for t in retained} == {'odom', 'lidar', 'camera_link'}
+    assert identity in retained and updated_lidar in retained
+    assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
+
+
+def test_simulation_inflation_covers_deployment_footprint():
+    import importlib.util
+    from sentry_sim.autonomy import simulation_nav_overlay
+
+    source = PROFILE.parents[2] / 'ros_ws/src/ultraviolet_odin1_nav/scripts/deployment_profile.py'
+    spec = importlib.util.spec_from_file_location('arc_test_deployment', source)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    profile = module.load_deployment_profile(PROFILE)
+    original = profile.nav2_overlay()
+    overlay = simulation_nav_overlay(profile)
+    for name in ('local_costmap', 'global_costmap'):
+        radius = overlay[name][name]['ros__parameters']['inflation_layer']['inflation_radius']
+        assert radius > .53
+        assert original[name][name]['ros__parameters']['inflation_layer']['inflation_radius'] == .22
+    assert profile.nav2_overlay() == original

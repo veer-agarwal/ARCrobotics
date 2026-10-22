@@ -197,3 +197,36 @@ def propose(write=False, log=print, unreachable=None):
             handle.write('\n'.join(lines))
         pins()  # re-validate what was written
     return moved
+
+
+def controls_snapshot(root):
+    """Content identity of the actual editable inputs, including untracked files."""
+    import hashlib
+    from pathlib import Path
+    root = Path(root).expanduser().resolve()
+    if not head(str(root)):
+        raise RuntimeError(f'Controls checkout is not a Git working tree: {root}')
+    packages = {}
+    for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager'):
+        folder = root / 'ros_ws/src' / name
+        if not (folder / 'package.xml').is_file():
+            raise RuntimeError(f'Missing production package: {folder}')
+        digest = hashlib.sha256()
+        for path in sorted(folder.rglob('*')):
+            if path.is_file() and not any(p in ('__pycache__', '.pytest_cache', '.git') for p in path.parts):
+                digest.update(str(path.relative_to(folder)).encode() + b'\0' + path.read_bytes())
+        packages[name] = digest.hexdigest()
+    script = root / 'ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py'
+    return dict(path=str(root), head=head(str(root)), dirty=is_dirty(str(root)), packages=packages,
+                adapter_sha256=hashlib.sha256(script.read_bytes()).hexdigest())
+
+
+def controls_build_plan(current, previous):
+    """Conservative downstream closure for the three production Controls packages."""
+    if not previous:
+        return None  # first build includes ArcSim/CV dependencies too
+    changed = {p for p, digest in current['packages'].items()
+               if previous.get('packages', {}).get(p) != digest}
+    if 'rm_decision_interfaces' in changed:
+        changed.update(current['packages'])
+    return sorted(changed)

@@ -1,0 +1,55 @@
+# Current status
+
+Updated 2026-10-22. This is the verification summary for the current working tree.
+Saved runs are local, ignored evidence; they are not distributed with a clone.
+
+| Area | Implemented | Verification / limit |
+|---|---|---|
+| Production autonomy | Controls cloud filters/restamper, calibrated OctoMap, occupancy relay, planar robot frame, Nav2, smoother/collision monitor and serial MCU adapter | **Live baseline passed** on the development host, 2026-10-21: `20261021-202555-autonomy-verification-mswhb_yp`. About 12 cm goal error and 64 cm minimum robot-center-to-box-surface clearance. Zero added LiDAR range noise; not AGX qualification. |
+| Localization | `odin_output_emulator.py` provides Odin-shaped odometry/TF to production consumers | Ideal Gazebo pose, **not physical Odin SLAM or relocalization**. Production frame conversion runs; the estimator does not. |
+| Chassis | Actual production adapter → MCU protocol PTY → virtual MCU → Gazebo motors, with echo/health | Live motion, stop, timeout and feedback verified. Firmware dynamics remain uncalibrated. Autonomy uses production-filtered safety clouds; non-autonomy MCU practice uses raw cloud. |
+| Aim / gimbal | Actual CV tracker, processor, solver and serial bridge; virtual Type C with source-time detector correction | Serial path exercised. Complete moving-gimbal timing and settled-aim acceptance still require a passing consolidated hardware report; don't infer this from the autonomy pass. |
+| Camera / CV | Gazebo RGB and paired CameraInfo, dashboard POV; ideal armor detections | Camera verified at 640×480 with paired timestamps. The real image detector is not connected. |
+| Shooting | Optional attributed RMOSS ProjectileShooter, individual armor collisions, physical impact events, manual Fire | Harmonic compilation and isolated Gazebo flight/armor/body/wall/expiry checks were verified. Full production-aimed ROS/dashboard shooting acceptance remains pending. No ammo/heat authorization. |
+| Dashboard | Tactical map, POV, scenarios, recording, resets, Browser WASD, terminal and gamepad selection | Browser WASD confirmed working by the operator. Gamepad hardware acceptance remains pending. Match state is a manual placeholder. |
+| Click navigation | Practice-control toggle and numeric goals → existing production goal interface | JavaScript coordinate/bounds/error checks pass. Live map-click-to-motion verification remains pending. Marker means requested goal, not accepted or arrived. |
+| Local Controls development | Read-only selected checkout, isolated workspace, affected-package rebuilds, source hashes and parameter demonstration | Host/package-selection and launcher checks pass. **Selected-checkout compilation and Gazebo verification pending** using the dashboard's “Verify local autonomy and stop”. |
+| Decision-making | Production mission manager runs | Waits for referee state; no connected autonomous mission-to-goal dispatcher in this demonstration. |
+| AGX Orin | Native ARM64 image/build path, bounded builds, architecture guards and environment evidence | Physical AGX qualification pending. Headless rendering still needs the GPU. |
+
+## Production, simulated and idealized
+
+Stable mode uses the full SHAs in `arc.repos`: Controls `673be11…`, CV `c510a54…`.
+Local Development selects an existing Controls checkout while CV remains pinned.
+The dashboard and `run.json` record the selected source; source changes are never
+committed or pushed by ArcSim.
+
+Production owns tracking/aiming, serial adapters, cloud processing, mapping,
+Nav2 and planar frame conversion. ArcSim owns virtual boards, motor/sensor models,
+worlds, opponents and UI. Detections and Odin localization output are idealized.
+
+`/aim/hit` scores an analytical aim ray; physical projectile contact events are
+separate. Neither decrements HP or authorizes firing. Match Pause pauses the
+placeholder timer, not Gazebo physics.
+
+## Remaining acceptance
+
+- `./arc check --hardware`: complete ROS drive/aim/camera/physical-shot checks.
+- Dashboard **Local Development → Verify local autonomy and stop**: prove the
+  chosen source/mapping binary and 0.1 m/s production parameter in Gazebo.
+- Map-click navigation, gamepad hardware, reset/record workflows: interactive checks.
+- `./arc check --autonomy` on AGX: native build, GPU sensors and actual navigation.
+
+Host tests and historical package test passes are useful regression evidence,
+but aren't blanket acceptance of later changes. Keep each run's `verification.json`,
+`run.json` and logs when reporting a pass.
+
+## Not implemented
+
+Physical Odin estimator/relocalization; real camera-based detector integration;
+measured sensor/motor fidelity; multiple independently controlled Sentries;
+referee damage, ammunition, heat, death/respawn and match rules; autonomous
+opponent strategy and mission-to-navigation dispatch.
+
+The Controls fallback remains untouched. See [architecture](docs/ARCHITECTURE.md)
+for execution paths and [roadmap](ROADMAP.md) for the next milestones.

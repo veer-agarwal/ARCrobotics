@@ -14,14 +14,16 @@ repositories:
   controls_odin1_nav:
     type: git
     url: git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git
-    # odin1-gazebo-sim: Gazebo simulator (sentry_sim, sentry_autoaim_sim), nav,
-    # referee and mission packages.
+    # odin1-gazebo-sim: production nav, referee and mission packages and the
+    # deployment profiles (the Odin1 mount calibration). The simulator packages
+    # moved to simulation/ (docs/MIGRATION.md); this pin did not need to move.
     version: 673be11f8a447de7f4276d91b54673b37e37ee6d
   CV_Detection:
     type: git
     url: git@gitlab.com:nyu-robomaster/CV_Detection.git
     # gazebo-sim-CV: detector, tracker, processor, solver, stm32_serial_bridge
-    # and cv_auto_aim_interfaces.
+    # and cv_auto_aim_interfaces. ./arc builds cv_auto_aim_interfaces and
+    # yolo_cpp from this checkout (docker/entry.sh build).
     version: c510a542423acc7a3d45402601a5a0ef0af562c8
   TR-Simulation-ARCTIC-2026:
     type: git

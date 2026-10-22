@@ -371,68 +371,8 @@ def test_a_rapid_sequence_leaves_both_robots_drivable():
 
 
 # ---- the wrappers ------------------------------------------------------------------------------------
-REPO = os.path.abspath(os.path.join(PKG, '..', '..', '..'))
-
-
-def script(name):
-    with open(os.path.join(REPO, 'scripts', name), encoding='utf-8') as f:
-        return f.read()
-
-
-def test_the_native_wrapper_keeps_drive_and_drive_target_and_adds_control():
-    """The older per-actor commands are not replaced; the controller is a third one."""
-    text = script('run-autoaim.sh')
-    for command in ('control)', 'drive)', 'drive-target)'):
-        assert f'    {command}' in text, f'{command} missing from the run-autoaim.sh commands'
-    assert 'autoaim_control.py' in text
-    assert 'drive_teleop.py' in text            # drive still runs the old teleop
-
-
-def test_the_docker_wrapper_runs_the_controller_in_the_running_container():
-    """control must attach to the container the simulation is in (docker exec), not start a new one."""
-    text = script('run-autoaim-docker.sh')
-    assert 'exec_in_container control' in text
-    assert 'exec_in_container drive ' in text and 'exec_in_container drive-target ' in text
-    # exec_in_container runs the native script by name, so the container's ROS and workspace are the
-    # ones the simulation uses, and it checks that a container is actually running first.
-    assert 'docker_command[@]}" exec -it "${container_name}" ./scripts/run-autoaim.sh' in text
-    assert 'require_running' in text
-
-
-def bash_control_mode(interactive, *arguments):
-    """control_mode_reason from scripts/lib/control_mode.sh, as the wrapper calls it."""
-    library = os.path.join(REPO, 'scripts', 'lib', 'control_mode.sh')
-    command = f'source {library}; control_mode_reason ' + ' '.join(
-        [str(interactive)] + [f"'{a}'" for a in arguments])
-    return subprocess.run(['bash', '-c', command], capture_output=True, text=True,
-                          check=True).stdout.strip()
-
-
-def test_run_control_takes_the_terminal_only_for_a_run_a_person_is_watching():
-    """The guard that decides whether --control may own stdin (scripts/lib/control_mode.sh)."""
-    assert bash_control_mode(1) == ''                                   # a plain interactive run
-    assert bash_control_mode(1, 'gimbal_mode:=tracking', 'trajectory:=strafe') == ''
-    assert bash_control_mode(1, 'duration_s:=0') == ''                  # 0 means "until Ctrl+C"
-    assert bash_control_mode(1, 'duration_s:=0.0') == ''
-    assert bash_control_mode(1, 'headless:=false') == ''
-    assert 'not a terminal' in bash_control_mode(0)                     # a pipe: CI, a sweep
-    assert 'headless' in bash_control_mode(1, 'headless:=true')
-    assert 'timed run' in bash_control_mode(1, 'duration_s:=20')
-
-
-def test_run_control_keeps_the_launch_alive_separately_and_stops_it_on_exit():
-    """The pieces run --control depends on, in scripts/run-autoaim.sh."""
-    text = script('run-autoaim.sh')
-    # Job control, or bash gives the background launch SIGINT=ignore and nothing can interrupt it.
-    assert 'set -m' in text
-    assert '>"${control_log}" 2>&1 </dev/null &' in text                # logs to a file, no stdin
-    assert "trap 'stop_launch; log_tail \"${control_log}\"' EXIT" in text
-    assert "trap 'exit 130' INT" in text                                # the EXIT trap gets to finish
-    assert 'kill -INT -- "-${pid}"' in text                             # the launch's whole group
-    assert 'ros2 param get /aim_target_driver trajectory' in text       # wait until the sim answers
-    assert 'tail -n 8' in text                                          # the last lines on exit
-    # Plain run must still hand the terminal to the launch.
-    assert 'launch "${arguments[@]}"' in text
+# In ArcSim the controller is started by ./arc (up --drive, control), not by controls_odin1_nav's
+# scripts/run-autoaim*.sh; ArcSim's tests/unit/test_gazebo_backend.py checks that argv instead.
 
 
 def test_no_cv_detection_file_is_touched_by_the_controller():

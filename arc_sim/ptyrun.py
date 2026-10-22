@@ -2,8 +2,8 @@
 
     python3 -m arc_sim.ptyrun LOGFILE -- COMMAND [ARGS...]
 
-`./arc up` starts the simulator in the background, but run-sim.sh calls
-`docker compose run` on a service with `tty: true`, which expects a terminal.
+`./arc up` starts the simulator in the background, with `docker compose run`
+on a service with `tty: true`, which expects a terminal.
 Running it on a pseudo-terminal gives it one, so it behaves exactly as it does
 when a person types the command, and its output still lands in the run log.
 

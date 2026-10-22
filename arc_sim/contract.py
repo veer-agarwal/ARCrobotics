@@ -8,13 +8,22 @@ from . import paths
 
 INTERFACES = os.path.join(paths.CONTRACT_DIR, 'interfaces.yaml')
 CONTRACT_MD = os.path.join(paths.CONTRACT_DIR, 'CONTRACT.md')
-ROLES = ('command', 'sensor', 'state', 'truth', 'referee', 'operator')
+ROLES = ('command', 'sensor', 'state', 'truth', 'validation', 'referee', 'operator')
 SCOPES = ('robot', 'global')
 
 
 def load():
     with open(INTERFACES, encoding='utf-8') as handle:
         return yaml.safe_load(handle)
+
+
+def source_path(spec):
+    """The file a `source:` or `tool:` entry names. `arc:<path>` is this
+    repository; `<dependency>:<path>` is that dependency's checkout."""
+    origin, _, rel = spec.partition(':')
+    if origin == 'arc':
+        return os.path.join(paths.REPO_ROOT, rel)
+    return os.path.join(paths.dep(origin), rel)
 
 
 def topics(data=None):
@@ -82,6 +91,7 @@ def render_markdown(data=None):
                         ('sensor', 'Sensors: robot to stack'),
                         ('state', 'State: robot to stack'),
                         ('truth', 'Ground truth: simulator only'),
+                        ('validation', 'Validation: the stack scored against truth, simulator only'),
                         ('referee', 'Referee'),
                         ('operator', 'Operator')):
         rows = [t for t in data['topics'] if t['role'] == role]
@@ -95,12 +105,23 @@ def render_markdown(data=None):
                        f'{_cell(t.get("notes"))} |')
         out.append('')
     if any(t['role'] == 'truth' for t in data['topics']):
-        out += ['Production nodes must not subscribe to a truth topic outside a '
-                'validation scenario. `/robot/odometry` is the one current exception: '
-                'Nav2 consumes it because no simulated localization exists yet.', '']
+        out += ['Production nodes must not subscribe to a truth or validation topic '
+                'outside a validation scenario; `./arc check --live` checks this for the '
+                'auto-aim nodes. In autonomy mode, Nav2 consumes production planar '
+                '`/robot/odometry` derived from explicitly emulated Odin output; '
+                'the physical estimator is absent. Non-autonomy odometry is Gazebo truth. '
+                '`detector/armors` is a sensor topic, but in simulation it is idealized: '
+                'computed from truth, not from a camera image.', '']
     out += ['## TF tree, per robot', '', '| Parent | Child | Published by |', '|---|---|---|']
     for edge in data['frames']:
         out.append(f'| `{edge["parent"]}` | `{edge["child"]}` | {edge["publisher"]} |')
+    for name, variant in data.get('variants', {}).items():
+        out += ['', f'Variant `{name}`, when {variant["when"]}: joints '
+                + ', '.join(f'`{j}`' for j in variant['joint_names_added']) + ' added; '
+                + ', '.join(f'`{e["parent"]} -> {e["child"]}`' for e in variant['frames_replaced'])
+                + ' replaced by '
+                + ', '.join(f'`{e["parent"]} -> {e["child"]}`' for e in variant['frames_added'])
+                + '.']
     out += ['', 'The `odom` frame coincides with the world (arena) frame: odometry is the '
             'world pose, not the pose relative to the spawn. Twist is in the body frame.',
             '', '## Joint states', '',

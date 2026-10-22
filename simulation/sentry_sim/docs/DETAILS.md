@@ -3,8 +3,7 @@
 ## What this is
 
 Gazebo Harmonic (gz-sim 8, DART) simulation of the NYU ARC Sentry with a simulated Manifold Odin1
-LiDAR + IMU, for ROS 2 Humble on Ubuntu 22.04. The same package runs on the Jetson AGX Orin
-(headless). It exists so `controls_odin1_nav` (Nav2) and the gimbal code can be exercised without
+LiDAR + IMU, for ROS 2 Humble on Ubuntu 22.04. The ARM64 build path targets Jetson AGX Orin; physical AGX qualification is pending. It exists so `controls_odin1_nav` (Nav2) and the gimbal code can be exercised without
 the robot: the chassis is four physically simulated swerve modules driven by a `/cmd_vel` to
 per-module controller with the real motor limits, the gimbal pitch is a force-mode PID joint, and
 the Odin1 publishes a 240 x 180 point cloud at 15 Hz in the `lidar` frame plus a 200 Hz IMU.
@@ -37,28 +36,17 @@ sentry_sim/
   scripts/swerve_controller.py    /cmd_vel -> 4 steer rates + 4 wheel speeds, speed/accel/steer limits, latency
   scripts/wheel_odometry.py       /joint_states -> /wheel_odom (FK), /odom_error vs ground truth
   scripts/wasd_teleop.py          keyboard teleop (WASD/QE/RF), hold or latch mode
-  scripts/demo_drive.py           scripted drive for the video (--section name|all)
   scripts/diagnose.sh             versions, stale processes, model expansion, live gz + ROS checks
   test/check_model.py             static URDF / bridge / world / kinematics consistency check (no Gazebo)
   test/pybullet_drive_test.py     physics regression test in PyBullet (no Gazebo)
 ```
 
-## Install
+## Build environment
 
-```bash
-sudo apt install ros-humble-ros-gzharmonic ros-humble-xacro ros-humble-robot-state-publisher \
-                 ros-humble-rviz2 ros-humble-tf2-tools ros-humble-rqt-image-view
-sudo apt install ros-humble-foxglove-bridge      # optional, foxglove:=true
-pip install pybullet xacro                       # only for the offline tests
-pip install trimesh                              # only for import_cad_meshes.py --to-stl / gen_wheel_meshes.py
-
-mkdir -p ~/arc/sentry_ws/src && cd ~/arc/sentry_ws/src
-# put this folder here (git clone, or copy sentry_sim/)
-cd ~/arc/sentry_ws && colcon build --symlink-install && source install/setup.bash
-```
-
-`--symlink-install` matters: xacro, worlds, launch and scripts are then read from `src/`, so an edit
-does not need a rebuild. Without it, an old model keeps loading until you `colcon build` again.
+Use `./arc bootstrap` and the repository [Quickstart](../../../QUICKSTART.md).
+The low-level ROS commands below assume the built ArcSim container; they are
+model-development tools, not host installation instructions. AGX qualification
+is pending. Normal operators should use the existing dashboard.
 
 ## Run
 
@@ -156,20 +144,10 @@ ros2 topic pub -1 /gimbal/pitch_cmd std_msgs/msg/Float64 "{data: -0.3}"   # 17 d
 ros2 topic pub -1 /gimbal/pitch_cmd std_msgs/msg/Float64 "{data: 0.0}"
 ```
 
-## Demo drive for the video
+## Demonstrations
 
-`demo_drive.py` publishes `/cmd_vel` and `/gimbal/pitch_cmd` at 20 Hz and closes the loop on
-`/robot/odometry` for the `goto` section:
-
-```bash
-ros2 run sentry_sim demo_drive.py                              # all sections in order
-ros2 run sentry_sim demo_drive.py --section forward,spin,gimbal --speed 1.5
-ros2 run sentry_sim demo_drive.py --section goto              # up the red high-ground west ramp and back
-```
-
-Sections: `settle`, `forward`, `backward`, `strafe_left`, `strafe_right`, `spin`, `figure8`,
-`gimbal`, `goto`, `stop`. It always finishes with a zero twist, also on Ctrl-C. Add `record:=true`
-to the launch to bag the run.
+Use the dashboard [demonstration](DEMO.md). The one-off video trajectory script
+was retired; it was not a navigation implementation.
 
 ## Topics and frames
 
@@ -197,22 +175,18 @@ ground under the yaw axis, +X forward, +Y left, +Z up. The chassis is not a sepa
 the real Sentry does not track chassis yaw, so `turret_link` is the rigid body and carries the
 chassis geometry; the four steer modules rotate under it.
 
-## Nav2 hookup
+## Nav2 integration
 
-The Part 2 topics are available with simulation time. The hardware navigation
-stack does not yet run unchanged against this simulation:
+`scenarios/jetson_autonomy.yaml` uses production cloud filters, OctoMap and Nav2
+through `sentry_sim/autonomy.py`. `odin_output_emulator.py` converts Gazebo pose
+into Odin-shaped odometry/TF; production `planar_robot_frame.py` then publishes
+planar `/robot/odometry`. Raw model TF is isolated to avoid competing parents.
+This is ideal localization output, not the physical Odin estimator. The motor
+layer receives the actual production adapter through the virtual MCU.
 
-- point cloud on `/odin1/cloud_raw`, frame `lidar` (same frame name and mount pose as the deployment yaml)
-- odometry on `/robot/odometry` (frame `odom`, child `base_footprint`) from Gazebo ground truth, which stands
-  in for the Odin1 onboard odometry the real stack consumes
-- `/wheel_odom` is the swerve dead-reckoning estimate for comparison; `/odom_error` shows how far it
-  drifts (centimetres over a lap, more after wheel slip on ramps and bumps)
-- `odom -> base_footprint` TF comes from Gazebo, the static tree from `robot_state_publisher`
-
-The simulation image does not include Nav2 or the project mapping filters.
-Its `base_footprint` tilts on ramps, and its TF tree differs from the hardware
-Odin pipeline. Resolve these differences before adding navigation.
-See the [Part 2 acceptance procedure](../../../../docs/simulation/ODIN1_SIM.md#part-2-bridge-and-acceptance).
+Non-autonomy scenarios retain direct Gazebo odometry and the original model TF.
+`/wheel_odom` remains an independent joint-based comparison. See
+[architecture](../../../docs/ARCHITECTURE.md#autonomy-boundary).
 
 ## Physics and actuator model
 
@@ -248,21 +222,20 @@ What is not modelled:
 
 ```bash
 ros2 run sentry_sim diagnose.sh          # versions, stale processes, env, xacro expansion, live gz + ROS checks
-ros2 run sentry_sim diagnose.sh --kill   # also kill stale gz sim / bridge / rsp / swerve_controller
+./arc down  # from the host repository root; stop the owned run
 ```
 
-The most common failure mode is a stale Gazebo server: a previous `gz sim` (or bridge) is still
-running, so the new launch attaches to the old world and you see the robot float, an old model
-appear, or topics with no data. The launch runs `kill_stale:=true` by default; if you disabled it
-or something survived, run `pkill -f "gz sim"` (and `pkill -f parameter_bridge`) and relaunch. If
-edits to the xacro or world do not show up, the workspace was built without `--symlink-install`:
-rebuild, or use `colcon build --symlink-install` once.
+For a stale run, use `./arc down` from the host repository root and restart
+through ArcSim. Inspect the saved backend log for model or bridge errors. Avoid
+broad process-killing commands that could affect another ROS workspace. Source
+changes may require a workspace rebuild; use the existing bootstrap or Local
+Development build path rather than creating a second workspace.
 
 ## Tests
 
 ```bash
-python3 src/sentry_sim/test/check_model.py [--verbose]           # xacro + xmllint only; `gz sdf -p` if gz is on PATH
-python3 src/sentry_sim/test/pybullet_drive_test.py [--verbose] [--gui]   # pip install pybullet xacro
+python3 simulation/sentry_sim/test/check_model.py           # xacro + xmllint only; `gz sdf -p` if gz is on PATH
+python3 simulation/sentry_sim/test/pybullet_drive_test.py   # pip install pybullet xacro
 ros2 run sentry_sim wasd_teleop.py --selftest                     # key handling logic, no tty / ROS needed
 ```
 

@@ -22,16 +22,20 @@
 #   state     robot -> stack, simulator-provided state the real robot gets elsewhere
 #   truth     simulator ground truth; production nodes must not consume it
 #             outside a validation scenario
+#   validation  scores of the production stack against truth (aim error, hit);
+#             simulator only, never an input to production nodes
 #   referee   game state
 #   operator  operator tools only
 #
-# source: where the name is defined today, as <dependency>:<path>. The contract
-# tests read these files at the pinned commit and fail on any drift.
+# source: where the name is defined today, as <origin>:<path>. arc: is this
+# repository (the simulator packages in simulation/); any other origin is a
+# pinned dependency in deps/. The contract tests read these files and fail on
+# any drift.
 schema: arc-contract/1
 
 ros:
   distro: humble
-  default_domain_id: 42      # compose.sim.yaml ODIN1_SIM_ROS_DOMAIN_ID
+  default_domain_id: 42      # docker/compose.yaml ARC_ROS_DOMAIN_ID
   use_sim_time: true         # required on every node in a simulation run
   clock: /clock
 
@@ -55,6 +59,8 @@ frames:
   - {parent: odin1_link,     child: imu,            publisher: robot_state_publisher}
   - {parent: pitch_link,     child: camera_link,    publisher: robot_state_publisher}
   - {parent: camera_link,    child: camera_optical, publisher: robot_state_publisher}
+# The auto-aim gimbal (sentry_autoaim_sim, gimbal: tracking) adds a turret yaw
+# joint, so the gimbal tree differs; see variants.aim_gimbal below.
 # Frames used by the aim stack. gimbal_inertial is a frame ID carried in
 # AimSolution and GimbalAttitude headers, not a TF edge.
 aim_frames: [gimbal_inertial, camera_optical_frame]
@@ -97,6 +103,19 @@ drivetrains:
       direction fixed in the wheel frame. PhysX materials have no
       direction-dependent friction either, so the same limitation applies.
 
+# Variants of the robot description. A scenario selects one by its Sentry's
+# gimbal field; the checks pick the matching tree.
+variants:
+  aim_gimbal:
+    when: 'gimbal: tracking (combined_sim.launch.py, gimbal_mode:=tracking)'
+    joint_names_added: [yaw_joint]
+    frames_replaced:
+      - {parent: turret_link, child: pitch_link}
+    frames_added:
+      - {parent: turret_link,     child: gimbal_yaw_link, publisher: robot_state_publisher}
+      - {parent: gimbal_yaw_link, child: pitch_link,      publisher: robot_state_publisher}
+    smoke_tf_edges_source: smoke_check.py AIM_GIMBAL_TF_EDGES (picked automatically when gimbal_yaw_link is seen)
+
 # Edges the existing smoke check requires (smoke_check.py DEFAULT_TF_EDGES).
 smoke_tf_edges:
   - [odom, base_footprint]
@@ -115,7 +134,7 @@ topics:
     frame: base_footprint (body velocity)
     producers: [Nav2 collision monitor, teleop]
     consumers: [real MCU adapter, simulated swerve_controller.py]
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/scripts/swerve_controller.py
+    source: arc:simulation/sentry_sim/scripts/swerve_controller.py
 
   - name: aim_solution
     type: cv_auto_aim_interfaces/msg/AimSolution
@@ -132,7 +151,7 @@ topics:
     scope: global
     role: state
     rate_hz: null            # every simulation step
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /odin1/cloud_raw
     type: sensor_msgs/msg/PointCloud2
@@ -144,7 +163,7 @@ topics:
       FLOAT32 x/y/z; at most 240 x 180 points; 120 x 90 deg; 0.20-30 m;
       non-finite out of range. imu -> lidar is the identity transform (the real
       factory extrinsic is not in Git).
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /odin1/imu
     type: sensor_msgs/msg/Imu
@@ -152,7 +171,7 @@ topics:
     role: sensor
     frame: imu
     rate_hz: 200
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /robot/odometry
     type: nav_msgs/msg/Odometry
@@ -168,7 +187,7 @@ topics:
       base_footprint). The real robot gets odometry from Odin localization
       instead; truth moves to /sim/truth/odometry once a simulated localization
       path exists.
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /joint_states
     type: sensor_msgs/msg/JointState
@@ -178,14 +197,14 @@ topics:
     notes: >-
       Must carry the joint names below; robot_state_publisher builds the TF tree
       below base_footprint from them and the robot description.
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /tf
     type: tf2_msgs/msg/TFMessage
     scope: global
     role: state
     notes: global; per-robot frames are prefixed in multi-robot mode
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: gimbal/attitude
     type: cv_auto_aim_interfaces/msg/GimbalAttitude
@@ -206,14 +225,14 @@ topics:
       fx = fy = 386.8. Not the operator camera. The production detector reads the
       Basler or RealSense directly, not this topic; a ROS-image input for the
       detector is a known gap.
-    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/camera_bridge.yaml
+    source: arc:simulation/sentry_autoaim_sim/config/camera_bridge.yaml
 
   - name: /camera_info
     type: sensor_msgs/msg/CameraInfo
     scope: robot
     role: sensor
     frame: camera_optical_frame
-    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/camera_bridge.yaml
+    source: arc:simulation/sentry_autoaim_sim/config/camera_bridge.yaml
 
   - name: /camera/image
     type: sensor_msgs/msg/Image
@@ -222,7 +241,7 @@ topics:
     frame: camera_optical
     rate_hz: 30
     notes: operator first-person camera, 640 x 480, 1.2 rad; not the aim camera
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /camera/camera_info
     type: sensor_msgs/msg/CameraInfo
@@ -231,20 +250,101 @@ topics:
     frame: camera_optical
     rate_hz: 30
     notes: fx = fy = 467.7, cx = 320, cy = 240 (640 x 480 over 1.2 rad)
-    source: controls_odin1_nav:ros_ws/src/sentry_sim/config/gazebo_bridge.yaml
+    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   # ---- ground truth: simulator only --------------------------------------
   - name: /sim/armor_truth
     type: vision_msgs/msg/Detection3DArray
     scope: global
     role: truth
-    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/sentry_autoaim_sim/truth.py
+    source: arc:simulation/sentry_autoaim_sim/sentry_autoaim_sim/truth.py
 
   - name: /aim_target/plate_pose
     type: nav_msgs/msg/Odometry
     scope: global
     role: truth
-    source: controls_odin1_nav:ros_ws/src/sentry_autoaim_sim/config/autoaim_bridge.yaml
+    source: arc:simulation/sentry_autoaim_sim/config/autoaim_bridge.yaml
+
+  - name: /aim_target/plate_<i>/pose
+    type: nav_msgs/msg/Odometry
+    scope: global
+    role: truth
+    rate_hz: 200
+    notes: >-
+      The four-plate opponent's plates, i = 0..3, from Gazebo. The ideal
+      detector, the armor truth and the aim metrics read them.
+    source: arc:simulation/sentry_autoaim_sim/config/robot_bridge.yaml
+
+  - name: /aim_target/t0
+    type: std_msgs/msg/Float64
+    scope: global
+    role: truth
+    notes: simulation time the opponent's trajectory starts (latched)
+    source: arc:simulation/sentry_autoaim_sim/sentry_autoaim_sim/params.py
+
+  # ---- ideal perception: from truth, standing in for a real sensor ---------
+  - name: detector/armors
+    type: cv_auto_aim_interfaces/msg/Armors
+    scope: robot
+    role: sensor
+    frame: camera_optical_frame
+    notes: >-
+      IDEALIZED. Published by gt_armor_detector.py from the plate truth, in the
+      production detector's message, so the real tracker consumes it unchanged.
+      On the robot, CV_Detection's detector publishes it from camera images.
+      Latency, noise and dropout are injectable and 0 by default.
+    producers: [real YOLO detector, simulated gt_armor_detector.py]
+    source: arc:simulation/sentry_autoaim_sim/scripts/gt_armor_detector.py
+
+  # ---- validation: the production stack scored against truth ---------------
+  - name: /aim/error
+    type: geometry_msgs/msg/Vector3Stamped
+    scope: global
+    role: validation
+    notes: aim_metrics.py, the commanded aim against the true plate
+    source: arc:simulation/sentry_autoaim_sim/scripts/aim_metrics.py
+
+  - name: /aim/hit
+    type: std_msgs/msg/Bool
+    scope: global
+    role: validation
+    notes: does the aim ray cross the true plate rectangle (no projectile is fired)
+    source: arc:simulation/sentry_autoaim_sim/scripts/aim_metrics.py
+
+  - name: /aim/truth_error
+    type: geometry_msgs/msg/Vector3Stamped
+    scope: global
+    role: validation
+    notes: aim_truth_eval.py, the production aim solution against /sim/armor_truth
+    source: arc:simulation/sentry_autoaim_sim/scripts/aim_truth_eval.py
+
+  - name: /aim/plate_visible
+    type: std_msgs/msg/Bool
+    scope: global
+    role: validation
+    source: arc:simulation/sentry_autoaim_sim/scripts/gt_armor_detector.py
+
+  - name: /aim/commanded
+    type: geometry_msgs/msg/Vector3Stamped
+    scope: global
+    role: validation
+    notes: what the virtual Type C board was told, for the metrics
+    source: arc:simulation/sentry_autoaim_sim/scripts/typec_gimbal_emulator.py
+
+  # ---- operator: driving the opponent -------------------------------------
+  - name: /aim_target/cmd_vel_world
+    type: geometry_msgs/msg/Twist
+    scope: global
+    role: operator
+    notes: the controller drives the opponent in the world frame (manual mode)
+    source: arc:simulation/sentry_autoaim_sim/scripts/aim_target_driver.py
+
+  - name: /aim_target/cmd_vel
+    type: geometry_msgs/msg/Twist
+    scope: global
+    role: operator
+    notes: the same in the opponent's body frame
+    source: arc:simulation/sentry_autoaim_sim/scripts/aim_target_driver.py
 
   # ---- referee and mission -----------------------------------------------
   - name: /game_status
@@ -310,12 +410,16 @@ services:
 # Behind the virtual boards. A backend may use these internally; the stack and
 # the checks must not depend on them.
 backend_private:
+  - {name: /shooter/fire, backend: gazebo}
+  - {name: /referee_system/shoot_info, backend: gazebo}
+  - {name: /referee_system/attack_info, backend: gazebo}
   - {name: '/swerve/{fl,fr,rl,rr}/steer_vel', backend: gazebo}
   - {name: '/swerve/{fl,fr,rl,rr}/wheel', backend: gazebo}
   - {name: /gimbal/pitch_cmd, backend: gazebo}
   - {name: /gimbal/yaw_cmd, backend: gazebo}
   - {name: '/aim_target/{x,y,yaw}_cmd', backend: gazebo}
   - {name: /aim_target/joint_states, backend: gazebo}
+  - {name: '/aim_target/{x,y,yaw}_vel', backend: gazebo}
 
 # Rates the existing smoke check measures against /clock, +/- 15 %.
 smoke_rates:
@@ -326,6 +430,10 @@ smoke_rates:
 
 # Acceptance: the existing checkers, run unchanged against any backend.
 checks:
-  - {name: smoke, tool: 'controls_odin1_nav:scripts/smoke_test.sh', covers: '/clock, rates, TF tree, RTF, use_sim_time'}
-  - {name: odin1_cloud, tool: 'controls_odin1_nav:ros_ws/src/sentry_sim/scripts/check_odin1_cloud.py', covers: 'cloud frame, size, range, FOV'}
-  - {name: part2_interfaces, tool: 'controls_odin1_nav:ros_ws/src/sentry_sim/scripts/check_part2_interfaces.py', covers: 'cloud layout, odometry frames, stamps, drift'}
+  - {name: smoke, tool: 'arc:simulation/sentry_sim/scripts/smoke_check.py', covers: '/clock, rates, TF tree (fixed or aim gimbal), RTF, use_sim_time'}
+  - {name: odin1_cloud, tool: 'arc:simulation/sentry_sim/scripts/check_odin1_cloud.py', covers: 'cloud frame, size, range, FOV'}
+  - {name: part2_interfaces, tool: 'arc:simulation/sentry_sim/scripts/check_part2_interfaces.py', covers: 'cloud layout, odometry frames, stamps, drift'}
+  - {name: robot_target, tool: 'arc:simulation/sentry_autoaim_sim/scripts/check_robot_target.py', covers: 'opponent plates at 200 Hz, plate layout, Odin1 sees it, detections, aim solutions, spin'}
+  - {name: gt_detections, tool: 'arc:simulation/sentry_autoaim_sim/scripts/check_gt_detections.py', covers: 'ideal detections match an independent OpenCV projection'}
+  - {name: truth_isolation, tool: 'arc:arc_sim/backends/gazebo.py', covers: 'production aim nodes subscribe to no truth or validation topic'}
+  - {name: aim_metrics, tool: 'arc:arc_sim/checks.py', covers: 'the aim metrics CSV of the run has data'}

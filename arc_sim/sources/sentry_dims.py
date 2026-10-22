@@ -3,8 +3,8 @@
 Pure standard library: no xacro, no ROS, no simulator. It exists so a
 non-Gazebo backend can build the Sentry from the same numbers Gazebo uses.
 
-Source of truth, in the pinned controls_odin1_nav (deps/controls_odin1_nav):
-    ros_ws/src/sentry_sim/urdf/sentry_dims.xacro
+Source of truth, ArcSim's own simulator package:
+    simulation/sentry_sim/urdf/sentry_dims.xacro
 
 That file is the team's measured Onshape geometry plus the RoboMaster motor
 datasheet limits. Its own header says "Edit numbers here, not in
@@ -16,11 +16,11 @@ value is not numeric, which is the signal that the file gained an expression
 and this reader must grow.
 """
 import math
+import os
 import re
 
 from .. import paths
 
-DEP = 'controls_odin1_nav'
 
 _PROPERTY = re.compile(
     r'<xacro:property\s+name="([^"]+)"\s+value="([^"]*)"\s*/>')
@@ -51,7 +51,7 @@ REQUIRED = (
 
 
 def default_dims_path():
-    return paths.dep_file(DEP, 'ros_ws', 'src', 'sentry_sim', 'urdf', 'sentry_dims.xacro')
+    return os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'urdf', 'sentry_dims.xacro')
 
 
 def load(path=None):

@@ -5,11 +5,16 @@
   <description>Gazebo (Harmonic) simulation of the NYU ARC Sentry with a simulated Manifold Odin1 LiDAR</description>
   <maintainer email="va2611@nyu.edu">Veer Agarwal</maintainer>
   <license>MIT</license>
+  <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>gz-sim8</depend>
+  <depend>gz-plugin2</depend>
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>tf_transformations</exec_depend>
+  <exec_depend>topic_tools</exec_depend>
   <exec_depend>xacro</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>rqt_image_view</exec_depend>

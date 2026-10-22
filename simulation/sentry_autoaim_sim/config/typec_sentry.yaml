@@ -41,3 +41,13 @@ typec_gimbal_emulator:
     attitude_rate: 100.0                     # Type C sends attitude at 100 Hz (robot_cmd.c VISION_SEND_DIV)
     attitude_stamp_offset_s: 0.0             # stm32_serial_bridge attitude_receive_delay_s
     command_timeout_s: 0.25                  # stm32_serial_bridge command staleness (250 ms)
+
+# Serial mode only. The SP wire has no source timestamp. Calibrate this
+# receive-time offset against Gazebo TF with check_gimbal_parity.py; keep the
+# direct ROS baseline's attitude_stamp_offset_s above independent.
+stm32_serial_bridge_node:
+  ros__parameters:
+    # Measured against moving Gazebo TF in 20261021-122139-hardware_parity_smoke:
+    # common delay 32 ms, residual 0.760 deg (zero offset: 2.012 deg).
+    # This models simulator TF + serial polling latency, not physical calibration.
+    attitude_receive_delay_s: 0.032

@@ -62,6 +62,7 @@ keys (both robots at once)
   I/K J/L U/O  target (robot 2): away/toward, left/right as seen from the Sentry's side, turn
   Left/Right   target spins counter-clockwise / clockwise (spinning top)   Up faster   Down stop
   SPACE        stop both robots and the spin now (velocity only; poses are not touched)
+  F            fire one physical projectile along the Sentry barrel (manual trigger)
   +/-          speed of both                     C chase / free camera in the Gazebo GUI
   P            pause / resume the target: freezes it where it is and resumes the same sweep
   M, 1-5       what moves the target: M manual, 1 static  2 constant  3 strafe  4 circle  5 spin.
@@ -234,6 +235,8 @@ class ControlState:
                 logic.press(key, now)
             return None
         lowered = key.lower()
+        if lowered == 'f':
+            return 'fire'
         if lowered in TARGET_KEYS:
             self.take_target()
             mapped = TARGET_KEYS[lowered]
@@ -350,7 +353,7 @@ class ControlState:
             '  Target  {:+.2f}   {:+.2f}   {:+.2f}{}'.format(self.mirror * vx, self.mirror * vy, wz,
                                                              self.target_note()),
             '',
-            'WASD Sentry | IJKL UO target | arrows spin | P pause | M 1-5 mode | H help | ESC exit',
+            'WASD Sentry | F fire | IJKL UO target | arrows spin | P pause | M 1-5 mode | H help | ESC exit',
         ]
         if extra:
             lines.append(extra)

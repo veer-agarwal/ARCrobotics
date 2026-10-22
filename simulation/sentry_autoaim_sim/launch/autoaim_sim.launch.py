@@ -72,7 +72,7 @@ Arguments (defaults in brackets):
   target_offset_x, target_offset_y [0 0]  world offset of the target's whole trajectory
   plate_height [0.192] world z of the target plate centre (0.18 m above the 0.012 m floor top)
   trajectory [static] static | constant | strafe | circle | spin | keyboard   (the target starts at the capture
-         point; keyboard: then ./scripts/run-autoaim.sh drive-target moves it, inside the arena walls)
+         point; keyboard: then ./arc control (I/J/K/L) moves it, inside the arena walls)
   speed [1.0] m/s (constant), amplitude [per trajectory, TRAJECTORY_DEFAULTS], frequency [per trajectory]
   Hz or rev/s, spin_rate [6 for spin, else 0] rad/s, start_delay_s [3.0]
   target_speed_scale [0.5] multiplies speed, spin_rate and frequency: same shapes, slower
@@ -147,14 +147,20 @@ ARGUMENTS = {
     'dropout': '0.0', 'duration_s': '0.0', 'log_dir': '~/sentry_autoaim_runs',
     'run_label': '',
     'start': 'auto', 'x': '', 'y': '', 'yaw': '', 'rviz_config': '', 'namespace': '', 'target': 'plate',
+    # ArcSim fault layer: the virtual Type C board reads its aim_solution from here (empty: aim_solution).
+    'aim_command_topic': '',
+    'gimbal_transport': 'ros', 'typec_serial_port': '/tmp/arc_typec',
 }
 # Passed straight to sentry_sim's sim.launch.py. The defaults are what this launch always gave it
 # (with_camera false, chase true) or sim.launch.py's own; an empty value is left out so
 # sim.launch.py keeps its default (bag_dir's is a timestamped directory).
 SIM_PASSTHROUGH = {
+    'shooter': 'false',
     'with_camera': 'false', 'enable_camera': 'auto', 'enable_lidar': 'auto', 'foxglove': 'false',
     'record': 'false', 'bag_dir': '', 'physics_step': '', 'real_time_factor': '', 'control_rate': '',
     'kill_stale': 'true', 'chase': 'true',
+    # ArcSim hardware/fault layer (empty: sim.launch.py's defaults, unchanged).
+    'chassis_cmd_topic': '', 'raw_sensor_topics': '',
 }
 ARGUMENTS.update(SIM_PASSTHROUGH)
 
@@ -302,10 +308,16 @@ def launch_setup(context):
     target_name = robot_model.ROBOT_NAME if robot else 'aim_target'
     sim = {'use_sim_time': True}
     overrides = _aim_overrides(a['aim_set'])
+    if a['gimbal_mode'] == 'tracking':
+        overrides['armor_tracker_node'].setdefault('camera_translation_m', [0.0, -0.06, 0.05])
     gimbal_mode = a['gimbal_mode'].lower()
     if gimbal_mode not in ('fixed', 'tracking'):
         raise RuntimeError('gimbal_mode must be fixed or tracking')
     fixed = gimbal_mode == 'fixed'
+    if a['gimbal_transport'] not in ('ros', 'serial'):
+        raise RuntimeError('gimbal_transport must be ros or serial')
+    if fixed and a['gimbal_transport'] == 'serial':
+        raise RuntimeError('gimbal_transport:=serial requires gimbal_mode:=tracking')
     solver_set = overrides['aim_solver_node']
     if fixed and 'compensate_gravity' not in solver_set:
         solver_set['compensate_gravity'] = False   # straight-line scoring in fixed mode; launch-level only
@@ -486,8 +498,25 @@ def launch_setup(context):
         actions.append(Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
                             name='typec_gimbal_emulator', output='screen',
                             parameters=typec + [{'plant_tau_s': float(a['plant_tau_s']), 'mode': gimbal_mode,
-                                                 'camera_pose': camera_pose}, sim],
-                            remappings=aim_remaps, **in_ns))
+                                                 'camera_pose': camera_pose,
+                                                 'transport': a['gimbal_transport'],
+                                                 'serial_port': a['typec_serial_port']}, sim],
+                            remappings=aim_remaps + ([('/aim_solution', a['aim_command_topic'].strip())]
+                                                     if a['aim_command_topic'].strip() else []),
+                            **in_ns))
+        if a['gimbal_transport'] == 'serial':
+            # The pinned executable retries until the virtual board's PTY exists.
+            # Only this production bridge publishes gimbal/attitude in serial mode.
+            actions.append(Node(package='yolo_cpp', executable='stm32_serial_bridge',
+                                name='stm32_serial_bridge_node', output='screen',
+                                parameters=typec + [{'serial_port': a['typec_serial_port'],
+                                             'transmit_enable': True, 'receive_enable': True,
+                                             'command_output_mode': 'absolute',
+                                             'runtime_log_dir': os.path.join(
+                                                 os.path.expanduser(a['log_dir']), 'serial')}, sim],
+                                remappings=aim_remaps + ([('aim_solution', a['aim_command_topic'].strip())]
+                                                         if a['aim_command_topic'].strip() else []),
+                                **in_ns))
         metrics = Node(package='sentry_autoaim_sim', executable='aim_metrics.py', name='aim_metrics',
                        output='screen', parameters=[{
                            'gimbal_mode': gimbal_mode, 'camera_pose': camera_pose, 'gravity_comp': gravity_comp,
@@ -537,8 +566,8 @@ def launch_setup(context):
                                f"target bearing {bearing:.1f} deg, {distance:.2f} m, {enemy}, plate at "
                                f"z={plate_height} body {plate_width * 1000:.0f}x{plate_body_height * 1000:.0f} mm"))
     if a['trajectory'] == 'keyboard':
-        actions.append(LogInfo(msg='autoaim: trajectory keyboard: drive the target with ./scripts/run-autoaim.sh '
-                                   'drive-target; centre kept inside x [{:.2f}, {:.2f}] y [{:.2f}, {:.2f}] m'
+        actions.append(LogInfo(msg='autoaim: trajectory keyboard: drive the target with ./arc control '
+                                   '(I/J/K/L); centre kept inside x [{:.2f}, {:.2f}] y [{:.2f}, {:.2f}] m'
                                    .format(*keyboard_bounds)))
     warn = '' if envelope['in_view'] and envelope['clearance_m'] >= 0.5 else 'WARNING: '
     actions.append(LogInfo(msg=f"{warn}autoaim: trajectory {a['trajectory']} amplitude {trajectory['amplitude']} "

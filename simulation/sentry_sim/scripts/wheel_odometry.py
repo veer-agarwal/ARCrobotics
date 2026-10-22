@@ -37,6 +37,7 @@ try:
     from rclpy.node import Node
     from sensor_msgs.msg import JointState
     from nav_msgs.msg import Odometry
+    from rclpy.qos import qos_profile_sensor_data
     from std_msgs.msg import Float64
     from geometry_msgs.msg import TransformStamped
     _HAVE_ROS = True
@@ -92,7 +93,7 @@ class WheelOdometry(Node):
                                    'conflicts with the ground-truth TF from Gazebo'
                                    % (self.odom_frame, self.base_frame))
         self.create_subscription(JointState, '/joint_states', self.on_joints, 20)
-        self.create_subscription(Odometry, '/robot/odometry', self.on_truth, 10)
+        self.create_subscription(Odometry, '/robot/odometry', self.on_truth, qos_profile_sensor_data)
         self.get_logger().info('wheel_odometry up: drive=%s, r=%.3f m, modules +/-(%.2f, %.2f), %s -> %s'
                                % (self.drive, self.r, float(g('wheel_x')), float(g('wheel_y')),
                                   self.odom_frame, self.base_frame))

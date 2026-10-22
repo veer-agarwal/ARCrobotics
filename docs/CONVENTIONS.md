@@ -13,7 +13,7 @@ scenarios never change to suit one simulator.
 ## World frame
 
 The selected frame is the frame of
-`sentry_sim/worlds/arc_arena.sdf` in `controls_odin1_nav`.
+`simulation/sentry_sim/worlds/arc_arena.sdf`.
 
 - Origin: field centre, on the floor datum.
 - +X runs Red to Blue. The field is 12 m in X.
@@ -42,7 +42,7 @@ Do not use them without converting.
 
 - `TR-Simulation-ARCTIC-2026/.../resource/models/field/*.gltf`
 - `controls_odin1_nav/ros_ws/src/arc_sim_field_and_camera.zip`
-  (`arc_competition_map`)
+  (`arc_competition_map`; not yet moved here, see docs/MIGRATION.md)
 
 In those assets the field is 8 m in X and 12 m in Y, and the Red zone centre
 is `(0, -5.25)`.
@@ -66,7 +66,7 @@ scenarios, spawns and the contract stay in the selected frame.
 ## Robot frame
 
 The Sentry frame is the frame of
-`sentry_sim/urdf/sentry_dims.xacro` in `controls_odin1_nav`.
+`simulation/sentry_sim/urdf/sentry_dims.xacro`.
 
 - Origin: on the ground, directly under the yaw axis.
 - +X forward, the gimbal and optical forward direction.
@@ -110,9 +110,19 @@ yaw is not tracked and there is **no turret yaw joint**. Only
 continuous `yaw_joint` between `turret_link` and `pitch_link`. The real robot's
 chassis can rotate under its turret; neither model represents that yet.
 
+A scenario selects the tree with its Sentry's `gimbal` field:
+
+| `gimbal` | Launch | Joints | Gimbal TF |
+|---|---|---|---|
+| `fixed` (default) | `sim.launch.py` | the 9 in the contract | `turret_link -> pitch_link` |
+| `tracking` | `combined_sim.launch.py`, `gimbal_mode:=tracking` | + `yaw_joint` | `turret_link -> gimbal_yaw_link -> pitch_link` |
+
+The contract records this as `variants.aim_gimbal`. `smoke_check.py` picks
+the matching edges itself when it sees `gimbal_yaw_link`.
+
 ## Odometry and the `odom` frame
 
-`/robot/odometry` is ground truth. In Gazebo the `odom` frame **coincides with
+In non-autonomy scenarios, `/robot/odometry` is ground truth. In Gazebo the `odom` frame **coincides with
 the world (arena) frame**. The `OdometryPublisher` plugin publishes the model's
 world pose, plus an offset the Sentry does not set. So a Sentry spawned in the
 Red zone reads `x = -5.25`, not 0. Any other backend must do the same.
@@ -123,6 +133,12 @@ The twist, linear and angular, is in the **body frame** (`child_frame_id`
 Source: gz-sim 8 `OdometryPublisher.cc` (`worldPose(...) * offset`; twist
 rotated by the inverse body orientation), and the plugin block in
 `sentry.urdf.xacro`, which has no `xyz_offset` or `rpy_offset`.
+
+In `jetson_autonomy`, the explicit Odin output emulator consumes private Gazebo
+pose and publishes sensor-origin Odin odometry. Production `planar_robot_frame.py`
+then owns planar `/robot/odometry` and the body transforms. `map → odom` is an
+identity in this ideal baseline. This tests frame conversion, not physical SLAM.
+See [architecture](ARCHITECTURE.md#autonomy-boundary) for the isolated TF path.
 
 ## Odin1 frames
 
@@ -244,13 +260,23 @@ See [contract/CONTRACT.md](../contract/CONTRACT.md), "Namespaces". In short:
 robot id `<team>_<type>[_<n>]`, e.g. `red_sentry`; per-robot topics become
 `/<robot_id>/<name>`; one global `/tf` with frames prefixed `<robot_id>/`;
 `map`, `world`, `/clock` and referee topics are shared. One robot means no
-namespace at all, so names are exactly today's.
+namespace at all, so names are exactly today's. The four-plate opponent does
+not count: it has no stack, and its `/aim_target/*` topics are global, so a
+Sentry plus an opponent is single-robot mode.
+
+Not namespaced yet: Gazebo-side topics in the robot description, TF frame
+prefixes, and `/aim_target/*`. So one Sentry and at most one opponent run
+today.
 
 ## Ground truth comes first
 
 Every stage is first validated against simulator truth, then swapped for the
 real component: odometry truth, then Odin localization; the ground-truth
 detector, then the real detector; fixed referee values, then a live referee.
-Truth topics have `role: truth` in the contract. Production nodes must not
-subscribe to them outside a validation scenario. The one current exception,
-`/robot/odometry`, is recorded in the contract.
+Truth topics have `role: truth` in the contract, and scores of the stack
+against truth (`/aim/*`) `role: validation`. Production nodes must not
+subscribe to either outside a validation scenario; `./arc check --live`
+checks this for the auto-aim nodes. The one current exception,
+`/robot/odometry`, is recorded in the contract. `detector/armors` is the
+production detector's topic, but in simulation it is idealized (computed from
+truth); CURRENT_STATUS.md lists every idealized input.

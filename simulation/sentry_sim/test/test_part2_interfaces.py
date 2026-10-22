@@ -21,14 +21,6 @@ def sample(stamp=1.0, yaw=0.0, **kwargs):
 
 
 class BridgeContract(unittest.TestCase):
-    def test_only_two_ros_destinations_changed(self):
-        old = load_yaml_list(PKG / 'config/bridge.yaml')
-        new = load_yaml_list(PKG / 'config/gazebo_bridge.yaml')
-        renames = {'/odom': '/robot/odometry', '/odin1/points': '/odin1/cloud_raw'}
-        expected = [dict(e, ros_topic_name=renames.get(e['ros_topic_name'],
-                                                     e['ros_topic_name'])) for e in old]
-        self.assertEqual(new, expected)
-
     def test_required_source_types_and_destinations(self):
         entries = load_yaml_list(PKG / 'config/gazebo_bridge.yaml')
         by_ros = {e['ros_topic_name']: e for e in entries}

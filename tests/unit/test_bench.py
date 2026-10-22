@@ -38,7 +38,9 @@ class Scenarios(unittest.TestCase):
                 continue
             loaded = scenario.load(os.path.join(paths.REPO_ROOT, path))
             self.assertEqual(gazebo.capability_errors(loaded), [], name)
-            self.assertEqual(loaded['display'], 'headless', name)
+            self.assertNotIn('display', loaded, name)        # headless is how bench runs them
+        with open(os.path.join(BENCH, 'run.py'), encoding='utf-8') as handle:
+            self.assertIn("'--detach', '--headless'", handle.read())
 
     def test_sensor_ladder(self):
         expect = {'a': (False, False), 'b': (True, False), 'c': (False, True), 'd': (True, True)}
@@ -87,7 +89,11 @@ class Parsing(unittest.TestCase):
     def test_smoke_command_measures_every_enabled_sensor(self):
         loaded = scenario.load(os.path.join(BENCH, 'scenarios', 'bench_d.yaml'))
         argv = self.run.smoke_command(gazebo, loaded, 600)
-        tail = argv[argv.index('--') + 1:]
+        self.assertEqual(argv[:3], ['docker', 'exec', gazebo.CONTAINER])
+        import shlex
+        tail = shlex.split(argv[-1])
+        self.assertEqual(tail[:4], ['ros2', 'run', 'sentry_sim', 'smoke_check.py'])
+        tail = tail[4:]
         self.assertEqual(tail[:6], ['--duration', '600', '--warmup', '5', '--min-rtf', '0'])
         for rate in ('/odin1/cloud_raw=15', '/odin1/imu=200', '/camera/image=30',
                      '/robot/odometry=50', '/joint_states=100'):

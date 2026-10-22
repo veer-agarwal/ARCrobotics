@@ -1,51 +1,41 @@
 # Roadmap
 
-The end state: one command, one world, several robots, sensors, navigation,
-CV and auto-aim, referee and mission, shooting, hits and damage, and metrics.
-Backend processes may stay separate; "one simulator" means one coordinated
-world, one launcher and one operator interface.
+Keep one ArcSim dashboard, Gazebo world and clock. Reuse production Controls/CV
+and attributed RMOSS components. Current evidence is in [CURRENT_STATUS.md](CURRENT_STATUS.md).
 
-The backend, Gazebo or ManiSkill/SAPIEN, is chosen by the
-[AGX benchmark](docs/BENCHMARK.md), not before.
+## Next engineering milestones
 
-## Now: the integration layer
+1. **Close existing acceptance:** complete serial gimbal timing/aim and physical
+   shooting checks; verify Local Development with a selected production checkout;
+   exercise click navigation, gamepad, reset and recording in the live workspace.
+2. **Qualify production autonomy on AGX:** native ARM64 build, GPU LiDAR/camera,
+   obstacle navigation and stopping. Then quantify performance and sensor-noise
+   robustness. Preserve the passing development-host baseline.
+3. **Real localization and camera CV:** establish a supported Odin estimator input
+   boundary and saved-map relocalization; provide rendered images to the actual
+   production detector with a supported inference backend. Changes in production
+   repositories require their own review. Never call Gazebo truth localization.
+4. **Playable practice match:** connect physical armor impacts to one authoritative
+   referee state, approved HP/ammo/heat/rule values, match phases and safe firing.
+   Connect production mission decisions to navigation goals and referee inputs.
+5. **Multiple robots:** namespace topics/TF and compose independently controlled
+   robots in the same world, then add opponents that navigate and shoot.
 
-| Item | State |
-|---|---|
-| Repository layout, `./arc` launcher | done |
-| `arc.repos` and `arc.tracking.repos`; `./arc bootstrap` | done; bootstrap tested against GitLab |
-| Simulator-to-stack contract, with drift tests against the pinned repos | done |
-| Scenario schema; `sentry_solo`, `sentry_solo_headless` | done |
-| `./arc up`, `down`, `status`, `check` on the Gazebo backend | done; tested against stand-ins and dry-run; **first real run pending** |
-| Namespace convention | defined; one-robot mode only |
-| Benchmark scaffolding: gate-1 probes, configs A to D, run harness | done; **not yet run on the AGX** |
-| Quick Start | done; **needs a cold run by someone who did not write it** |
+## Acceptance still to define
 
-## Next
+- Numeric aim-error and hit-fraction requirements; physical motor/feedback logs
+  for fitting the virtual gimbal and chassis.
+- Official rules and remote-control mapping from the owning teams. Browser
+  gamepad practice exists; it does not establish DT7 hardware parity.
+- Full-arena navigation from `red_start` to `(4.2, -2.6, yaw=0)`, including goal
+  error and collision clearance. The test-arena route does not prove this route.
+- Production planar-frame output error/timestamp behavior at the explicit Odin
+  boundary, separately from any physical estimator validation.
 
-1. A real `./arc check --live` on a workstation with Docker access, then on the AGX.
-2. Benchmark gate 1 for both backends on the AGX.
-3. A scripted `/cmd_vel` drive trace for repeatable runs and benchmarks.
-4. A scheduled CI job that runs `./arc deps propose --write` and opens an MR.
-   Needs a maintainer to grant the token and cross-project access.
-5. Wire in the auto-aim simulation as a stack option.
-6. Wire in Nav2 and the referee as stack options.
+## Maintenance boundaries
 
-## Later, in order
-
-- Multi-robot worlds; scripted opponents stay sensor-free.
-- Projectiles, hit detection, damage, heat, ammo.
-- Live referee; battle reset, start and stop.
-- Synthetic data; Jetson and hardware-in-the-loop.
-
-## Changes needed in other repositories
-
-These belong to their owning teams. This repository proposes them; it does not make them.
-
-| Change | Repository | Needed for |
-|---|---|---|
-| Relative topic names; `use_sim_time` as a launch argument | `controls_odin1_nav` (nav configs) | multi-robot, Nav2 in simulation |
-| A ROS image input for the detector | `CV_Detection` | the real detector on simulated frames |
-| Newer TensorRT APIs on x86 | `CV_Detection` | the detector on development machines |
-| Full 3-D pose output | `CV_Detection` | ground-truth comparison of the real detector |
-| A simulated localization path, or Odin localization in the loop | `controls_odin1_nav` | moving odometry off ground truth |
+Keep the original Controls simulator fallback until a separately reviewed cutover.
+Keep CAD generators, standalone model tools, interface checks and benchmark tools
+that serve distinct purposes. Avoid new wrapper launchers and speculative package
+splits. Browser 3D and alternative engines are deferred; Gazebo is the maintained
+runtime and the initial main 3D view.

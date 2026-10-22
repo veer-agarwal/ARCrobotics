@@ -3,10 +3,9 @@
 or the single plate) at the same time, spin the target, and switch it between manual driving and its
 automatic trajectories, from a single terminal.
 
-    ./scripts/run-sim.sh control                   # Docker, the combined sim (run-sim.sh combined)
-    ./scripts/run-autoaim-docker.sh control        # Docker, run-autoaim-docker.sh run
-    ./scripts/run-autoaim.sh control               # native
-    ros2 run sentry_autoaim_sim autoaim_control.py # directly, with ROS_DOMAIN_ID set
+    ./arc up scenarios/sentry_vs_opponent.yaml --drive   # ArcSim: start the sim, controller in this terminal
+    ./arc control                                        # ArcSim: attach to a run that is already up
+    ros2 run sentry_autoaim_sim autoaim_control.py       # directly, with ROS_DOMAIN_ID set
 
 It connects to a simulation that is already running; it never starts or stops nodes. What it does:
 
@@ -29,6 +28,8 @@ spawned robot model, and changing it at run time would desync the Type C emulato
 detector and the scorer. The controller shows the mode and does not pretend to switch it.
 """
 import argparse
+import fcntl
+import signal
 import importlib.util
 import os
 import select
@@ -220,6 +221,7 @@ def main():
     import rclpy
     import rclpy.parameter
     from geometry_msgs.msg import Twist
+    from std_msgs.msg import Int32, String
     from rclpy.utilities import remove_ros_args
 
     from sentry_autoaim_sim import control
@@ -230,6 +232,7 @@ def main():
     parser.add_argument('--yaw-rate', type=float, default=1.5)
     parser.add_argument('--boost', type=float, default=2.0)
     parser.add_argument('--rate', type=float, default=CONTROL_RATE_HZ)
+    parser.add_argument('--shooter', action='store_true', help='enable manual practice Fire')
     parser.add_argument('--no-wait', action='store_true',
                         help='start even when aim_target_driver is not answering yet')
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
@@ -241,20 +244,54 @@ def main():
     import termios
     import tty
     drive_logic = load_drive_logic()
-    rclpy.init(args=sys.argv)
+    ownership = open(f'/tmp/arc_operator_{os.environ.get("ROS_DOMAIN_ID", "0")}.lock', 'a')
+    try:
+        fcntl.flock(ownership, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('Another ArcSim controller owns driving; close it first.', file=sys.stderr)
+        return 1
+    ownership.seek(0)
+    ownership.truncate()
+    ownership.write(str(os.getpid()))
+    ownership.flush()
+    from rclpy.signals import SignalHandlerOptions
+    rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
+    stopping = False
+    def stop_on_signal(signum, frame):
+        nonlocal stopping
+        stopping = True
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop_on_signal)
     # Simulation time like every other node of the run (smoke_check.py checks use_sim_time on all of them);
     # the key loop itself runs on the wall clock (time.monotonic).
     node = rclpy.create_node('autoaim_control', parameter_overrides=[
         rclpy.parameter.Parameter('use_sim_time', value=True)])
     sentry_pub = node.create_publisher(Twist, SENTRY_TOPIC, 10)
     target_pub = node.create_publisher(Twist, TARGET_TOPIC, 10)
+    fire_pub = node.create_publisher(Int32, '/shooter/fire', 10)
+    shooting = {'shots': 0, 'contacts': 0, 'last': ''}
+
+    def shot_info(msg):
+        if msg.data.startswith('sentry/small_shooter,'):
+            shooting['shots'] += 1
+
+    def attack_info(msg):
+        if msg.data.startswith('sentry/small_shooter,'):
+            shooting['contacts'] += 1
+            from sentry_sim.shooting import impact_event
+            event = impact_event(msg.data)
+            shooting['last'] = (f"{event['kind']}: {event['robot'] or event['target']}"
+                                + (f" plate {event['plate']}" if event['plate'] is not None else '')) if event else msg.data
+
+    node.create_subscription(String, '/referee_system/shoot_info', shot_info, 50)
+    node.create_subscription(String, '/referee_system/attack_info', attack_info, 50)
     driver = DriverParameters(node)
 
     print('connecting to the running auto-aim simulation ...', flush=True)
     if not driver.wait() and not args.no_wait:
         print(f'No {DRIVER_NODE} on ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}.\n'
               'Start a simulation first, for example:\n'
-              '  ./scripts/run-autoaim-docker.sh run gimbal_mode:=tracking trajectory:=strafe',
+              '  ./arc up scenarios/sentry_vs_opponent.yaml --detach',
               file=sys.stderr)
         node.destroy_node()
         rclpy.try_shutdown()
@@ -280,7 +317,7 @@ def main():
 
     try:
         tty.setcbreak(fd)
-        while rclpy.ok():
+        while rclpy.ok() and not stopping:
             ready, _, _ = select.select([fd], [], [], period)
             now = time.monotonic()
             if ready:
@@ -289,6 +326,10 @@ def main():
                     break
                 action = None
                 for key in keys:
+                    if key == ' ':
+                        fire_pub.publish(Int32(data=0))
+                    if args.shooter and key.lower() == 'f':
+                        fire_pub.publish(Int32(data=1))
                     action = state.press(key, now) or action
                 if action == 'quit':
                     break
@@ -316,6 +357,8 @@ def main():
                 if velocities[control.ACTOR_TARGET] is not None:
                     publish(target_pub, velocities[control.ACTOR_TARGET])
                 lines = state.status(gimbal_mode=gimbal_mode)
+                lines.append(f"Projectiles: {shooting['shots']} fired, {shooting['contacts']} contacts; "
+                             f"last: {shooting['last'] or 'none'}")
                 if show_help:
                     lines += [''] + control.HELP.splitlines()
                 drawn = redraw(lines, drawn)
@@ -326,6 +369,7 @@ def main():
         # Never leave an actor driving: zero both, whatever mode the target is in.
         state.stop_all()
         for _ in range(3):
+            fire_pub.publish(Int32(data=0))
             publish(sentry_pub, (0.0, 0.0, 0.0))
             publish(target_pub, (0.0, 0.0, 0.0))
             time.sleep(0.02)

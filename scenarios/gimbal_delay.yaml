@@ -1,0 +1,50 @@
+# Fault injection, ArcSim only: aim_solution -> 50 ms -> the virtual Type C board.
+# The production solver, tracker and processor are unchanged.
+schema: arc-scenario/1
+name: gimbal_delay
+title: "Fault: gimbal command delay (50 ms)"
+category: test
+description: "Every aim_solution reaches the virtual Type C board 50 ms late, while the opponent strafes: how much does aim degrade?"
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0
+  target_visibility: always
+faults:
+  aim_command:
+    latency_s: 0.05
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: strafe
+      amplitude: 1.3
+      frequency: 0.5
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false

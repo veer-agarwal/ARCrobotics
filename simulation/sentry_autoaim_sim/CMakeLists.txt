@@ -30,6 +30,7 @@ install(PROGRAMS
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_geometry test/test_geometry.py TIMEOUT 60)
+  ament_add_pytest_test(test_typec_serial test/test_typec_serial.py TIMEOUT 120)
   ament_add_pytest_test(test_typec_fixture test/test_typec_fixture.py TIMEOUT 120)
   # No Gazebo and no ROS graph: the ground-truth maths, the launch component rules and the camera
   # calibration are all checked from the model and config files.

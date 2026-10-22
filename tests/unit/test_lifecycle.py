@@ -1,13 +1,15 @@
 """`./arc up`, `status` and `down`, end to end, against stand-ins.
 
-Stand-in `docker`, `sudo` and `nvidia-smi`, injected by absolute path
-(ARC_DOCKER_BIN, ARC_SUDO_BIN, ARC_NVIDIA_SMI_BIN), and a stand-in
-controls_odin1_nav under a temporary dependency root with its own pins
-(ARC_DEPS_DIR, ARC_PINS_FILE, ARC_TRACKING_FILE) let the real launcher run its
-whole lifecycle with no Docker, no ROS and no Gazebo.
+Stand-in `docker` (including `docker compose`), `sudo`, `nvidia-smi` and
+`nvidia-ctk`, injected by absolute path (ARC_DOCKER_BIN, ARC_SUDO_BIN,
+ARC_NVIDIA_SMI_BIN, ARC_NVIDIA_CTK_BIN), stand-in CV_Detection and
+controls_odin1_nav under a temporary dependency root with their own pins
+(ARC_DEPS_DIR, ARC_PINS_FILE, ARC_TRACKING_FILE) and a temporary built
+workspace (ARC_WORKSPACE_DIR) let the real launcher run its whole lifecycle
+with no Docker, no ROS and no Gazebo.
 
 Isolation is enforced, not assumed:
-  * tripwire `docker`, `sudo` and `nvidia-smi` come first on PATH, so any call
+  * tripwire `docker`, `sudo`, `nvidia-smi` and `nvidia-ctk` come first on PATH, so any call
     that bypasses the injected stand-ins is recorded and fails the test;
   * a logging `git` fails the test if anything runs git inside the real deps/
     or the sibling repositories;
@@ -20,171 +22,17 @@ real gates; that needs `./arc check --live`.
 """
 import json
 import os
-import shutil
+import re
 import subprocess
-import tempfile
-import textwrap
 import time
 import unittest
 
 from arc_sim import paths
 
-FAKE_DOCKER = textwrap.dedent('''\
-    #!/usr/bin/env bash
-    S="$FAKE_STATE"
-    echo "$*" >> "$S/docker.log"
-    # With a needs_sudo marker, plain `docker info` fails as for a user outside
-    # the docker group; only a call made through the stand-in sudo succeeds.
-    if [[ -f "$S/needs_sudo" && "${FAKE_ROOT:-0}" != 1 ]]; then echo "permission denied"; exit 1; fi
-    case "$1" in
-      info|image) exit 0 ;;
-      ps) [[ -f "$S/running" ]] && echo c0ffee; exit 0 ;;
-      exec) [[ -f "$S/fail_gate" ]] && grep -q -- "$(cat "$S/fail_gate")" <<<"$*" && { echo "no data"; exit 1; }
-            exit 0 ;;
-      stop) rm -f "$S/running"; exit 0 ;;
-    esac
-    exit 0
-''')
-
-# Stand-in sudo, sudo 1.9-like: `-n` never prompts. A login is "cached" when
-# the sudo_cached marker exists. `background_denied` makes it fail the way
-# real sudo does in a process that lost the user's terminal; the stand-in
-# tells the backend's arrangement apart by its stdin being a pseudo-terminal.
-FAKE_SUDO = textwrap.dedent('''\
-    #!/usr/bin/env bash
-    S="$FAKE_STATE"
-    echo "sudo $*" >> "$S/sudo.log"
-    noninteractive=0
-    while [[ "${1:-}" == -* ]]; do
-      case "$1" in -n) noninteractive=1 ;; -v) [[ -f "$S/sudo_cached" ]]; exit $? ;; esac
-      shift
-    done
-    if [[ -t 0 && -f "$S/background_denied" ]]; then
-      echo "sudo: a terminal is required to read the password"; exit 1
-    fi
-    if [[ ! -f "$S/sudo_cached" ]]; then
-      echo "sudo: a password is required"; exit 1
-    fi
-    [[ "$1" == env ]] && shift
-    FAKE_ROOT=1 exec "$@"
-''')
-
-FAKE_RUN_SIM = textwrap.dedent('''\
-    #!/usr/bin/env bash
-    S="$FAKE_STATE"
-    case "$1" in
-      sim) shift
-           [[ -t 1 ]] && echo "has a terminal" || echo "NO TERMINAL"
-           echo "domain=$ODIN1_SIM_ROS_DOMAIN_ID args: $*" | tee "$S/args"
-           touch "$S/running"
-           trap 'rm -f "$S/running"; exit 0' TERM INT
-           while [[ -f "$S/running" ]]; do sleep 0.1; done
-           echo "container stopped" ;;
-      check|check-interfaces) echo PASS ;;
-    esac
-''')
+from ._standins import REAL_ROOTS, StandIns
 
 
-REAL_ROOTS = tuple(os.path.realpath(p) for p in (
-    os.path.join(paths.REPO_ROOT, 'deps'),
-    os.path.join(paths.REPO_ROOT, '..', 'controls_odin1_nav'),
-    os.path.join(paths.REPO_ROOT, '..', 'CV_Detection'),
-    os.path.join(paths.REPO_ROOT, '..', 'TR-Simulation-ARCTIC-2026')))
-
-TRIPWIRE = textwrap.dedent('''\
-    #!/usr/bin/env bash
-    echo "$(basename "$0") $*" >> "$TRIPWIRE_LOG"
-    echo "tripwire: the real $(basename "$0") must not be called from a test" >&2
-    exit 97
-''')
-
-# Passes through to the real git, but records any use inside a real checkout.
-GIT_WATCH = textwrap.dedent('''\
-    #!/usr/bin/env bash
-    here="$(pwd -P)"
-    for arg in "$@"; do [[ -d "$arg" ]] && here="$here $(cd "$arg" && pwd -P)"; done
-    IFS=: read -ra roots <<< "$REAL_ROOTS"
-    for root in "${roots[@]}"; do
-      [[ " $here" == *" $root"* ]] && echo "git $* (in $here)" >> "$TRIPWIRE_LOG"
-    done
-    exec "$REAL_GIT" "$@"
-''')
-
-
-class Lifecycle(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix='arc_lifecycle_')
-        self.state = os.path.join(self.tmp, 'state')
-        fakes = os.path.join(self.tmp, 'fakes')
-        tripwires = os.path.join(self.tmp, 'tripwires')
-        deps = os.path.join(self.tmp, 'deps')
-        controls = os.path.join(deps, 'controls_odin1_nav')
-        self.tripwire_log = os.path.join(self.tmp, 'tripwire.log')
-        for d in (self.state, fakes, tripwires, os.path.join(controls, 'scripts'),
-                  os.path.join(controls, 'ros_ws', 'install_docker')):
-            os.makedirs(d)
-        open(self.tripwire_log, 'w').close()
-        scripts = [(os.path.join(fakes, 'fake-docker'), FAKE_DOCKER),
-                   (os.path.join(fakes, 'fake-sudo'), FAKE_SUDO),
-                   (os.path.join(fakes, 'fake-nvidia-smi'),
-                    '#!/usr/bin/env bash\necho "GPU 0: stand-in"\n'),
-                   (os.path.join(controls, 'scripts', 'run-sim.sh'), FAKE_RUN_SIM),
-                   (os.path.join(controls, 'scripts', 'smoke_test.sh'),
-                    '#!/usr/bin/env bash\necho SMOKE PASS\n'),
-                   (os.path.join(tripwires, 'git'), GIT_WATCH)]
-        scripts += [(os.path.join(tripwires, name), TRIPWIRE)
-                    for name in ('docker', 'sudo', 'nvidia-smi')]
-        for path, text in scripts:
-            with open(path, 'w') as handle:
-                handle.write(text)
-            os.chmod(path, 0o755)
-        open(os.path.join(controls, 'ros_ws', 'install_docker', 'setup.bash'), 'w').close()
-        real_git = shutil.which('git')
-        subprocess.run([real_git, 'init', '-q', controls], check=True)
-        subprocess.run([real_git, '-C', controls, '-c', 'user.name=test', '-c', 'user.email=t@t',
-                        'commit', '-q', '--allow-empty', '-m', 'stand-in'], check=True)
-        head = subprocess.run([real_git, '-C', controls, 'rev-parse', 'HEAD'], check=True,
-                              capture_output=True, text=True).stdout.strip()
-        # Pins for the stand-in only, so the run is "at pin" and nothing reads
-        # the real arc.repos or the real checkouts.
-        manifest = ('repositories:\n  controls_odin1_nav:\n    type: git\n'
-                    f'    url: file://{controls}\n    version: {{}}\n')
-        pins = os.path.join(self.tmp, 'arc.repos')
-        tracking = os.path.join(self.tmp, 'arc.tracking.repos')
-        with open(pins, 'w') as handle:
-            handle.write(manifest.format(head))
-        with open(tracking, 'w') as handle:
-            handle.write(manifest.format('main'))
-        base = {k: v for k, v in os.environ.items() if not k.startswith('ARC_')}
-        self.env = dict(
-            base, PATH=tripwires + os.pathsep + base['PATH'],
-            FAKE_STATE=self.state, TRIPWIRE_LOG=self.tripwire_log,
-            REAL_GIT=real_git, REAL_ROOTS=':'.join(REAL_ROOTS),
-            ARC_DOCKER_BIN=os.path.join(fakes, 'fake-docker'),
-            ARC_SUDO_BIN=os.path.join(fakes, 'fake-sudo'),
-            ARC_NVIDIA_SMI_BIN=os.path.join(fakes, 'fake-nvidia-smi'),
-            ARC_DEPS_DIR=deps, ARC_PINS_FILE=pins, ARC_TRACKING_FILE=tracking,
-            ARC_RUNS_DIR=os.path.join(self.tmp, 'runs'))
-
-    def tearDown(self):
-        subprocess.run([os.path.join(paths.REPO_ROOT, 'arc'), 'down'], env=self.env,
-                       stdin=subprocess.DEVNULL, capture_output=True)
-        with open(self.tripwire_log) as handle:
-            hits = handle.read()
-        shutil.rmtree(self.tmp, ignore_errors=True)
-        self.assertEqual(hits, '', 'a test touched real host state:\n' + hits)
-
-    def arc(self, *args, timeout=60):
-        # stdin is /dev/null: the outcome must not depend on whether the suite
-        # itself was started from a terminal.
-        return subprocess.run([os.path.join(paths.REPO_ROOT, 'arc')] + list(args),
-                              env=self.env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=timeout)
-
-    def run_json(self):
-        with open(os.path.join(self.tmp, 'runs', 'current', 'run.json')) as handle:
-            return json.load(handle)
-
+class Lifecycle(StandIns):
     def test_tripwires_fire(self):
         # Without the injected stand-in, arc's Docker call must hit the tripwire.
         env = {k: v for k, v in self.env.items() if k != 'ARC_DOCKER_BIN'}
@@ -203,7 +51,7 @@ class Lifecycle(unittest.TestCase):
         open(self.tripwire_log, 'w').close()      # expected hits; keep tearDown clean
 
     def test_up_status_down(self):
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'),
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
                       '--detach')
         self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
         self.assertIn('READY', up.stdout)
@@ -215,8 +63,8 @@ class Lifecycle(unittest.TestCase):
 
         with open(os.path.join(self.state, 'args')) as handle:
             args = handle.read()
-        self.assertIn('domain=42', args)
-        self.assertIn('world:=arc_arena start:=red headless:=true', args)
+        self.assertIn('domain=42 partition=arc_42', args)
+        self.assertIn('sentry_sim sim.launch.py world:=arc_arena start:=red headless:=true', args)
         with open(os.path.join(self.tmp, 'runs', 'current', 'backend.log')) as handle:
             log = handle.read()
         self.assertIn('has a terminal', log)       # run on a pseudo-terminal
@@ -240,7 +88,7 @@ class Lifecycle(unittest.TestCase):
         self.assertIn('Nothing is running', self.arc('down').stdout)
 
     def test_check_runs_the_existing_checkers(self):
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'),
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
                       '--detach', '--check')
         self.assertEqual(up.returncode, 0, up.stdout)
         for name in ('=== smoke ===', '=== odin1_cloud ===', '=== interfaces_stopped ==='):
@@ -248,11 +96,109 @@ class Lifecycle(unittest.TestCase):
         self.assertIn('SMOKE PASS', up.stdout)
         self.assertIn('LIVE CHECKS PASSED', up.stdout)
 
+    def test_combined_scenario_gates_checks_and_controller(self):
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'check_opponent_spin.yaml'), '--headless',
+                      '--detach', '--check')
+        self.assertEqual(up.returncode, 0, up.stdout + up.stderr)
+        for gate in ('plates', 'detections', 'aim_solution', 'gimbal'):
+            self.assertRegex(up.stdout, rf'{gate}\s+ok')
+        for name in ('robot_target', 'gt_detections', 'truth_isolation', 'aim_metrics'):
+            self.assertIn(f'=== {name} ===', up.stdout)
+        self.assertIn('PASS  aim metrics: run_1_x.csv: 30 aim solutions logged', up.stdout)
+        self.assertIn('LIVE CHECKS PASSED', up.stdout)
+        with open(os.path.join(self.state, 'args')) as handle:
+            args = handle.read()
+        self.assertIn('sentry_autoaim_sim combined_sim.launch.py', args)
+        self.assertIn('trajectory:=spin', args)
+
+        control = self.arc('control')
+        self.assertEqual(control.returncode, 0, control.stdout)
+        self.assertIn('I/J/K/L', control.stdout)
+        with open(os.path.join(self.state, 'controller')) as handle:
+            self.assertIn('autoaim_control.py', handle.read())
+
+    def test_bridge_for_up_but_not_for_checks_or_no_bridge(self):
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--detach')
+        self.assertEqual(up.returncode, 0, up.stdout)
+        self.assertIn('dashboard    ok', up.stdout)
+        self.assertTrue(os.path.exists(os.path.join(self.state, 'bridge')))
+        self.assertEqual(self.arc('down').returncode, 0)
+        os.unlink(os.path.join(self.state, 'bridge'))
+        for argv in (['check', '--live-only', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml')],
+                     ['up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--detach',
+                      '--headless', '--no-bridge']):
+            with self.subTest(argv[0]):
+                result = self.arc(*argv, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(os.path.exists(os.path.join(self.state, 'bridge')))
+                self.arc('down')
+
+    def test_fault_relay_starts_before_the_sensor_gates(self):
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'lidar_dropout.yaml'), '--detach')
+        self.assertEqual(up.returncode, 0, up.stdout)
+        self.assertRegex(up.stdout, r'fault relay\s+up')
+        with open(os.path.join(self.state, 'docker.log')) as handle:
+            log = handle.read()
+        self.assertLess(log.index('$r.py'), log.index('/clock rosgraph_msgs'))
+        self.assertIn('raw_sensor_topics:=/odin1/cloud_raw', log)
+        self.assertEqual(self.run_json()['faults'], {'lidar': {'dropout': 0.3, 'latency_s': 0.05}})
+
+    def test_mcu_mode_starts_the_virtual_mcu_then_the_production_adapter(self):
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'hardware_parity_smoke.yaml'),
+                      '--detach', '--headless')
+        self.assertEqual(up.returncode, 0, up.stdout)
+        with open(os.path.join(self.state, 'services')) as handle:
+            order = [line.split()[0] for line in handle]
+        self.assertEqual(order, ['virtual_mcu', 'mcu_velocity_adapter'])
+        self.assertEqual(self.run_json()['chassis'], 'mcu')
+        self.assertIn('virtual_MCU', self.run_json()['events'])
+
+    def test_a_failing_adapter_stops_the_start(self):
+        open(os.path.join(self.state, 'fail_mcu_velocity_adapter'), 'w').close()
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'hardware_parity_smoke.yaml'),
+                      '--detach', '--headless')
+        self.assertEqual(up.returncode, 1)
+        self.assertIn('production MCU adapter did not start', up.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'running')))
+        self.assertEqual(self.run_json()['state'], 'stopped')
+
+    def test_parity_report_is_saved_with_the_run(self):
+        static = self.arc('parity')
+        self.assertIn('static parity only', static.stdout)
+        self.assertRegex(static.stdout, r'Production detector\s+MISSING')
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'hardware_parity_smoke.yaml'),
+                      '--detach', '--headless')
+        self.assertEqual(up.returncode, 0, up.stdout)
+        report = self.arc('parity', timeout=120)
+        self.assertEqual(report.returncode, 0, report.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'drove')))   # no --drive, no motion
+        run_dir = os.path.join(self.tmp, 'runs', 'current')
+        with open(os.path.join(run_dir, 'parity.json')) as handle:
+            data = json.load(handle)
+        verdicts = {r['id']: r['verdict'] for r in data['rows']}
+        self.assertEqual(verdicts['chassis_command'], 'PARTIAL')
+        self.assertEqual(verdicts['aim_solution'], 'PASS')
+        self.assertEqual(verdicts['detector'], 'MISSING')
+        self.assertEqual(verdicts['nav2'], 'MISSING')
+        self.assertTrue(os.path.exists(os.path.join(run_dir, 'parity.md')))
+        drive = self.arc('parity', '--drive', timeout=120)
+        self.assertIn('Driving the Sentry', drive.stdout)
+        with open(os.path.join(self.state, 'drove')) as handle:
+            self.assertIn('--mode mcu --max-linear 0.2', handle.read())
+
+    def test_refuses_to_start_beside_the_fallback_simulator(self):
+        open(os.path.join(self.state, 'legacy_running'), 'w').close()
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
+                      '--detach')
+        self.assertEqual(up.returncode, 1)
+        self.assertIn('ultraviolet-sentry-sim', up.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'args')))
+
     def test_ctrl_c_in_the_foreground_stops_everything(self):
         import signal
         proc = subprocess.Popen(
             [os.path.join(paths.REPO_ROOT, 'arc'), 'up',
-             os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml')],
+             os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless'],
             env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True)
         out = ''
@@ -268,10 +214,37 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, 'running')))
         self.assertEqual(self.run_json()['state'], 'stopped')
 
+    def test_interrupt_while_starting_stops_everything(self):
+        """Ctrl+C or a closed terminal during the readiness gates must not leave
+        the world running with its run recorded as 'starting'."""
+        import signal
+        for sig in (signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signal=sig.name):
+                with open(os.path.join(self.state, 'hang_gate'), 'w') as handle:
+                    handle.write('/robot/odometry nav_msgs')
+                proc = subprocess.Popen(
+                    [os.path.join(paths.REPO_ROOT, 'arc'), 'up',
+                     os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless'],
+                    env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                out = ''
+                deadline = time.time() + 60
+                while not re.search(r'topics\s+ok', out) and time.time() < deadline:
+                    out += proc.stdout.readline()
+                self.assertRegex(out, r'topics\s+ok')
+                self.assertTrue(os.path.exists(os.path.join(self.state, 'running')))
+                proc.send_signal(sig)
+                out += proc.communicate(timeout=60)[0]
+                self.assertIn('Stopped.', out)
+                self.assertEqual(proc.returncode, 130, out)
+                self.assertFalse(os.path.exists(os.path.join(self.state, 'running')))
+                self.assertEqual(self.run_json()['state'], 'stopped')
+                os.unlink(os.path.join(self.state, 'hang_gate'))
+
     def test_failed_gate_cleans_up(self):
         with open(os.path.join(self.state, 'fail_gate'), 'w') as handle:
             handle.write('/odin1/cloud_raw sensor_msgs')
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'),
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
                       '--detach')
         self.assertEqual(up.returncode, 1)
         self.assertIn('gate lidar failed', up.stdout)
@@ -283,7 +256,7 @@ class Lifecycle(unittest.TestCase):
             handle.write('#!/usr/bin/env bash\n'
                          'echo "Failed to initialize NVML: Driver/library version mismatch"\n'
                          'exit 18\n')
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'))
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless')
         self.assertEqual(up.returncode, 1)
         self.assertIn('until you reboot', up.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.state, 'docker.log')))
@@ -296,7 +269,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_sudo_docker_verified_then_started(self):
         self._needs_sudo()
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'),
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
                       '--detach')
         self.assertEqual(up.returncode, 0, up.stdout)
         self.assertIn('sudo login verified for background use', up.stdout)
@@ -310,19 +283,19 @@ class Lifecycle(unittest.TestCase):
 
     def test_sudo_that_would_fail_in_the_background_starts_nothing(self):
         self._needs_sudo(background_denied=True)
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'),
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless',
                       '--detach')
         self.assertEqual(up.returncode, 1)
         self.assertIn('cannot ask for a password', up.stdout)
         self.assertIn('a terminal is required', up.stdout)
-        self.assertIn('usermod -aG docker', up.stdout)
+        self.assertIn('same terminal', up.stdout)
         self.assertIn('Nothing was started', up.stdout)
-        self.assertFalse(os.path.exists(os.path.join(self.state, 'args')))     # no run-sim.sh sim
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'args')))     # no simulator
         self.assertFalse(os.path.exists(os.path.join(self.tmp, 'runs', 'current')))
 
     def test_sudo_without_a_terminal_or_login_stops_before_anything(self):
         self._needs_sudo(cached=False)
-        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo_headless.yaml'))
+        up = self.arc('up', os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml'), '--headless')
         self.assertEqual(up.returncode, 1)
         self.assertIn('not running in a terminal', up.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.state, 'args')))

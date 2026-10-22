@@ -613,11 +613,10 @@ def check_sensors(model, label, bridge, with_camera):
             info = bridge_by_ros.get('/camera/camera_info')
             if img is None or norm_topic(img.get('gz_topic_name')) != topic or img.get('direction') != 'GZ_TO_ROS':
                 bad.append(f'/camera/image bridge entry missing or gz topic != {topic}')
-            # gz-sensors derives camera_info from <topic> with a trailing "/image" stripped
-            stripped = re.sub(r'/image$', '', topic)
-            accept = {stripped + '/camera_info', topic + '/camera_info'}
-            if info is None or norm_topic(info.get('gz_topic_name')) not in accept or info.get('direction') != 'GZ_TO_ROS':
-                bad.append(f'/camera/camera_info bridge gz topic must be one of {sorted(accept)}')
+            # gz-sensors8 CameraSensor::AdvertiseInfo replaces the last segment.
+            expected_info = topic.rsplit('/', 1)[0] + '/camera_info'
+            if info is None or norm_topic(info.get('gz_topic_name')) != expected_info or info.get('direction') != 'GZ_TO_ROS':
+                bad.append(f'/camera/camera_info bridge gz topic must be {expected_info}')
         check(f'{label}: camera sensor topics consistent with gazebo_bridge.yaml', not bad, '; '.join(bad))
     return sensors
 

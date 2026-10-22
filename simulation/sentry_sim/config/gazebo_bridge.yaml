@@ -7,6 +7,23 @@
   direction: GZ_TO_ROS
 
 # --- gimbal ---
+# Physical RoboMaster OSS shooter; manual simulator controls and physics events.
+- ros_topic_name: /shooter/fire
+  gz_topic_name: /sentry/small_shooter/shoot
+  ros_type_name: std_msgs/msg/Int32
+  gz_type_name: gz.msgs.Int32
+  direction: ROS_TO_GZ
+- ros_topic_name: /referee_system/shoot_info
+  gz_topic_name: /referee_system/shoot_info
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: GZ_TO_ROS
+- ros_topic_name: /referee_system/attack_info
+  gz_topic_name: /referee_system/attack_info
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: GZ_TO_ROS
+
 - ros_topic_name: /gimbal/pitch_cmd
   gz_topic_name: /gimbal/pitch_cmd
   ros_type_name: std_msgs/msg/Float64
@@ -85,14 +102,14 @@
   direction: GZ_TO_ROS
 
 # --- gimbal camera (inert unless the robot is spawned with with_camera:=true; gz camera <topic> is camera/image,
-#     camera_info comes out on <topic>/camera_info) ---
+#     gz-sensors replaces the last image topic segment with camera_info) ---
 - ros_topic_name: /camera/image
   gz_topic_name: /camera/image
   ros_type_name: sensor_msgs/msg/Image
   gz_type_name: gz.msgs.Image
   direction: GZ_TO_ROS
 - ros_topic_name: /camera/camera_info
-  gz_topic_name: /camera/image/camera_info
+  gz_topic_name: /camera/camera_info
   ros_type_name: sensor_msgs/msg/CameraInfo
   gz_type_name: gz.msgs.CameraInfo
   direction: GZ_TO_ROS

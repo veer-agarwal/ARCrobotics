@@ -1,0 +1,50 @@
+# P2 acceptance: the production MCU adapter (controls_odin1_nav, unchanged) drives the
+# simulated chassis through an ArcSim virtual MCU, as on the robot. See docs/PARITY.md.
+#   ./arc up scenarios/hardware_parity_smoke.yaml --detach && ./arc parity --drive
+schema: arc-scenario/1
+name: hardware_parity_smoke
+title: "Hardware parity smoke test"
+category: test
+description: "The Sentry behind the production chassis adapter (chassis: mcu), camera on, opponent spinning at 3 rad/s: run ./arc parity --drive against it."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0
+  target_visibility: always
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    chassis: mcu
+    shooter: true
+    gimbal: tracking
+    gimbal_transport: serial
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: true
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: spin
+      spin_rate: 6.0
+      speed_scale: 0.5
+referee:
+  enabled: false
+metrics:
+  bag: false

@@ -1,10 +1,10 @@
 """How to call Docker on this machine, and how to start the backend so its own
 Docker calls work.
 
-controls_odin1_nav/scripts/run-sim.sh decides for itself: plain `docker` when
-`docker info` works for the user, otherwise `sudo docker`. arc cannot change
-that script, so when sudo is needed arc must make sure the sudo inside it
-succeeds without anyone typing a password, because it runs in the background.
+arc uses plain `docker` when `docker info` works for the user, otherwise
+`sudo docker`. The simulator itself (`docker compose run`) is started in the
+background, so when sudo is needed arc must make sure that sudo succeeds
+without anyone typing a password.
 
 Why that is subtle: sudo (1.9, Ubuntu's default `timestamp_type=tty`) caches a
 password per terminal. A process cut off from the user's terminal, for example
@@ -40,9 +40,6 @@ NVIDIA_SMI = os.environ.get('ARC_NVIDIA_SMI_BIN', 'nvidia-smi')
 
 _state = {'needs_sudo': None, 'granted': False}
 
-GROUP_FIX = 'sudo usermod -aG docker $USER  (then log out and back in)'
-
-
 def installed():
     return shutil.which(DOCKER) is not None
 
@@ -60,14 +57,21 @@ def needs_sudo():
     return _state['needs_sudo']
 
 
-def command():
+def command(env=None):
     """argv prefix for arc's own Docker calls.
 
     With sudo it is `sudo -n`: arc's own calls must never stop to ask for a
     password where nobody sees the prompt. ensure_access() has already
     authenticated; if that login has expired, the call fails visibly instead.
+
+    env (for `docker compose`, which reads variables from its environment) is
+    passed on the command line through `env`, because sudo resets the
+    environment. The background probe checks exactly this form.
     """
-    return [SUDO, '-n', DOCKER] if needs_sudo() else [DOCKER]
+    prefix = ['env'] + [f'{k}={v}' for k, v in sorted(env.items())] if env else []
+    if needs_sudo():
+        return [SUDO, '-n'] + prefix + [DOCKER]
+    return prefix + [DOCKER]
 
 
 def _sudo_cached():
@@ -89,10 +93,9 @@ def ensure_access(log=print):
         return True
     if not sys.stdin.isatty():
         log('Docker needs sudo on this machine, and arc is not running in a terminal, so it '
-            f'cannot ask for your password. Run it from a terminal, or fix it for good:\n  {GROUP_FIX}')
+            'cannot ask for your password. Run sudo -v and ./arc from the same terminal.')
         return False
-    log('Docker needs sudo on this machine. Enter your password once. To stop being asked:\n'
-        f'  {GROUP_FIX}')
+    log('Docker needs sudo on this machine. Enter your password in this terminal once.')
     _state['granted'] = subprocess.run([SUDO, '-v']).returncode == 0
     return _state['granted']
 
@@ -122,9 +125,8 @@ def spawn_background(argv, log_path, env=None):
 def background_access_problem(timeout=30):
     """None if Docker will work from a background process; else why not.
 
-    Runs the same privileged call run-sim.sh makes (`sudo env ... docker`), with
-    -n so it can never wait for a password, started by spawn_background exactly
-    as the backend will be.
+    Runs the same privileged call the backend makes (`sudo -n env ... docker`),
+    started by spawn_background exactly as the backend will be.
     """
     if not needs_sudo():
         return None

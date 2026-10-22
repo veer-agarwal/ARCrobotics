@@ -1,4 +1,4 @@
-# Topics the auto-aim simulation adds to sentry_sim's config/bridge.yaml (which already bridges /clock,
+# Topics the auto-aim simulation adds to sentry_sim's config/gazebo_bridge.yaml (which already bridges /clock,
 # /tf, /joint_states and /gimbal/pitch_cmd).
 - ros_topic_name: /gimbal/yaw_cmd
   gz_topic_name: /gimbal/yaw_cmd

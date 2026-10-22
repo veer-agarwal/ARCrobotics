@@ -9,6 +9,10 @@ DEPS_DIR = os.environ.get('ARC_DEPS_DIR') or os.path.join(REPO_ROOT, 'deps')
 # ARC_RUNS_DIR lets the tests run the launcher without touching your runs/.
 RUNS_DIR = os.environ.get('ARC_RUNS_DIR') or os.path.join(REPO_ROOT, 'runs')
 SCENARIOS_DIR = os.path.join(REPO_ROOT, 'scenarios')
+# Written but not runnable yet: each is refused with its blocker (docs/PARITY.md).
+PLANNED_DIR = os.path.join(SCENARIOS_DIR, 'planned')
+# ArcSim's own simulator packages (sentry_sim, sentry_autoaim_sim).
+SIMULATION_DIR = os.path.join(REPO_ROOT, 'simulation')
 CONTRACT_DIR = os.path.join(REPO_ROOT, 'contract')
 PINS_FILE = os.environ.get('ARC_PINS_FILE') or os.path.join(REPO_ROOT, 'arc.repos')
 TRACKING_FILE = (os.environ.get('ARC_TRACKING_FILE')

@@ -21,6 +21,8 @@ press (covers the autorepeat delay), then repeat_hold_s after each repeat.
 Options: --linear-speed 1.0 --yaw-rate 1.5 --boost 2.0 --linear-accel 2.0 --yaw-accel 6.0 --rate 30
 """
 import argparse
+import fcntl
+import signal
 import math
 import os
 import select
@@ -120,7 +122,24 @@ def main():
 
     import termios
     import tty
-    rclpy.init(args=sys.argv)
+    ownership = open(f'/tmp/arc_operator_{os.environ.get("ROS_DOMAIN_ID", "0")}.lock', 'a')
+    try:
+        fcntl.flock(ownership, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print('Another ArcSim controller owns driving; close it first.', file=sys.stderr)
+        return 1
+    ownership.seek(0)
+    ownership.truncate()
+    ownership.write(str(os.getpid()))
+    ownership.flush()
+    from rclpy.signals import SignalHandlerOptions
+    rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
+    stopping = False
+    def stop_on_signal(signum, frame):
+        nonlocal stopping
+        stopping = True
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop_on_signal)
     node = rclpy.create_node('drive_teleop')
     pub = node.create_publisher(Twist, 'cmd_vel', 10)
     logic = DriveLogic(args.linear_speed, args.yaw_rate, args.boost, args.linear_accel, args.yaw_accel)
@@ -138,7 +157,7 @@ def main():
     shown = None
     try:
         tty.setcbreak(fd)
-        while rclpy.ok():
+        while rclpy.ok() and not stopping:
             ready, _, _ = select.select([fd], [], [], period)
             now = time.monotonic()
             if ready:

@@ -37,7 +37,8 @@ def plate_model_name(color, index=None):
     return f'armor_plate_{color}' if index is None else f'armor_plate_{color}_{index}'
 
 
-def prepare_plate_model(source_dir, out_root, color, index=None, topic=PLATE_POSE_TOPIC):
+def prepare_plate_model(source_dir, out_root, color, index=None, topic=PLATE_POSE_TOPIC,
+                        physical=False):
     """Write <out_root>/armor_plate_<color>/ from the committed model: bar colour set to `color`, and an
     OdometryPublisher on the plate link publishing on `topic`. Returns out_root (add it to
     GZ_SIM_RESOURCE_PATH). With `index` the copy is armor_plate_<color>_<index>, one per plate of a
@@ -55,8 +56,11 @@ def prepare_plate_model(source_dir, out_root, color, index=None, topic=PLATE_POS
         return block
 
     sdf = re.sub(r'<visual name="bar_(left|right)_v">.*?</visual>', recolor, sdf, flags=re.S)
-    # The target is visual only (like the rest of the target body): no contacts with the arena or the Sentry.
-    sdf = re.sub(r'\s*<collision name="[^"]*">.*?</collision>', '', sdf, flags=re.S)
+    if physical:
+        # RMOSS identifies armor by a target_collision on the named armor model.
+        sdf = sdf.replace('name="plate_body_c"', 'name="target_collision"')
+    else:
+        sdf = re.sub(r'\s*<collision name="[^"]*">.*?</collision>', '', sdf, flags=re.S)
     name = plate_model_name(color, index)
     sdf = sdf.replace('<model name="armor_plate">', f'<model name="{name}">', 1)
     tf_topic = '/aim_target/plate_tf' if index is None else topic.rsplit('/', 1)[0] + '/tf'

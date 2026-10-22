@@ -4,6 +4,9 @@
 # One directory per ./arc up; logs and run state, never committed.
 /runs/
 
+# The colcon workspace ./arc builds in the container (build/, install/, log/).
+/workspace/
+
 # Benchmark runs. Commit bench/RESULTS.md and named baselines, not every run.
 bench/results/*.json
 bench/results/*.txt

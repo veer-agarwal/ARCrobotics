@@ -4,11 +4,11 @@ warmup_s: 60
 duration_s: 600
 repeats: 3
 configs:
-  A: {what: physics only, scenario: {gazebo: bench/scenarios/bench_a.yaml, maniskill: null}}
-  B: {what: + Odin1 LiDAR and IMU, scenario: {gazebo: bench/scenarios/bench_b.yaml, maniskill: null}}
-  C: {what: + RGB camera, scenario: {gazebo: bench/scenarios/bench_c.yaml, maniskill: null}}
-  D: {what: all Phase 1 sensors, scenario: {gazebo: bench/scenarios/bench_d.yaml, maniskill: null}}
-  E: {what: D + nav and CV on the same AGX, scenario: {gazebo: null, maniskill: null},
-      blocked_by: nav and CV are not wired into arc yet}
-  F: {what: D + 2 and 4 sensor-free scripted robots, scenario: {gazebo: null, maniskill: null},
+  A: {what: physics only, scenario: {gazebo: bench/scenarios/bench_a.yaml}}
+  B: {what: + Odin1 LiDAR and IMU, scenario: {gazebo: bench/scenarios/bench_b.yaml}}
+  C: {what: + RGB camera, scenario: {gazebo: bench/scenarios/bench_c.yaml}}
+  D: {what: all Phase 1 sensors, scenario: {gazebo: bench/scenarios/bench_d.yaml}}
+  E: {what: D + nav and CV on the same AGX, scenario: {gazebo: null},
+      blocked_by: combined Nav2 and CV benchmark workload is not configured; standalone autonomy passes}
+  F: {what: D + 2 and 4 sensor-free scripted robots, scenario: {gazebo: null},
       blocked_by: multi-robot spawning is not implemented yet}

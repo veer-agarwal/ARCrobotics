@@ -11,8 +11,8 @@ x right, y down, +z into the robot); the light-bar keypoints come from the model
 Detection gate (geometry.detection_gate): the plate is published only when it is within max_range_m,
 faces the camera (within max_view_angle_deg of face-on), all four keypoints project inside the image
 (camera_intrinsics, config/camera.yaml) and no arena collision box (world_sdf) blocks the line of sight
-to any keypoint. Otherwise nothing is published, like a real detector that lost the target. Every capture
-tick also publishes /aim/plate_visible (std_msgs/Bool) for the metrics.
+to any keypoint. Otherwise nothing is published, like a real detector that lost the target. Every new captured
+frame also publishes /aim/plate_visible (std_msgs/Bool) for the metrics.
 
 Several plates (robot 2, target:=robot): plate_topics lists one pose topic per plate (default: the one
 plate, /aim_target/plate_pose). Each plate is gated on its own and every plate that passes is in the same
@@ -22,10 +22,11 @@ frame and the noise draws are per plate in order, so a single-plate run draws ex
 
 Output: cv_auto_aim_interfaces/msg/Armors on detector/armors with pose_camera (camera optical frame,
 PnP object convention), the keypoints projected with the intrinsics, bbox and centre; header.stamp =
-capture time; delivered latency_s later. Error injection (0 = ideal): latency_s, rate, position_noise_m,
+the shared panel/camera source time. Delivery adds latency_s to the natural
+Gazebo-to-ROS transport delay. Error injection (0 = ideal): latency_s, rate, position_noise_m,
 angle_noise_deg, dropout. Nothing is published before the run starts (/aim_target/t0).
 """
-from collections import deque
+from collections import OrderedDict, deque
 import math
 import os
 import sys
@@ -46,6 +47,20 @@ from sentry_autoaim_sim import geometry as g
 from sentry_autoaim_sim.camera import load_camera_config, parse_camera_pose
 from sentry_autoaim_sim.params import T0_TOPIC
 from sentry_autoaim_sim.target_model import PLATE_POSE_TOPIC, light_bar_keypoints
+
+
+def capture_snapshot(histories, camera_stamp_ns, after_ns):
+    """Newest complete Gazebo sample covered by camera TF, never extrapolated.
+
+    Each history maps the source message timestamp to its pose. All panels
+    must describe the same physics instant; the ROS delivery clock is not a
+    capture timestamp. Gazebo publishes the mounted panels in the same tick.
+    """
+    if not histories or any(not history for history in histories):
+        return None
+    common = set(histories[0]).intersection(*(set(h) for h in histories[1:]))
+    stamp = max((s for s in common if after_ns < s <= camera_stamp_ns), default=None)
+    return None if stamp is None else (stamp, [history[stamp] for history in histories])
 
 
 class GroundTruthArmorDetector(Node):
@@ -81,7 +96,7 @@ class GroundTruthArmorDetector(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.plate_topics = list(self.p['plate_topics'])
-        self.plates = [None] * len(self.plate_topics)
+        self.plates = [OrderedDict() for _ in self.plate_topics]
         self.t0 = None
         for index, topic in enumerate(self.plate_topics):
             self.create_subscription(Odometry, topic, lambda msg, i=index: self.on_plate(msg, i), 10)
@@ -91,6 +106,7 @@ class GroundTruthArmorDetector(Node):
         self.visible_pub = self.create_publisher(Bool, '/aim/plate_visible', 10)
         self.pending = deque()
         self.last_stamp_ns = 0
+        self.last_capture_ns = 0
         self.last_reason = 'start'
         self.create_timer(1.0 / self.p['rate'], self.capture)
         # Delivery is checked at 1 kHz so injected latency is not rounded to the frame period.
@@ -106,17 +122,25 @@ class GroundTruthArmorDetector(Node):
 
     def on_plate(self, msg, index=0):
         p = msg.pose.pose
-        self.plates[index] = (
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds
+        history = self.plates[index]
+        if stamp <= 0 or (history and stamp <= next(reversed(history))):
+            return
+        history[stamp] = (
             g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w),
             np.array([p.position.x, p.position.y, p.position.z]))
+        while len(history) > 200:
+            history.popitem(last=False)
 
-    def camera(self):
+    def camera(self, stamp=None):
         if self.fixed_camera is not None:
-            return self.fixed_camera
-        transform = self.tf_buffer.lookup_transform(self.p['world_frame'], self.p['gimbal_link'], Time())
+            return (*self.fixed_camera, self.get_clock().now().nanoseconds)
+        transform = self.tf_buffer.lookup_transform(self.p['world_frame'], self.p['gimbal_link'],
+                                                    Time() if stamp is None else stamp)
         q, t = transform.transform.rotation, transform.transform.translation
         r_link = g.quaternion_to_matrix(q.x, q.y, q.z, q.w)
-        return np.array([t.x, t.y, t.z]) + r_link @ self.camera_offset, g.camera_rotation_in_world(r_link)
+        return (np.array([t.x, t.y, t.z]) + r_link @ self.camera_offset,
+                g.camera_rotation_in_world(r_link), Time.from_msg(transform.header.stamp).nanoseconds)
 
     def gate(self, plate, p_cam, r_cam):
         """None when the plate passes the detection gate, else the reason it does not."""
@@ -128,13 +152,21 @@ class GroundTruthArmorDetector(Node):
 
     def capture(self):
         now = self.get_clock().now()
-        if self.t0 is None or any(plate is None for plate in self.plates) or now.nanoseconds * 1e-9 < self.t0:
+        if self.t0 is None or any(not plate for plate in self.plates) or now.nanoseconds * 1e-9 < self.t0:
             return
         try:
-            p_cam, r_cam = self.camera()
+            _, _, camera_stamp_ns = self.camera()
+            snapshot = capture_snapshot(self.plates, min(camera_stamp_ns, now.nanoseconds),
+                                        max(self.last_capture_ns, int(self.t0 * 1e9) - 1))
+            if snapshot is None:
+                return
+            stamp_ns, plates = snapshot
+            stamp = Time(nanoseconds=stamp_ns, clock_type=self.get_clock().clock_type)
+            p_cam, r_cam, _ = self.camera(stamp)
         except TransformException:
             return
-        reasons = [self.gate(plate, p_cam, r_cam) for plate in self.plates]
+        self.last_capture_ns = stamp_ns
+        reasons = [self.gate(plate, p_cam, r_cam) for plate in plates]
         passing = [i for i, reason in enumerate(reasons) if reason is None]
         self.visible_pub.publish(Bool(data=bool(passing)))
         if len(self.plates) == 1:
@@ -149,11 +181,11 @@ class GroundTruthArmorDetector(Node):
         if not passing or self.rng.random() < self.p['dropout']:
             return
         msg = Armors()
-        msg.header.stamp = now.to_msg()
+        msg.header.stamp = stamp.to_msg()
         msg.header.frame_id = self.p['frame_id']
         msg.source_id = self.p['frame_id']
         for index in passing:
-            armor = self.make_armor(*self.plates[index], p_cam, r_cam)
+            armor = self.make_armor(*plates[index], p_cam, r_cam)
             if armor is not None:
                 msg.armors.append(armor)
         if not msg.armors:

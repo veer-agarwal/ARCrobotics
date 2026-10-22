@@ -6,14 +6,10 @@ description: "Benchmark A: physics only, no sensors."
 backend: gazebo
 world: arc_2026_3v3
 mode: free
-display: headless
 time:
   real_time_factor: 1.0
 ros:
   domain_id: 42
-operator:
-  rviz: false
-  foxglove: false
 robots:
   - id: red_sentry
     team: red

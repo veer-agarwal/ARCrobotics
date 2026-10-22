@@ -19,6 +19,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import socket
 import statistics
 import subprocess
@@ -87,18 +88,19 @@ def parse_samples(path):
     }
 
 
-def smoke_command(backend, loaded, duration):
-    robot = loaded['robots'][0]
+def smoke_command(backend, loaded, duration, dock=('docker',)):
+    """smoke_check.py in the running container, measuring every enabled sensor."""
+    robot = backend.sentry(loaded)
     rates = {'/robot/odometry': 50, '/joint_states': 100}
     if robot['sensors']['odin1_lidar']:
         rates.update({'/odin1/cloud_raw': 15, '/odin1/imu': 200})
     if robot['sensors']['operator_camera']:
         rates['/camera/image'] = 30
-    argv = [backend.smoke_test(), '--container', backend.CONTAINER, '--',
-            '--duration', str(duration), '--warmup', '5', '--min-rtf', '0']
+    check = ['ros2', 'run', 'sentry_sim', 'smoke_check.py',
+             '--duration', str(duration), '--warmup', '5', '--min-rtf', '0']
     for topic, hz in rates.items():
-        argv += ['--rate', f'{topic}={hz}']
-    return argv
+        check += ['--rate', f'{topic}={hz}']
+    return backend.exec_command(list(dock), ' '.join(shlex.quote(a) for a in check))
 
 
 def host_info():
@@ -121,13 +123,13 @@ def run_once(config, backend_name, path, duration, warmup, repeat, dry_run):
     collect = [os.path.join(REPO, 'bench', 'collect.sh'), '<samples.csv>', str(duration),
                backend.CONTAINER]
     if dry_run:
-        for argv in ([ARC, 'up', path, '--detach'], ['sleep', str(warmup)], collect, smoke,
+        for argv in ([ARC, 'up', path, '--detach', '--headless', '--no-bridge'], ['sleep', str(warmup)], collect, smoke,
                      [ARC, 'down']):
             print('  $ ' + ' '.join(argv))
         return None
     stamp = time.strftime('%Y%m%d-%H%M%S')
     started = time.time()
-    up = subprocess.run([ARC, 'up', path, '--detach'], capture_output=True, text=True)
+    up = subprocess.run([ARC, 'up', path, '--detach', '--headless', '--no-bridge'], capture_output=True, text=True)
     run_dir = runs.current()
     result = {'config': config, 'backend': backend_name, 'repeat': repeat, 'scenario': path,
               'started': stamp, 'host': host_info(),
@@ -144,8 +146,8 @@ def run_once(config, backend_name, path, duration, warmup, repeat, dry_run):
         collector = threading.Thread(target=subprocess.run, args=(
             [collect[0], samples, str(duration), backend.CONTAINER],), kwargs={'env': env})
         collector.start()
-        check = subprocess.run(smoke, capture_output=True, text=True,
-                               env=dict(os.environ, **backend.env(loaded)))
+        check = subprocess.run(smoke_command(backend, loaded, duration, docker.command()),
+                               capture_output=True, text=True)
         collector.join()
         result.update(parse_smoke(check.stdout))
         result['system'] = parse_samples(samples)
@@ -172,7 +174,7 @@ def main():
         configs = yaml.safe_load(handle)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('config', choices=sorted(configs['configs']))
-    parser.add_argument('--backend', default='gazebo', choices=['gazebo', 'maniskill'])
+    parser.add_argument('--backend', default='gazebo', choices=['gazebo'])
     parser.add_argument('--duration', type=int, default=configs['duration_s'])
     parser.add_argument('--warmup', type=int, default=configs['warmup_s'])
     parser.add_argument('--repeats', type=int, default=configs['repeats'])

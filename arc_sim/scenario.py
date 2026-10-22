@@ -4,7 +4,8 @@ Validation has two layers:
   1. structure, from scenarios/schema.json (jsonschema if installed, else
      arc_sim.minischema): types, allowed keys, enums, patterns;
   2. meaning, here: unique robot ids, team matches id, the world and named
-     spawns exist, and the namespace rule for one versus several robots.
+     spawns exist, what each robot type may have, and the namespace rule for
+     one versus several robots.
 What a particular backend can run is a third check, in the backend itself.
 """
 import json
@@ -21,7 +22,25 @@ DEFAULT_SCENARIO = os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml')
 
 DEFAULT_SENSORS = {'odin1_lidar': True, 'imu': True, 'aim_camera': False,
                    'operator_camera': False}
-DEFAULT_STACK = {'nav': False, 'autoaim': False, 'detector': 'ground_truth'}
+DEFAULT_STACK = {'nav': False, 'autoaim': False, 'detector': 'ground_truth',
+                 'localization': 'truth'}
+NO_SENSORS = {name: False for name in DEFAULT_SENSORS}
+NO_STACK = {'nav': False, 'autoaim': False, 'detector': 'ground_truth', 'localization': 'truth'}
+DEFAULT_MOTION = {'trajectory': 'static'}
+SENTRY_ONLY = ('shooter', 'gimbal', 'gimbal_transport', 'sensors', 'stack', 'perception', 'chassis', 'input')
+FAULT_CHANNELS = ('lidar', 'imu', 'odometry', 'camera', 'aim_command', 'chassis_command')
+# Keys that used to be in a scenario and are now chosen when a run starts.
+MOVED_TO_LAUNCH = {
+    'display': 'how a run is watched is no longer part of a scenario; choose it when it '
+               'starts: Visual (default) or Headless (./arc up --headless, the dashboard\'s '
+               'Headless / Testing). Remove this key.',
+    'operator': 'RViz and Foxglove are no longer scenario settings: Open RViz in the '
+                'dashboard, ./arc view rviz, ./arc up --debug-gui. Remove this key.',
+}
+DEFAULT_RUN = {'duration_s': 0, 'target_visibility': 'always'}
+DEFAULT_PERCEPTION = {'dropout': 0.0, 'latency_s': 0.0, 'position_noise_m': 0.0,
+                      'angle_noise_deg': 0.0}
+OPPONENT_ONLY = ('motion',)
 
 
 class ScenarioError(ValueError):
@@ -75,6 +94,32 @@ def semantic_errors(data):
         if robot['control'] in ('scripted', 'static') and any(sensors.values()):
             errors.append(f'robot {robot["id"]}: {robot["control"]} robots are sensor-free; '
                           'remove its sensors or make it control: stack')
+        errors += _type_errors(robot)
+    opponents = [r for r in data['robots'] if r['type'] == 'opponent_4plate']
+    if opponents:
+        aimers = [r for r in data['robots'] if r['type'] == 'sentry'
+                  and r.get('stack', {}).get('autoaim')]
+        if not aimers:
+            errors.append('an opponent_4plate is a target for auto-aim: add a Sentry with '
+                          'stack.autoaim: true')
+    return errors
+
+
+def _type_errors(robot):
+    """What a robot of each type may have. The opponent is scenery the stack
+    shoots at, not a robot with its own stack."""
+    rid, errors = robot['id'], []
+    if robot['type'] == 'opponent_4plate':
+        if robot['control'] != 'scripted':
+            errors.append(f'robot {rid}: an opponent_4plate is control: scripted (its motion '
+                          'block; the controller can still drive it)')
+        for key in SENTRY_ONLY:
+            if key in robot:
+                errors.append(f'robot {rid}: {key} is for a sentry, not an opponent_4plate')
+    else:
+        for key in OPPONENT_ONLY:
+            if key in robot:
+                errors.append(f'robot {rid}: {key} is for an opponent_4plate, not a {robot["type"]}')
     return errors
 
 
@@ -85,6 +130,9 @@ def load(path=None):
         data = yaml.safe_load(handle)
     if not isinstance(data, dict):
         raise ScenarioError(path, ['the file is not a YAML mapping'])
+    moved = [key for key in MOVED_TO_LAUNCH if key in data]
+    if moved:
+        raise ScenarioError(path, [f'{key}: {MOVED_TO_LAUNCH[key]}' for key in moved])
     problems = structural_errors(data)
     if problems:
         raise ScenarioError(path, problems)
@@ -94,31 +142,54 @@ def load(path=None):
     return resolve(data, path)
 
 
+def active_faults(faults):
+    """Only the fault channels with a nonzero setting: {} means no fault layer."""
+    return {channel: {k: v for k, v in settings.items() if v}
+            for channel, settings in (faults or {}).items()
+            if channel in FAULT_CHANNELS and any(settings.values())}
+
+
 def resolve(data, path):
     world = worlds()[data['world']]
-    single = len(data['robots']) == 1
+    # Single-robot compatibility mode counts robots that run a stack. The
+    # four-plate opponent is part of the scene: its topics (/aim_target/*) are
+    # global, so one Sentry plus an opponent is still single-robot.
+    single = sum(r['type'] != 'opponent_4plate' for r in data['robots']) == 1
     robots = []
     for robot in data['robots']:
         spawn = robot['spawn']
         pose = dict(world['spawns'][spawn]) if isinstance(spawn, str) else dict(spawn)
         pose['name'] = spawn if isinstance(spawn, str) else None
-        robots.append(dict(
+        opponent = robot['type'] == 'opponent_4plate'
+        resolved = dict(
             robot,
             spawn=pose,
-            sensors=dict(DEFAULT_SENSORS, **robot.get('sensors', {})),
-            stack=dict(DEFAULT_STACK, **robot.get('stack', {})),
+            sensors=dict(NO_SENSORS if opponent else DEFAULT_SENSORS, **robot.get('sensors', {})),
+            stack=dict(NO_STACK if opponent else DEFAULT_STACK, **robot.get('stack', {})),
             # Single-robot compatibility mode: no namespace, so every name is
             # exactly as in the contract and the existing checks apply as-is.
-            namespace='' if single else robot['id'],
-        ))
+            namespace='' if single or opponent else robot['id'],
+        )
+        if opponent:
+            resolved['motion'] = dict(DEFAULT_MOTION, **robot.get('motion', {}))
+        else:
+            resolved['shooter'] = robot.get('shooter', False)
+            resolved['gimbal'] = robot.get('gimbal', 'fixed')
+            resolved['perception'] = dict(DEFAULT_PERCEPTION, **robot.get('perception', {}))
+            resolved['chassis'] = robot.get('chassis', 'direct')
+            resolved['gimbal_transport'] = robot.get('gimbal_transport', 'ros')
+            resolved['input'] = robot.get('input', 'keyboard')
+        robots.append(resolved)
     return dict(
         data,
         path=os.path.abspath(path),
-        display=data.get('display', 'gui'),
+        title=data.get('title', data['name']),
+        category=data.get('category', 'practice'),
+        run=dict(DEFAULT_RUN, **data.get('run', {})),
+        faults=active_faults(data.get('faults', {})),
         time=dict({'real_time_factor': 1.0}, **data.get('time', {})),
         ros=dict({'domain_id': contract.load()['ros']['default_domain_id']},
                  **data.get('ros', {})),
-        operator=dict({'rviz': True, 'foxglove': False}, **data.get('operator', {})),
         referee=dict({'enabled': False}, **data.get('referee', {})),
         metrics=dict({'bag': False}, **data.get('metrics', {})),
         world_info=world,
@@ -128,13 +199,19 @@ def resolve(data, path):
 
 def describe(scenario):
     lines = [f'{scenario["name"]}: {scenario["backend"]} backend, world {scenario["world"]}, '
-             f'mode {scenario["mode"]}, {scenario["display"]}, ROS domain '
+             f'mode {scenario["mode"]}, {scenario["category"]}, ROS domain '
              f'{scenario["ros"]["domain_id"]}']
     for r in scenario['robots']:
+        p = r['spawn']
+        where = f'spawn ({p["x"]:.2f}, {p["y"]:.2f}, {math.degrees(p["yaw"]):.0f} deg)'
+        if r['type'] == 'opponent_4plate':
+            lines.append(f'  {r["id"]}: opponent_4plate, {r["control"]}, {where}, '
+                         f'motion {r["motion"]["trajectory"]}')
+            continue
         on = [k for k, v in r['sensors'].items() if v] or ['no sensors']
         ns = r['namespace'] or '(none: single-robot compatibility mode)'
-        p = r['spawn']
-        lines.append(f'  {r["id"]}: {r["control"]}, spawn ({p["x"]:.2f}, {p["y"]:.2f}, '
-                     f'{math.degrees(p["yaw"]):.0f} deg), sensors {", ".join(on)}, '
+        stack = [k for k in ('nav', 'autoaim') if r['stack'][k]]
+        lines.append(f'  {r["id"]}: {r["control"]}, {where}, sensors {", ".join(on)}, '
+                     f'gimbal {r["gimbal"]}, stack {", ".join(stack) or "chassis only"}, '
                      f'namespace {ns}')
     return '\n'.join(lines)

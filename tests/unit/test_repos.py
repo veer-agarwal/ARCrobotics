@@ -134,5 +134,42 @@ class BootstrapAndPropose(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.deps, 'dep')))
 
 
+class LocalControls(unittest.TestCase):
+    def test_content_changes_select_only_affected_packages(self):
+        import tempfile
+        import subprocess
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(['git', 'init', '-q', directory], check=True)
+            subprocess.run(['git', '-C', directory, '-c', 'user.name=Test', '-c',
+                            'user.email=test@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty'], check=True)
+            for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager'):
+                folder = root / 'ros_ws/src' / name
+                folder.mkdir(parents=True)
+                (folder / 'package.xml').write_text('<package/>')
+            adapter = root / 'ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py'
+            adapter.parent.mkdir()
+            adapter.write_text('speed = .2')
+            before = repos.controls_snapshot(root)
+            self.assertIsNone(repos.controls_build_plan(before, None))
+            self.assertEqual(repos.controls_build_plan(before, before), [])
+            adapter.write_text('speed = .1')
+            after = repos.controls_snapshot(root)
+            self.assertNotEqual(before['adapter_sha256'], after['adapter_sha256'])
+            self.assertEqual(repos.controls_build_plan(after, before), ['ultraviolet_odin1_nav'])
+            message = root / 'ros_ws/src/rm_decision_interfaces/New.msg'
+            message.write_text('float64 value')
+            changed = repos.controls_snapshot(root)
+            self.assertEqual(set(repos.controls_build_plan(changed, after)), set(changed['packages']))
+            self.assertEqual(adapter.read_text(), 'speed = .1')
+
+    def test_missing_checkout_rejected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(RuntimeError):
+                repos.controls_snapshot(directory)
+
+
 if __name__ == '__main__':
     unittest.main()
