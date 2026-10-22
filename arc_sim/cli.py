@@ -1161,10 +1161,15 @@ def _check_hardware(args):
               stdout=log, stderr=subprocess.STDOUT, timeout=600))
         if not phase('start', launch):
             return 1
+        # A new ros2 process needs seconds to discover the nodes it queries
+        # (DDS participant discovery): wait for them, up to 20 s, before asking.
         diagnostics = (
             'set -e; '
             'test -L /tmp/arc_typec && test -c /tmp/arc_typec; '
             'test -L /tmp/arc_mcu_radar && test -c /tmp/arc_mcu_radar; '
+            'for i in $(seq 40); do nodes=$(ros2 node list); '
+            'grep -qx /typec_gimbal_emulator <<<"$nodes" && grep -qx /stm32_serial_bridge_node <<<"$nodes" '
+            '&& break; sleep 0.5; done; '
             'transport=$(ros2 param get /typec_gimbal_emulator transport); '
             'echo "$transport"; [[ "${transport##* }" == serial ]]; '
             'for binary in stm32_serial_bridge armor_tracker_node armor_processor_node aim_solver_node; '
