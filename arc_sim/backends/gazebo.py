@@ -489,13 +489,17 @@ def gates(scenario):
                                           for t in PLATE_TOPICS), 60))
         # The pipeline's first output proves it runs end to end. An opponent that
         # hides takes longer to appear; one that is never visible produces none.
+        # Every echo names its type: without one, `ros2 topic echo` exits at once
+        # when its new process has not discovered the publisher yet.
         if visibility != 'never':
             wait = 45 if visibility == 'always' else 120
-            out += [('detections', _echo_once('/detector/armors', wait), wait + 15),
+            out += [('detections', _echo_once('/detector/armors', wait,
+                                              'cv_auto_aim_interfaces/msg/Armors'), wait + 15),
                     ('aim_solution',
                      f'timeout {wait} ros2 topic echo --once --filter "m.has_solution" '
                      '/aim_solution cv_auto_aim_interfaces/msg/AimSolution >/dev/null', wait + 15)]
-        out.append(('gimbal', _echo_once('/gimbal/attitude', 30), 45))
+        out.append(('gimbal', _echo_once('/gimbal/attitude', 30,
+                                         'cv_auto_aim_interfaces/msg/GimbalAttitude'), 45))
     return out
 
 
