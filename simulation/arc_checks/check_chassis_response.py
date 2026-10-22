@@ -82,7 +82,10 @@ def main():
     args, _ = parser.parse_known_args()
     rclpy.init()
     node = Probe()
-    node.spin_for(1.0)
+    # A new node needs seconds to discover the publishers (DDS participant discovery).
+    deadline = time.monotonic() + 10.0
+    while not node.odom and time.monotonic() < deadline:
+        node.spin_for(0.1)
     if not node.odom:
         print('FAIL  no /robot/odometry')
         print('PARITY_JSON ' + json.dumps({'chassis_response': {'pass': False, 'error': 'no odometry'}}))
