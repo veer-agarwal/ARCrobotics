@@ -255,14 +255,23 @@ def main():
     else:
         # Production publish_no_target deliberately leaves frame_id empty.
         # It carries no aim coordinates; the production bridge sends mode=0.
-        # Validate coordinates only for actual solutions, and still require
-        # monotonic stamps across both command and no-target messages.
+        # Validate coordinates only for actual solutions. Stamps: the bridge
+        # accepts a solution only if it is newer than the last solution it
+        # accepted (stm32_serial_bridge_node.cpp, handle_solution); no-target
+        # messages never move that mark. The solver stamps a solution with its
+        # camera frame's time and a no-target message with now(), so the two
+        # kinds interleave out of order when a frame is processed after the
+        # next one was captured. Require each kind to increase on its own.
         good = [s for s in solutions if s.has_solution]
         frames = {s.header.frame_id for s in good}
         modes = {s.output_mode for s in solutions}
         radians = all(abs(s.yaw) <= 2 * math.pi and abs(s.pitch) <= math.pi for s in good)
-        stamps = [Time.from_msg(s.header.stamp).nanoseconds for s in solutions]
-        increasing = all(b > a for a, b in zip(stamps, stamps[1:]))
+
+        def increasing_stamps(messages):
+            stamps = [Time.from_msg(s.header.stamp).nanoseconds for s in messages]
+            return all(b > a for a, b in zip(stamps, stamps[1:]))
+        increasing = (increasing_stamps(good)
+                      and increasing_stamps([s for s in solutions if not s.has_solution]))
         share = sum(s.has_solution for s in solutions) / len(solutions)
         report('commands', frames == {'gimbal_inertial'} and modes == {'absolute'} and radians
                and increasing, f'frame {sorted(frames)}, output_mode {sorted(modes)}, radians '
