@@ -3,6 +3,7 @@
 #
 #   scripts/profile_battle.sh [--duration 180] [--warmup 30] [--interval 2]
 #                             [--view visual|headless] [--out DIR] [--no-hp-change]
+#                             [--ros-clock-hz N]
 #
 # The run goes the way an operator's does: ArcSim's launcher (no browser) starts
 # Battle Practice in Match Autonomy through its API, the match is started and the HP
@@ -11,6 +12,8 @@
 # measured. At 40 % of it the Sentry's HP drops below the production mission
 # manager's minimum_hp (250) and at 70 % it is restored, so the behavior node sends
 # the same Nav2 goals in every run. Then everything is stopped (scripts/battle_lib.sh).
+# --ros-clock-hz N limits the ROS /clock to N Hz (sim.launch.py ros_clock_hz, through
+# ARC_ROS_CLOCK_HZ); without it the run uses the launch's default.
 #
 # Saved in ~/sentry_battle_runs/<timestamp>/ (or --out):
 #   environment.txt   WSL cores/RAM, .wslconfig, Windows host, GPU, Docker, git
@@ -35,7 +38,8 @@ while [[ $# -gt 0 ]]; do
         --view) VIEW=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
         --no-hp-change) HP_CHANGE=0; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        --ros-clock-hz) export ARC_ROS_CLOCK_HZ=$2; shift 2 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -48,7 +52,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/battle_lib.sh"
 {
     echo "## date"; date -Is
     echo "## git"; git -C "$REPO" log -1 --format='%h %D %s'; git -C "$REPO" status --short | head -20
-    echo "## profile"; echo "scenario $SCENARIO, control_mode full, view $VIEW, warmup ${WARMUP}s, window ${DURATION}s, hp change $HP_CHANGE"
+    echo "## profile"; echo "scenario $SCENARIO, control_mode full, view $VIEW, warmup ${WARMUP}s, window ${DURATION}s, hp change $HP_CHANGE, ros_clock_hz ${ARC_ROS_CLOCK_HZ:-default}"
     echo "## WSL"; uname -r; echo "nproc $(nproc)"; free -m
     echo "## .wslconfig"
     if command -v cmd.exe >/dev/null && command -v wslpath >/dev/null; then

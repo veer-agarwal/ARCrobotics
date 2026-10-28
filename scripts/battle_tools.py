@@ -535,8 +535,11 @@ def cmd_summarize(a):
             except ValueError:
                 pass
 
+    env = (out / 'environment.txt').read_text() if (out / 'environment.txt').exists() else ''
+    clock = re.search(r'ros_clock_hz (\S+)', env)
     summary = dict(
         out_dir=str(out), window_s=window['duration'] if window else None,
+        ros_clock_hz=clock[1] if clock else 'default',
         rtf=dict(overall=round(rtf, 3) if rtf else None,
                  p5=round(percentile(rtf_values, 5), 3) if rtf_values else None,
                  median=round(percentile(rtf_values, 50), 3) if rtf_values else None,
@@ -555,7 +558,8 @@ def cmd_summarize(a):
     (out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 
     lines = [f'# Battle profile {out.name}', '',
-             f'Window {summary["window_s"]} s. RTF overall {summary["rtf"]["overall"]}, median '
+             f'Window {summary["window_s"]} s, ros_clock_hz {summary["ros_clock_hz"]}. '
+             f'RTF overall {summary["rtf"]["overall"]}, median '
              f'{summary["rtf"]["median"]}, p5 {summary["rtf"]["p5"]}, min {summary["rtf"]["min"]}.',
              f'Container CPU {summary["container_cpu_cores"]["mean"]} cores mean '
              f'({summary["container_cpu_cores"]["max"]} max); RSS {summary["container_rss_mb"]["mean"]} MB. '
