@@ -44,8 +44,11 @@ phase() {  # phase NAME [ARGS...]: battle_tools.py check in the container; its l
     printf '%s\n' "$output" | tee -a "$OUT/check.txt"
     [[ $status == 0 && -n $output ]] || FAILED+=("$1")
 }
+STAGE=start
 finish() {
     trap - EXIT INT TERM
+    # A start that failed, or a check cut short, exits through here: never ALL PASS.
+    [[ $STAGE == done ]] || result "$STAGE" FAIL "did not finish; see $OUT/battle.log"
     battle_stop
     local leftovers
     leftovers=$(battle_leftovers)
@@ -62,6 +65,7 @@ trap finish EXIT INT TERM
 
 battle_start "$VIEW"   # on failure it exits, and finish reports and cleans up
 result start PASS "run $RUN_ID ready"
+STAGE=checks
 
 event "match start: $(api POST /api/match '{"action": "start"}' | json 'print(d.get("error") or "submitted")' 2>&1)"
 state=""
@@ -83,3 +87,4 @@ if [[ $hp =~ ^[0-9]+$ ]]; then
 else
     result health FAIL "no Sentry HP from /api/match ($robot $hp)"
 fi
+STAGE=done
