@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Quick check that Battle Practice in Match Autonomy still works on this machine.
 #
-#   scripts/check_battle.sh [--view visual|headless] [--out DIR]
+#   scripts/check_battle.sh [--view visual|headless] [--out DIR] [--ros-clock-hz N]
 #
 # Starts it the way an operator does (launcher API), then checks, printing PASS/FAIL:
 #   start      the battle reaches ready
@@ -24,7 +24,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --view) VIEW=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        --ros-clock-hz) export ARC_ROS_CLOCK_HZ=$2; shift 2 ;;   # sim.launch.py ros_clock_hz
+        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done

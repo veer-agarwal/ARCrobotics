@@ -6,12 +6,14 @@ that choose them. No ROS, no Gazebo.
 import os
 import sys
 
+import pytest
 import yaml
 
 PKG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PKG)
-from sentry_sim.components import (SINGLETONS, alias, bridge_entries_without_clock,   # noqa: E402
-                                   resolve)
+from sentry_sim.components import (CLOCK_RAW_TOPIC, PRACTICE_CLOCK_HZ, SINGLETONS, alias,  # noqa: E402
+                                   bridge_entries_with_clock_topic, bridge_entries_without_clock,
+                                   resolve, ros_clock_rate)
 
 LAUNCH_FILE = os.path.join(PKG, 'launch', 'sim.launch.py')
 BRIDGE_CONFIG = os.path.join(PKG, 'config', 'gazebo_bridge.yaml')
@@ -78,6 +80,27 @@ def test_clock_is_filtered_out_of_the_real_bridge_config():
     assert len(filtered) == len(entries) - 1
     for name in ('/robot/odometry', '/odin1/cloud_raw', '/joint_states', '/tf'):
         assert name in filtered_names, f'{name} must still be bridged'
+
+
+def test_ros_clock_rate_defaults_to_every_tick_outside_practice():
+    assert ros_clock_rate('') == 0.0                          # every Gazebo clock tick
+    assert ros_clock_rate('', practice=True) == PRACTICE_CLOCK_HZ == 100.0
+    assert ros_clock_rate('0', practice=True) == 0.0          # explicitly every tick
+    assert ros_clock_rate(' 200 ') == 200.0
+    assert ros_clock_rate('250', practice=True) == 250.0
+    for bad in ('-1', 'inf', 'fast'):
+        with pytest.raises(ValueError):
+            ros_clock_rate(bad)
+
+
+def test_a_clock_limit_moves_only_the_clock_entry():
+    with open(BRIDGE_CONFIG, encoding='utf-8') as f:
+        entries = yaml.safe_load(f)
+    moved = bridge_entries_with_clock_topic(entries)
+    assert [e['ros_topic_name'] for e in moved] == [
+        CLOCK_RAW_TOPIC if e['ros_topic_name'] == '/clock' else e['ros_topic_name'] for e in entries]
+    assert [e['gz_topic_name'] for e in moved] == [e['gz_topic_name'] for e in entries]
+    assert any(e['ros_topic_name'] == '/clock' for e in entries)  # the input is not modified
 
 
 def test_launch_file_declares_the_new_arguments_with_safe_defaults():

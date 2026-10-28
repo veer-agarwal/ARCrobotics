@@ -218,6 +218,11 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     if robot['stack']['nav']:
         args.append('autonomy:=true')
         args.append('autonomy_profile:=' + scenario.get('autonomy_profile', 'validation'))
+    # Opt-in, for every run started from this environment: the ROS /clock rate (sim.launch.py
+    # ros_clock_hz). Unset: each launch's own default.
+    clock_hz = os.environ.get('ARC_ROS_CLOCK_HZ', '').strip()
+    if clock_hz:
+        args.append(f'ros_clock_hz:={_num(float(clock_hz))}')
     if scenario['referee']['enabled']:
         args.append('referee_sim:=true')
     if scenario.get('control_mode') == 'full':

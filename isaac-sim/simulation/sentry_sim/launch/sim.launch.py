@@ -62,6 +62,11 @@ Launch arguments
               service: 1.0 runs in real time, 2.0 twice as fast, 0.5 half speed, 0 as fast as the
               machine manages. Physics steps are unchanged (physics_step sets those).
                                                                     (empty: keep the world's value)
+  ros_clock_hz  ROS /clock rate in Hz. Gazebo publishes its clock every physics step, and every
+              node on sim time takes every tick; a limit (e.g. 200) relays it through a throttle
+              instead, which is much cheaper on a busy PC. Physics and sensor rates are unchanged,
+              but ROS nodes then see sim time in steps of 1/rate s. 0: every tick.
+                                         (empty: autonomy_profile practice 100, otherwise every tick)
   aim_gimbal  gimbal yaw joint + kinematic yaw/pitch for the auto-aim sim (sentry_autoaim_sim)   (false)
   namespace   robot namespace, groundwork for several robots ('' = none, every name as before).
               namespace:=red_sentry moves this robot's ROS topics under /red_sentry (/clock, /tf and
@@ -370,6 +375,19 @@ def _bridge_config_without_clock(config_path):
     return out
 
 
+def _bridge_config_with_clock_topic(config_path):
+    """Copy of the bridge config with Gazebo's clock on components.CLOCK_RAW_TOPIC, for a
+    ros_clock_hz limit (a throttle publishes /clock from it). Returns its path."""
+    with open(config_path, encoding='utf-8') as f:
+        entries = yaml.safe_load(f)
+    out_dir = os.path.join(tempfile.gettempdir(), f'sentry_sim_composed_{os.getuid()}')
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, os.path.splitext(os.path.basename(config_path))[0] + '_clock_raw.yaml')
+    with open(out, 'w', encoding='utf-8') as f:
+        yaml.safe_dump(components.bridge_entries_with_clock_topic(entries), f, sort_keys=False)
+    return out
+
+
 def _relocated_bridge_config(config_path, topics, prefix='/arc/raw'):
     """Copy of the bridge config with the listed ROS topics moved under `prefix` (ArcSim's fault
     layer republishes them on their real names). Returns its path."""
@@ -440,8 +458,8 @@ def launch_setup(context, *args, **kwargs):
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
-        'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'profile_mapping_only', 'behavior',
-        'behavior_aim', 'referee_sim')}
+        'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'ros_clock_hz', 'profile_mapping_only',
+        'behavior', 'behavior_aim', 'referee_sim')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -684,21 +702,8 @@ def launch_setup(context, *args, **kwargs):
             yaml.safe_dump(entries, f)
             bridge_config = f.name
         from sentry_sim.autonomy import actions as autonomy_actions
-        practice = lc['autonomy_profile'] == 'practice'
         if lc['autonomy_profile'] not in ('practice', 'validation'):
             raise RuntimeError('autonomy_profile must be practice or validation')
-        if practice:
-            # Bound ROS clock transport only. Physics and sensor rates are unchanged.
-            for entry in entries:
-                if entry['ros_topic_name'] == '/clock':
-                    entry['ros_topic_name'] = '/arc/clock_raw'
-            with open(bridge_config, 'w') as f:
-                yaml.safe_dump(entries, f)
-            actions.append(Node(package='topic_tools', executable='throttle',
-                name='arc_clock_throttle', output='screen',
-                arguments=['messages', '/arc/clock_raw', '100.0', '/clock'],
-                parameters=[{'use_wall_clock': True, 'lazy': False}],
-                on_exit=[EmitEvent(event=Shutdown(reason='Practice clock transport exited'))]))
         actions.extend(autonomy_actions(profile=lc['autonomy_profile'],
                                         mapping_only=_as_bool(lc['profile_mapping_only']),
                                         behavior=_as_bool(lc['behavior']),
@@ -707,6 +712,20 @@ def launch_setup(context, *args, **kwargs):
     elif _as_bool(lc['referee_sim']):
         from sentry_sim.autonomy import referee_actions
         actions.extend(referee_actions())
+    # ROS clock transport only: Gazebo still steps (and publishes its clock) every physics step,
+    # and sensor rates are unchanged. With a limit, ROS nodes on sim time see time in steps of
+    # 1/rate s, so their faster sim-time timers and now() stamps follow that step.
+    clock_hz = components.ros_clock_rate(
+        lc['ros_clock_hz'], practice=autonomy and lc['autonomy_profile'] == 'practice')
+    if clock_hz and flags['bridge_clock']:
+        bridge_config = _bridge_config_with_clock_topic(bridge_config)
+        actions.append(Node(package='topic_tools', executable='throttle',
+            name='arc_clock_throttle', output='screen',
+            arguments=['messages', components.CLOCK_RAW_TOPIC, f'{clock_hz:g}', '/clock'],
+            parameters=[{'use_wall_clock': True, 'lazy': False}],
+            on_exit=[EmitEvent(event=Shutdown(reason='ROS clock throttle exited'))]))
+        actions.append(LogInfo(msg=f'ROS /clock limited to {clock_hz:g} Hz (ros_clock_hz); '
+                                   'Gazebo physics and sensor rates unchanged'))
     if not flags['bridge_clock']:
         bridge_config = _bridge_config_without_clock(bridge_config)
         actions.append(LogInfo(msg=f'bridge without /clock: {bridge_config}'))
@@ -833,6 +852,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('autonomy_profile', default_value='validation',
                               description='practice: bounded clock and lean Nav2; validation: full configuration'),
+        DeclareLaunchArgument('ros_clock_hz', default_value='',
+                              description='ROS /clock rate in Hz (0: every Gazebo clock tick; empty: '
+                                          'practice 100, otherwise every tick). Physics unchanged.'),
         DeclareLaunchArgument('profile_mapping_only', default_value='false',
                               description='Benchmark isolation only: omit navigation and mission nodes'),
         DeclareLaunchArgument('behavior', default_value='false',

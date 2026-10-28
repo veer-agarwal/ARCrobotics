@@ -79,6 +79,19 @@ class SoloLaunch(unittest.TestCase):
         self.assertIn('behavior:=true', args)
         self.assertIn('aim_gimbal:=true', args)
 
+    def test_ros_clock_rate_is_opt_in(self):
+        from unittest.mock import patch
+        battle = scenario.load(VS, 'full')
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('ARC_ROS_CLOCK_HZ', None)
+            self.assertFalse(any(a.startswith('ros_clock_hz') for a in gazebo.launch(battle)[2]))
+        with patch.dict(os.environ, {'ARC_ROS_CLOCK_HZ': '200'}):
+            self.assertIn('ros_clock_hz:=200', gazebo.launch(battle)[2])
+            self.assertIn('ros_clock_hz:=200', gazebo.launch(scenario.load(SOLO))[2])
+        with patch.dict(os.environ, {'ARC_ROS_CLOCK_HZ': 'fast'}):
+            with self.assertRaises(ValueError):
+                gazebo.launch(battle)
+
     def test_default_scenario_is_a_plain_red_start(self):
         package, launch_file, args = gazebo.launch(scenario.load(SOLO))
         self.assertEqual((package, launch_file), ('sentry_sim', 'sim.launch.py'))

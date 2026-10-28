@@ -74,3 +74,28 @@ def resolve(standalone='true', headless='false', gui='true', rviz='true', with_o
 def bridge_entries_without_clock(entries):
     """config/gazebo_bridge.yaml entries with the /clock entry removed (bridge_clock=False)."""
     return [e for e in entries if e.get('ros_topic_name') != '/clock']
+
+
+# The practice autonomy profile's ROS clock (docs/AUTONOMY_RUNTIME.md).
+PRACTICE_CLOCK_HZ = 100.0
+# Where Gazebo's clock goes when /clock itself is a throttled copy of it.
+CLOCK_RAW_TOPIC = '/arc/clock_raw'
+
+
+def ros_clock_rate(value, practice=False):
+    """The ROS /clock rate in Hz for the ros_clock_hz launch argument; 0.0 is every Gazebo clock
+    tick (one per physics step). Empty: the profile's choice (practice PRACTICE_CLOCK_HZ, else
+    every tick). Physics and sensor rates do not depend on it; how finely ROS nodes on sim time
+    see time does."""
+    text = str(value).strip()
+    if not text:
+        return PRACTICE_CLOCK_HZ if practice else 0.0
+    rate = float(text)
+    if not 0.0 <= rate < float('inf'):
+        raise ValueError(f'ros_clock_hz must be 0 (every Gazebo clock tick) or a rate in Hz, not {value!r}')
+    return rate
+
+
+def bridge_entries_with_clock_topic(entries, topic=CLOCK_RAW_TOPIC):
+    """config/gazebo_bridge.yaml entries with Gazebo's clock bridged to `topic` instead of /clock."""
+    return [dict(e, ros_topic_name=topic) if e.get('ros_topic_name') == '/clock' else e for e in entries]

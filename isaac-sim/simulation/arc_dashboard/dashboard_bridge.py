@@ -91,16 +91,16 @@ class Bridge(Node):
         self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
         from rclpy.clock import Clock, ClockType
         self.create_timer(0.05, self.control_watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self._last_sim_ns = None
+        self.create_timer(0.05, self.on_sim_time, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.camera_period = 1.0 / max(camera_fps, 0.1)
         self._last_encode = 0.0
         from nav_msgs.msg import Odometry
-        from rosgraph_msgs.msg import Clock
         from sensor_msgs.msg import Image
         from std_msgs.msg import Bool
         from tf2_ros import Buffer, TransformListener
         self.tf = Buffer()
         TransformListener(self.tf, self)
-        self.create_subscription(Clock, '/clock', self.on_clock, 10)
         self.create_subscription(Odometry, '/robot/odometry', self.on_odometry, qos_profile_sensor_data)
         for index, topic in enumerate(PLATE_TOPICS):
             self.create_subscription(Odometry, topic, lambda m, i=index: self.on_plate(m, i), 10)
@@ -215,10 +215,16 @@ class Bridge(Node):
         return {'ok': True, 'motion': motion,
                 'message': f'Opponent motion changed to {motion}'}
 
-    def on_clock(self, msg):
-        with self.lock:
-            self.clock_wall = time.monotonic()
-            self.state.sim_time = Time.from_msg(msg.clock).nanoseconds * 1e-9
+    def on_sim_time(self):
+        """Steady 20 Hz: note when simulation time last advanced (operator inputs need a live
+        clock) and show it. The node is on sim time already; a /clock subscription of its own
+        took every Gazebo clock tick a second time."""
+        sim_ns = self.get_clock().now().nanoseconds
+        if sim_ns != self._last_sim_ns:
+            self._last_sim_ns = sim_ns
+            with self.lock:
+                self.clock_wall = time.monotonic()
+                self.state.sim_time = sim_ns * 1e-9
 
     def on_shot(self, msg):
         if msg.data.startswith('sentry/small_shooter,'):
@@ -230,7 +236,7 @@ class Bridge(Node):
         event = impact_event(msg.data)
         if event:
             with self.lock:
-                event['sim_time'] = self.state.sim_time
+                event['sim_time'] = self.get_clock().now().nanoseconds * 1e-9
                 self.state.shooting['impacts'].append(event)
                 self.state.shooting['impacts'] = self.state.shooting['impacts'][-10:]
 
