@@ -1,0 +1,10 @@
+# GPU access through the registered "nvidia" Docker runtime. On Jetson L4T 36 the
+# runtime mounts the host's L4T GPU, EGL and OpenGL libraries; on a desktop it
+# injects the driver. From controls_odin1_nav@e496d03:docker/compose.sim.gpu-runtime.yaml.
+services:
+  sim:
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      # graphics and display are needed: the GPU lidar renders with OpenGL / EGL.
+      NVIDIA_DRIVER_CAPABILITIES: all

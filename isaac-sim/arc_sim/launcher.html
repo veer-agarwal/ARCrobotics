@@ -1,0 +1,1212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArcSim Dashboard</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #5c6670; --line: #dde1e6;
+    --accent: #2f6fde; --accent-text: #ffffff; --danger: #c62f2f; --danger-bg: #fdecec;
+    --ok: #1f9d55; --pending: #d99a00; --off: #b8bfc6; --tile: #f1f3f6; --rec: #d23b3b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151a; --card: #1b2027; --text: #e6e9ed; --muted: #9aa4ae; --line: #2c333c;
+      --accent: #5b8ff0; --danger: #ff6b6b; --danger-bg: #3a1f22; --off: #4a525b; --tile: #222831;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body.mode-operator .dev { display: none !important; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; }
+  header .sub { color: var(--muted); }
+  .modes { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .modes button { border: 0; border-radius: 0; padding: 6px 14px; font-weight: 600; background: var(--card); }
+  .modes button.on { background: var(--accent); color: var(--accent-text); }
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  @media (max-width: 860px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+  .stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  .wide { margin-top: 14px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 10px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  select, input[type=text] { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px;
+           border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .desc { color: var(--muted); margin: 8px 0 12px; min-height: 1.4em; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row + .row { margin-top: 8px; }
+  button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+           border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.stop { border-color: var(--danger); color: var(--danger); }
+  button.rec { border-color: var(--rec); color: var(--rec); }
+  button.rec.on { background: var(--rec); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .error { display: none; background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger);
+           border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; white-space: pre-wrap; }
+  .error strong { display: block; margin-bottom: 4px; }
+  .notice { color: var(--muted); font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+  .views-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+  .views-choice label { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer;
+                        display: flex; gap: 8px; align-items: flex-start; }
+  .views-choice label:has(input:checked) { border-color: var(--accent); }
+  .views-choice b { display: block; font-size: 14px; }
+  .views-choice span { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .light { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+  .light .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .light .state { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--off); flex: none; }
+  .ok .dot { background: var(--ok); }
+  .pending .dot, .idle .dot { background: var(--pending); }
+  .pending .dot { animation: pulse 1s infinite alternate; }
+  .fail .dot { background: var(--danger); }
+  @keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
+  .active-name { font-size: 18px; font-weight: 600; }
+  .muted { color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .tile { background: var(--tile); border-radius: 8px; padding: 9px 11px; min-width: 0; }
+  .tile .label { color: var(--muted); font-size: 12px; }
+  .tile .value { font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  pre.scroll { max-height: 260px; overflow: auto; color: var(--muted); }
+  .hint { margin-top: 10px; color: var(--muted); font-size: 14px; }
+  .recdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--rec);
+            animation: pulse .8s infinite alternate; margin-right: 6px; }
+  canvas { width: 100%; height: 160px; display: block; background: var(--tile); border-radius: 8px; }
+  table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.kv td { padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.kv td:first-child { color: var(--muted); width: 38%; }
+  .live { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 960px) { .live { grid-template-columns: minmax(0, 1fr); } }
+  canvas#map { height: auto; aspect-ratio: 12.6 / 8.6; background: var(--tile); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 18px; height: 0; vertical-align: middle; margin-right: 5px; }
+  .pov { position: relative; background: var(--tile); border-radius: 8px; aspect-ratio: 4 / 3;
+         display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .pov img { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .pov .msg { color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 600;
+           background: var(--tile); }
+  .badge.running { background: var(--ok); color: #fff; }
+  .badge.paused { background: var(--pending); color: #fff; }
+  .badge.ended { background: var(--danger); color: #fff; }
+  .timer { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  table.game { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  table.game th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 4px; }
+  table.game td { padding: 3px 4px; border-top: 1px solid var(--line); }
+  .src { font-size: 10px; color: var(--muted); text-transform: uppercase; margin-left: 3px; }
+  .src.manual { color: var(--pending); }
+  .placeholder { font-size: 12px; color: var(--pending); margin-top: 6px; }
+  .set-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .set-row select, .set-row input { width: auto; padding: 5px 7px; font-size: 13px; }
+  .fault-banner { display: none; background: #7a3a00; color: #fff; border-radius: 10px; padding: 10px 16px;
+                  margin-bottom: 14px; font-weight: 600; }
+  .modes-line { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  details.card.compact { padding: 0; }
+  details.card.compact > summary { cursor: pointer; padding: 10px 14px; color: var(--muted);
+                                  font-size: 13px; font-weight: 700; text-transform: uppercase;
+                                  letter-spacing: .06em; }
+  details.card.compact[open] > summary { border-bottom: 1px solid var(--line); }
+  details.card.compact > .compact-body { padding: 12px 14px 14px; }
+</style>
+</head>
+<body class="mode-operator">
+<main>
+  <header>
+    <h1>ArcSim</h1>
+    <div class="modes" role="group" aria-label="Dashboard mode">
+      <button id="mode-operator" class="on">Operator</button>
+      <button id="mode-developer">Developer</button>
+    </div>
+  </header>
+
+  <div class="error" id="error"></div>
+  <div class="fault-banner" id="fault-banner" role="alert"></div>
+
+  <div class="live">
+    <section class="card">
+      <h2>Tactical map <small id="map-note">No simulation running</small></h2>
+      <canvas id="map" width="1000" height="683" aria-label="Top-down map of the arena and the robots"></canvas>
+      <details><summary>Map key</summary><div class="legend">
+        <span><i style="border-top:3px solid var(--text)"></i>Robot pose</span>
+        <span><i style="border-top:2px dashed var(--accent)"></i>CV estimate</span>
+        <span><i style="border-top:3px solid var(--ok)"></i>Detected armor</span>
+        <span><i style="border-top:2px solid var(--pending)"></i>Aim</span>
+        <span><i style="border-top:2px dotted var(--muted)"></i>Trail</span>
+      </div></details>
+    </section>
+    <div class="stack">
+      <section class="card">
+        <h2>Robot POV <small id="pov-note"></small></h2>
+        <div class="pov"><img id="pov" alt="The Sentry's camera"><div class="msg" id="pov-msg">Start a simulation.</div></div>
+      </section>
+      <section class="card">
+        <h2>Practice controls</h2>
+        <div class="row">
+          <span id="autonomy-controls" hidden>
+            <label>Goal X <input id="nav-x" type="number" value="1.2" step="0.1" style="width:65px"></label>
+            <label>Y <input id="nav-y" type="number" value="-0.7" step="0.1" style="width:65px"></label>
+            <button id="nav-goal">Go</button>
+            <label><input id="nav-click" type="checkbox"> Click map to navigate</label>
+            <div id="nav-feedback" role="status">Choose a clear destination. Final heading: +X.</div>
+            <small id="nav-status">Simulated position</small>
+          </span>
+          <button id="practice-fire">Fire (F)</button>
+          <button id="use-browser-keyboard">Browser WASD</button>
+          <button id="use-keyboard">Terminal keyboard</button>
+          <button id="use-gamepad">Gamepad</button>
+          <label>Opponent <select id="opponent-motion">
+            <option value="static">Stationary</option>
+            <option value="strafe">Strafe</option>
+            <option value="circle">Circle</option>
+            <option value="spin">Spin</option>
+            <option value="constant">Sweep</option>
+            <option value="keyboard">Terminal manual</option>
+          </select></label>
+        </div>
+        <div id="practice-input" class="muted">Choose a driving mode.</div>
+        <div id="practice-impact">No hits yet.</div>
+        <small>Practice firing · no ammo or heat limits</small>
+      </section>
+      <section class="card">
+        <h2>Match <small id="match-source">manual values · no referee</small></h2>
+        <div class="row" style="justify-content:space-between">
+          <span><span class="badge" id="match-state">idle</span></span>
+          <span class="timer" id="match-timer">0:00</span>
+        </div>
+        <div class="muted" id="match-timer-note" style="font-size:12px;text-align:right"></div>
+        <div class="row" style="margin-top:8px">
+          <button id="match-start">Start Match</button>
+          <button id="match-pause">Pause Match</button>
+          <button id="match-end" hidden>End Match</button>
+          <button id="match-reset">Reset Match</button>
+        </div>
+        <table class="game" id="match-robots"></table>
+        <div class="set-row">
+          <select id="set-robot" aria-label="Robot"></select>
+          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" max="65535" step="1" placeholder="value" aria-label="Manual value">
+          <button id="set-apply">Set manually</button>
+        </div>
+        <div class="placeholder" id="match-note"></div>
+        <div class="muted" id="behavior-state"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="columns">
+    <div class="stack">
+      <section class="card">
+        <h2 id="simulation-title">Battle Practice</h2>
+        <label class="dev">Controls source <select id="controls-mode"><option value="stable">Stable</option><option value="local">Local Development</option></select></label>
+        <div class="dev" id="controls-local" hidden>
+          <label>Controls checkout <input id="controls-path" placeholder="/home/you/controls_odin1_nav" style="width:95%"></label>
+          <label><input id="controls-demo" type="checkbox"> Test speed limit: 0.1 m/s</label>
+          <small>Start rebuilds changes. Stop before editing.</small>
+          <button id="controls-verify">Verify local autonomy and stop</button>
+        </div>
+        <small class="dev" id="controls-source-note"></small>
+        <select class="dev" id="scenario" aria-label="Scenario"></select>
+        <label>Robot control <select id="control-mode" aria-label="Robot control"></select></label>
+        <label class="dev">Autonomy runtime <select id="autonomy-profile">
+          <option value="practice">Practice — lean runtime</option>
+          <option value="validation">Validation — camera and full diagnostics</option>
+        </select></label>
+        <div class="desc" id="desc"></div>
+        <div class="views-choice dev" role="radiogroup" aria-label="How to run it">
+          <label><input type="radio" name="view" value="visual" checked>
+            <div><b>Visual / Interactive</b><span>Gazebo and RViz available</span></div></label>
+          <label><input type="radio" name="view" value="headless">
+            <div><b>Headless / Testing</b><span>No desktop windows</span></div></label>
+        </div>
+        <div class="row">
+          <button class="primary" id="start">Start Simulation</button>
+          <button class="stop" id="stop">Stop Simulation</button>
+          <button class="dev" id="check">Run Checks</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Active simulation <small id="rec-state"></small></h2>
+        <div class="active-name" id="active">None</div>
+        <div class="muted" id="active-detail"></div>
+        <div class="modes-line dev" id="modes-line"></div>
+        <div class="grid" id="lights" style="margin-top:12px"></div>
+        <div class="hint dev" id="controller-hint"></div>
+      </section>
+
+      <details class="card compact">
+        <summary>Reset & record</summary>
+        <div class="compact-body">
+          <div class="row">
+            <button id="reset-target" title="The opponent back to its spawn and the start of its motion">Reset Target</button>
+            <button id="reset-robots" title="Stop the Sentry, put it back at its spawn; the opponent too">Reset Robot Poses</button>
+            <button id="reset-scenario" title="Stop and start the scenario again in a fresh world">Reset Scenario</button>
+            <button id="reset-match" title="The placeholder game state back to idle">Reset Match</button>
+            <button class="dev" id="reset-metrics" title="Aim figures count from now">Reset Metrics</button>
+          </div>
+          <div class="row">
+            <button class="rec" id="record">Start Recording</button>
+            <input type="text" id="mark-text" placeholder="Bookmark note" style="flex:1;min-width:160px" maxlength="200">
+            <button id="mark">Bookmark</button>
+          </div>
+          <div class="notice" id="practice-note"></div>
+        </div>
+      </details>
+
+      <section class="card">
+        <h2>Views</h2>
+        <div class="row">
+          <button id="view-gazebo">Open Gazebo</button>
+          <button id="view-rviz">Open RViz</button>
+        </div>
+        <div class="hint" id="views-detail">Start a simulation first.</div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <h2>Last run <small id="last-run-name"></small></h2>
+        <div class="tiles" id="last-run"></div>
+        <div class="hint" id="last-run-note">No run yet.</div>
+      </section>
+
+      <section class="card dev">
+        <h2>Live metrics <small id="metrics-age"></small></h2>
+        <div class="tiles" id="metrics"></div>
+        <div class="hint" id="metrics-note"></div>
+      </section>
+
+      <section class="card">
+        <details><summary>Terminal key reference</summary>
+        <pre id="keys">Choose a scenario.</pre></details>
+      </section>
+    </div>
+  </div>
+
+  <section class="card wide dev">
+    <h2>Saved runs</h2>
+    <div class="row">
+      <select id="runs" aria-label="Saved runs" style="flex:1;min-width:220px"></select>
+      <button id="replay">Replay Last Run</button>
+      <button id="play">Play</button>
+      <button id="open-folder">Open Run Folder</button>
+    </div>
+    <div class="columns" style="margin-top:12px">
+      <div><canvas id="timeline" width="800" height="160" aria-label="Aim error over the run"></canvas>
+        <div class="hint" id="timeline-note">Aim error over simulation time; red ticks are misses. Play steps through it.</div></div>
+      <div><table class="kv" id="run-detail"></table></div>
+    </div>
+    <pre class="scroll" id="run-log" style="margin-top:12px"></pre>
+  </section>
+
+  <div class="columns wide dev">
+    <details class="card compact">
+      <summary>Debug</summary>
+      <div class="compact-body"><table class="kv" id="debug"></table></div>
+    </details>
+    <details class="card compact">
+      <summary>Log</summary>
+      <div class="compact-body"><pre class="scroll" id="log"></pre></div>
+    </details>
+  </div>
+</main>
+<script>
+"use strict";
+const token = new URLSearchParams(location.hash.slice(1)).get("t") || sessionStorage.getItem("arcToken") || "";
+if (token) sessionStorage.setItem("arcToken", token);
+const $ = (id) => document.getElementById(id);
+let scenarios = [], status = null, metrics = null, logNext = 0, actionError = null, notice = "";
+let keysFor = null, runsList = [], runDetail = null, playing = null, lastRunShown = null;
+
+const LIGHTS = [["backend", "Backend"], ["sensors", "Sensors"], ["cv", "CV"],
+                ["autoaim", "Auto-aim"], ["controller", "Controller"]];
+const WORDS = { ok: "ready", pending: "starting…", fail: "failed", off: "not running",
+                na: "not in this scenario", idle: "closed: press Enter in the terminal" };
+
+function storageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function storageSet(key, value) { try { localStorage.setItem(key, value); } catch { /* optional */ } }
+
+async function api(path, body) {
+  const options = { headers: { "X-Arc-Token": token } };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+function setMode(mode) {
+  document.body.classList.toggle("mode-operator", mode !== "developer");
+  $("mode-operator").classList.toggle("on", mode !== "developer");
+  $("mode-developer").classList.toggle("on", mode === "developer");
+  storageSet("arcMode", mode);
+  $("simulation-title").textContent = mode === "developer" ? "Scenario" : "Battle Practice";
+  if (scenarios.length) renderScenarioOptions();
+}
+
+function showError(title, text) {
+  const box = $("error");
+  if (!title) { box.style.display = "none"; return; }
+  box.textContent = "";
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  box.append(strong, document.createTextNode(text || ""));
+  box.style.display = "block";
+}
+
+const fmt = (value, digits = 2, unit = "") =>
+  value === null || value === undefined || typeof value !== "number" || !isFinite(value) ? "—" : value.toFixed(digits) + unit;
+const pct = (fraction, digits = 0) => typeof fraction === "number" ? fmt(fraction * 100, digits, " %") : "—";
+
+function tile(label, value, sub) {
+  const box = document.createElement("div");
+  box.className = "tile";
+  for (const [cls, text] of [["label", label], ["value", value], ["sub", sub || ""]]) {
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text;
+    box.append(div);
+  }
+  return box;
+}
+
+function kv(table, rows) {
+  table.textContent = "";
+  for (const [key, value] of rows) {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = key; b.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    tr.append(a, b); table.append(tr);
+  }
+}
+
+// ---- scenarios and keys ---------------------------------------------------
+const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
+const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml"]);
+
+async function loadScenarios() {
+  scenarios = (await api("/api/scenarios")).scenarios;
+  renderScenarioOptions();
+}
+
+function renderScenarioOptions() {
+  const select = $("scenario");
+  const remembered = select.value || storageGet("arcScenario");
+  const developer = !document.body.classList.contains("mode-operator");
+  const visible = scenarios.filter((s) => developer || (OPERATOR_SCENARIOS.has(s.file) && s.runnable));
+  select.textContent = "";
+  for (const [category, label] of CATEGORIES) {
+    const items = visible.filter((s) => s.category === category);
+    if (!items.length) continue;
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const s of items) {
+      const option = document.createElement("option");
+      option.value = s.file;
+      option.textContent = s.runnable ? s.title : `${s.title} (not runnable yet)`;
+      option.disabled = !s.runnable;
+      group.append(option);
+    }
+    select.append(group);
+  }
+  const first = visible.find((s) => s.file === remembered && s.runnable) || visible.find((s) => s.runnable);
+  if (first) select.value = first.file;
+  describe();
+}
+
+function describe() {
+  const s = scenarios.find((x) => x.file === $("scenario").value);
+  const modes = $("control-mode");
+  const remembered = storageGet("arcControlMode:" + (s && s.file));
+  modes.textContent = "";
+  for (const mode of (s && s.control_modes) || []) {
+    const option = document.createElement("option");
+    option.value = mode.id;
+    option.textContent = mode.label + (mode.supported ? "" : " — " + mode.reason);
+    option.disabled = !mode.supported;
+    modes.append(option);
+  }
+  if (s) modes.value = s.control_modes.some(m => m.id === remembered && m.supported) ? remembered : s.default_control_mode;
+  $("desc").textContent = !s ? "" : s.runnable ? s.description : s.problems.join("; ");
+}
+
+async function loadKeys() {
+  const want = status && status.active ? "active:" + status.run.id : "file:" + $("scenario").value + ":" + $("control-mode").value;
+  if (want === keysFor) return;
+  keysFor = want;
+  try {
+    const query = status && status.active ? "" : `?scenario=${encodeURIComponent($("scenario").value)}&control_mode=${encodeURIComponent($("control-mode").value)}`;
+    $("keys").textContent = (await api("/api/keys" + query)).keys || "No controller for this scenario.";
+  } catch (error) { $("keys").textContent = error.message; }
+}
+
+// ---- live status ------------------------------------------------------------
+function renderStatus() {
+  const source = status && status.run && status.run.controls_source;
+  $("controls-source-note").textContent = source ? `Running source: ${source.mode} — ${source.path} @ ${source.head.slice(0,12)}${source.dirty ? " (modified)" : ""}` : "";
+
+  const job = status.job, busy = job && job.running;
+  const ready = status.run && status.run.state === "ready";
+  const activeScenario = status.active && scenarios.find(s => s.file === (status.run.scenario || "").split("/").pop());
+  if (activeScenario) {
+    if ($("scenario").value !== activeScenario.file) { $("scenario").value = activeScenario.file; describe(); }
+    $("control-mode").value = status.run.control_mode || activeScenario.default_control_mode;
+    $("autonomy-profile").value = status.run.autonomy_profile || "validation";
+  }
+  const selected = scenarios.find((x) => x.file === $("scenario").value);
+  $("scenario").disabled = busy || status.active;
+  $("autonomy-profile").parentElement.hidden = selected?.file !== "jetson_autonomy.yaml";
+  $("autonomy-profile").disabled = busy || status.active || $("control-mode").value === "full";
+  $("start").disabled = busy || status.active || !selected || !selected.runnable;
+  $("control-mode").disabled = busy || status.active;
+  $("stop").disabled = !(status.active || (busy && ["start", "reset"].includes(job.kind)));
+  $("check").disabled = busy || !ready;
+  $("start").textContent = busy && job.kind === "start" ? "Starting…" : "Start Simulation";
+  $("stop").textContent = busy && job.kind === "stop" ? "Stopping…" : "Stop Simulation";
+  $("check").textContent = busy && job.kind === "check" ? "Checking…" : "Run Checks";
+  $("reset-scenario").textContent = busy && job.kind === "reset" ? "Restarting…" : "Reset Scenario";
+  for (const id of ["reset-target", "reset-robots", "reset-scenario"]) $(id).disabled = busy || !ready;
+  $("reset-target").disabled = $("reset-target").disabled || !status.combined;
+  $("reset-metrics").disabled = !status.run;
+  $("record").disabled = busy || !ready;
+  $("record").classList.toggle("on", !!status.recording);
+  $("record").textContent = status.recording ? "Stop Recording" : "Start Recording";
+  $("mark").disabled = !status.active;
+  $("rec-state").textContent = "";
+  if (status.recording) {
+    const dot = document.createElement("span"); dot.className = "recdot";
+    $("rec-state").append(dot, `recording ${status.recording}`);
+  }
+
+  if (status.active) {
+    $("active").textContent = (activeScenario && activeScenario.title) || status.scenario_title || status.scenario_name || status.run.id;
+    const viewLabel = { visual: "Visual / Interactive", headless: "Headless / Testing", gui: "windows open (--debug-gui)" }[status.view] || "";
+    $("active-detail").textContent = `${status.run.state} · ${viewLabel} · ${status.summary || ""}`;
+  } else {
+    $("active").textContent = "None";
+    $("active-detail").textContent = status.run ? `last run: ${status.run.id} (${status.run.state})` : "";
+  }
+
+  const grid = $("lights");
+  grid.textContent = "";
+  for (const [key, label] of LIGHTS) {
+    const state = status.lights[key] || "off";
+    const box = document.createElement("div");
+    box.className = `light ${state}`;
+    const name = document.createElement("div"); name.className = "name";
+    const dot = document.createElement("span"); dot.className = "dot";
+    name.append(dot, label);
+    const words = document.createElement("div"); words.className = "state";
+    words.textContent = key === "controller" && state === "ok" ? "driving from the terminal" :
+      key === "controller" && state === "na" ? "no terminal" :
+      key === "cv" && state === "pending" && status.target_visibility === "never" ? "target occluded by design" : WORDS[state];
+    box.append(name, words);
+    grid.append(box);
+  }
+  $("controller-hint").textContent = !status.interactive ? "The dashboard has no terminal, so no controller." :
+    ready ? "Drive from the terminal where you typed ./arc. If the controller is closed, press Enter there." :
+    "When the simulation is ready, the controller opens in the terminal where you typed ./arc.";
+
+  const views = status.views || {};
+  for (const [which, label] of [["gazebo", "Gazebo"], ["rviz", "RViz"]]) {
+    const button = $(`view-${which}`);
+    button.disabled = !(ready && views.available);
+    button.textContent = views[which] ? `${label} is open` : `Open ${label}`;
+  }
+  $("views-detail").textContent = !ready ? "Start a simulation first." :
+    views.available ? "" :
+    (views.reason || "Not available for this run.");
+  $("practice-note").textContent = notice;
+
+  const run = status.run || {};
+  kv($("debug"), [
+    ["run", run.id], ["state", run.state], ["container running", run.container_running],
+    ["scenario file", run.scenario], ["target visibility", status.target_visibility],
+    ["view", status.view], ["windows possible (DISPLAY)", status.display || "no"],
+    ["recordings in this run", status.recordings],
+    ["readiness gates", Object.entries(run.events || {}).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(", ")],
+    ["backend log", run.log], ["job", job ? `${job.kind} ${job.running ? "running" : "exit " + job.rc}` : ""],
+  ]);
+
+  if (actionError) showError("Could not do that", actionError);
+  else if (status.start_error) showError("The simulation did not start", status.start_error);
+  else if (job && !job.running && job.kind === "check" && job.rc !== 0) showError("Checks failed", "See the log (Developer mode) for which check and why.");
+  else showError(null);
+}
+
+function renderMetrics() {
+  const box = $("metrics");
+  box.textContent = "";
+  const m = (metrics && metrics.metrics) || {};
+  const aim = m.aim, truth = m.truth_eval, tracker = m.tracker, processor = m.processor, detector = m.detector;
+  $("metrics-age").textContent = aim && aim.sim_time_s ? `sim time ${aim.sim_time_s.toFixed(1)} s` : "";
+  if (!status || !status.run) { $("metrics-note").textContent = "Metrics appear when a simulation with auto-aim runs."; return; }
+  if (!aim && !truth && !tracker) {
+    $("metrics-note").textContent = status.lights.cv === "na" ? "This scenario has no auto-aim, so there are no aim metrics." : "Waiting for the first aim solutions…";
+    return;
+  }
+  if (aim) {
+    const since = typeof aim.reset_at_sim_s === "number" ? `since reset at ${aim.reset_at_sim_s.toFixed(1)} s` : `last ${aim.window_s} s of sim time`;
+    box.append(tile("Aim error, mean", fmt(aim.aim_error_mean_deg, 3, "°"), since));
+    box.append(tile("Aim error, p95", fmt(aim.aim_error_p95_deg, 3, "°"), `max ${fmt(aim.aim_error_max_deg, 3, "°")}`));
+    box.append(tile("Aim ray on plate", pct(aim.hit_rate, 1), "no projectile is fired"));
+    box.append(tile("Aim solutions", fmt(aim.solutions_per_s, 0, " /s"), `${aim.rows} counted`));
+  }
+  if (truth) {
+    box.append(tile("Solver vs truth, RMS", fmt(truth.angle_deg_rms, 3, "°"), `${fmt(truth.samples, 0)} samples, whole run`));
+    box.append(tile("Miss distance, p95", fmt(typeof truth.miss_m_p95 === "number" ? truth.miss_m_p95 * 1000 : null, 2, " mm"), `hit ${fmt(truth.hit_pct, 0, " %")}`));
+  }
+  if (tracker) box.append(tile("Tracker", fmt(tracker.fps, 0, " fps"), `mean over ${tracker.frames} frames`));
+  if (processor) box.append(tile("Processor", String(processor.mode || "—"), `ω ${fmt(processor.omega, 2, " rad/s")}`));
+  if (detector) box.append(tile("Detections", detector.state.replace(/^plates? /, ""), "ideal detector (from truth)"));
+  $("metrics-note").textContent = status.active ? "Truth evaluation and tracker figures are the nodes' own, over the whole run." : "From the last run; nothing is running now.";
+}
+
+// ---- runs -------------------------------------------------------------------
+function summaryTiles(box, s) {
+  box.textContent = "";
+  const aim = s.aim || {};
+  box.append(tile("Aim error, mean", fmt(aim.aim_error_mean_deg, 3, "°"), `p95 ${fmt(aim.aim_error_p95_deg, 3, "°")}`));
+  box.append(tile("Aim ray on plate", pct(aim.hit_rate, 1), `${aim.solutions || 0} solutions`));
+  box.append(tile("Solutions", fmt(aim.solutions_per_s, 0, " /s"), `over ${fmt(aim.sim_duration_s, 0, " s")} sim time`));
+  box.append(tile("Lock time", fmt(aim.time_to_lock_s, 2, " s"), "error under 1° for 0.3 s"));
+  box.append(tile("Tracker", fmt(s.tracker_fps, 0, " fps"), s.processor_mode ? `processor ${s.processor_mode}` : ""));
+  box.append(tile("Visible plates", s.visible_plates_last === null || s.visible_plates_last === undefined ? "—" : String(s.visible_plates_last), "at the end of the run"));
+}
+
+async function loadRuns() {
+  try { runsList = (await api("/api/runs")).runs; } catch { return; }
+  const select = $("runs"), keep = select.value;
+  select.textContent = "";
+  for (const r of runsList) {
+    const option = document.createElement("option");
+    option.value = r.run;
+    const aim = r.aim || {};
+    option.textContent = `${r.run}  ·  ${r.title || r.scenario || ""}  ·  ${r.state || "?"}` +
+      (aim.solutions ? `  ·  p95 ${fmt(aim.aim_error_p95_deg, 3, "°")}, hit ${pct(aim.hit_rate)}` : "");
+    select.append(option);
+  }
+  if (keep && runsList.some((r) => r.run === keep)) select.value = keep;
+  const last = runsList.find((r) => r.state === "stopped") || runsList[0];
+  if (last && last.run !== lastRunShown) {
+    lastRunShown = last.run;
+    try {
+      const s = await api(`/api/run?id=${encodeURIComponent(last.run)}`);
+      $("last-run-name").textContent = s.title || s.run;
+      summaryTiles($("last-run"), s);
+      $("last-run-note").textContent = `${s.run} · ${s.state}` + (s.recordings.length ? ` · ${s.recordings.length} recording(s)` : "") +
+        (s.bookmarks.length ? ` · ${s.bookmarks.length} bookmark(s)` : "");
+    } catch { /* shown next time */ }
+  }
+}
+
+async function showRun(id) {
+  stopPlay();
+  try { runDetail = await api(`/api/run?id=${encodeURIComponent(id)}`); }
+  catch (error) { actionError = error.message; return; }
+  $("runs").value = runDetail.run;
+  const aim = runDetail.aim || {};
+  kv($("run-detail"), [
+    ["scenario", runDetail.title], ["state", runDetail.state],
+    ["wall time", fmt(runDetail.wall_duration_s, 0, " s")], ["sim time", fmt(aim.sim_duration_s, 1, " s")],
+    ["aim error mean / p95", `${fmt(aim.aim_error_mean_deg, 4, "°")} / ${fmt(aim.aim_error_p95_deg, 4, "°")}`],
+    ["aim ray on plate", pct(aim.hit_rate, 1)], ["solutions", `${aim.solutions || 0} (${fmt(aim.solutions_per_s, 0, " /s")})`],
+    ["lock time", fmt(aim.time_to_lock_s, 2, " s")], ["tracker", fmt(runDetail.tracker_fps, 0, " fps")],
+    ["visible plates (end)", runDetail.visible_plates_last],
+    ["recordings", runDetail.recordings.map((r) => r.path).join(", ")],
+    ["bookmarks", runDetail.bookmarks.map((b) => `${fmt(b.sim_time_s, 1, " s")} ${b.text}`).join("; ")],
+    ["folder", runDetail.dir],
+  ]);
+  drawTimeline(null);
+  $("run-log").textContent = runDetail.log_tail.join("\n");
+}
+
+function drawTimeline(cursor) {
+  const canvas = $("timeline"), ctx = canvas.getContext("2d");
+  const width = canvas.width = canvas.clientWidth * devicePixelRatio, height = canvas.height = 160 * devicePixelRatio;
+  ctx.clearRect(0, 0, width, height);
+  const points = (runDetail && runDetail.timeline) || [];
+  const style = getComputedStyle(document.body);
+  if (!points.length) {
+    ctx.fillStyle = style.getPropertyValue("--muted");
+    ctx.font = `${13 * devicePixelRatio}px system-ui`;
+    ctx.fillText("No aim data in this run.", 12 * devicePixelRatio, 24 * devicePixelRatio);
+    $("timeline-note").textContent = "Aim error over simulation time; red ticks are misses.";
+    return;
+  }
+  const t0 = points[0][0], t1 = points[points.length - 1][0] || t0 + 1;
+  const errors = points.map((p) => p[1]).sort((a, b) => a - b);
+  const top = Math.max(errors[Math.floor(errors.length * 0.99)] * 1.2, 0.01);
+  const x = (t) => (t - t0) / Math.max(t1 - t0, 1e-6) * (width - 8) + 4;
+  const y = (e) => height - 6 - Math.min(e / top, 1) * (height - 18);
+  ctx.strokeStyle = style.getPropertyValue("--accent"); ctx.lineWidth = devicePixelRatio;
+  ctx.beginPath();
+  points.forEach((p, i) => (i ? ctx.lineTo(x(p[0]), y(p[1])) : ctx.moveTo(x(p[0]), y(p[1]))));
+  ctx.stroke();
+  ctx.fillStyle = style.getPropertyValue("--rec");
+  for (const p of points) if (!p[2]) ctx.fillRect(x(p[0]), height - 4 * devicePixelRatio, devicePixelRatio, 4 * devicePixelRatio);
+  if (cursor !== null) {
+    ctx.strokeStyle = style.getPropertyValue("--text");
+    ctx.beginPath(); ctx.moveTo(x(points[cursor][0]), 0); ctx.lineTo(x(points[cursor][0]), height); ctx.stroke();
+    const p = points[cursor];
+    $("timeline-note").textContent = `t ${p[0].toFixed(2)} s · aim error ${p[1].toFixed(4)}° · ${p[2] ? "on plate" : "miss"}`;
+  } else {
+    $("timeline-note").textContent = `Aim error over ${(t1 - t0).toFixed(1)} s of simulation time (scale 0–${top.toFixed(3)}°); red ticks are misses.`;
+  }
+}
+
+function stopPlay() { if (playing) { clearInterval(playing); playing = null; $("play").textContent = "Play"; } }
+
+function togglePlay() {
+  if (playing) { stopPlay(); return; }
+  const points = (runDetail && runDetail.timeline) || [];
+  if (!points.length) return;
+  let i = 0;
+  const start = performance.now(), t0 = points[0][0];
+  $("play").textContent = "Pause";
+  playing = setInterval(() => {
+    const t = t0 + (performance.now() - start) / 1000;   // simulation seconds at real-time speed
+    while (i < points.length - 1 && points[i + 1][0] <= t) i++;
+    drawTimeline(i);
+    if (i >= points.length - 1) stopPlay();
+  }, 50);
+}
+
+// ---- tactical map -------------------------------------------------------------
+let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
+let navigationGoal = null;
+let navigationPending = false;
+const FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
+const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
+const TEAM = { red: "#d0473f", blue: "#3b6fd6" };
+const ZONE_LABELS = { red_start: "Red start", blue_start: "Blue start", red_aim_layout: "Red aim spot",
+                      blue_aim_layout: "Blue aim spot", capture_point: "Capture point" };
+
+async function loadScene() {
+  try { sceneData = await api("/api/scene"); } catch (error) { sceneData = null; }
+  drawMap();
+}
+
+function teamOf(type) {
+  const robot = matchData && (matchData.robots || []).find((r) => r.type === type);
+  return robot ? robot.team : (type === "sentry" ? "red" : "blue");
+}
+
+function drawMap() {
+  const canvas = $("map"), ctx = canvas.getContext("2d");
+  const dpr = devicePixelRatio || 1;
+  const W = canvas.clientWidth * dpr, H = W * (FIELD.ymax - FIELD.ymin) / (FIELD.xmax - FIELD.xmin);
+  if (canvas.width !== Math.round(W) || canvas.height !== Math.round(H)) { canvas.width = Math.round(W); canvas.height = Math.round(H); }
+  const k = W / (FIELD.xmax - FIELD.xmin);
+  const X = (x) => (x - FIELD.xmin) * k, Y = (y) => H - (y - FIELD.ymin) * k;
+  ctx.clearRect(0, 0, W, H);
+  if (!sceneData) return;
+  const box = (x, y, length, width, yaw) => {
+    ctx.save(); ctx.translate(X(x), Y(y)); ctx.rotate(-yaw);
+    ctx.beginPath(); ctx.rect(-length * k / 2, -width * k / 2, length * k, width * k); ctx.restore();
+  };
+  // Arena: the structural boxes Gazebo loads.
+  for (const b of sceneData.boxes) {
+    box(b.x, b.y, b.length, b.width, b.yaw);
+    ctx.fillStyle = b.kind === "ramp" ? "rgba(140,140,140,0.25)" : b.kind === "perimeter" ? css("--muted") : "rgba(110,110,120,0.75)";
+    ctx.fill();
+  }
+  // Named spawns and the capture point (scenarios/worlds.yaml).
+  ctx.font = `${11 * dpr}px system-ui`;
+  for (const z of sceneData.zones) {
+    const capture = z.name === "capture_point";
+    ctx.strokeStyle = capture ? css("--pending") : css("--muted");
+    ctx.lineWidth = dpr;
+    ctx.setLineDash(capture ? [] : [3 * dpr, 3 * dpr]);
+    ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), (capture ? 0.5 : 0.3) * k, 0, 2 * Math.PI); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = css("--muted");
+    ctx.fillText(ZONE_LABELS[z.name] || z.name, X(z.x) + 0.35 * k, Y(z.y) - 0.35 * k);
+  }
+  if (!live || !live.available) return;
+  if (navigationGoal) {
+    ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2 * dpr;
+    const gx = X(navigationGoal.x), gy = Y(navigationGoal.y), r = 9 * dpr;
+    ctx.beginPath(); ctx.arc(gx, gy, r, 0, 2 * Math.PI);
+    ctx.moveTo(gx - r * 1.5, gy); ctx.lineTo(gx + r * 1.5, gy);
+    ctx.moveTo(gx, gy - r * 1.5); ctx.lineTo(gx, gy + r * 1.5); ctx.stroke();
+    ctx.fillStyle = css("--accent"); ctx.fillText("Requested goal", gx + r * 2, gy);
+  }
+  const truth = live.truth || {}, sentry = truth.sentry, opponent = truth.opponent;
+  // Trails.
+  for (const [name, color] of [["sentry", TEAM[teamOf("sentry")]], ["opponent", TEAM[teamOf("opponent_4plate")]]]) {
+    const trail = (live.trails || {})[name] || [];
+    if (trail.length < 2) continue;
+    ctx.strokeStyle = color; ctx.globalAlpha = 0.45; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([2 * dpr, 3 * dpr]);
+    ctx.beginPath(); trail.forEach((p, i) => (i ? ctx.lineTo(X(p[1]), Y(p[2])) : ctx.moveTo(X(p[1]), Y(p[2])))); ctx.stroke();
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  const dims = sceneData.robots;
+  const arrow = (x, y, yaw, length, color, width) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width * dpr;
+    ctx.beginPath(); ctx.moveTo(X(x), Y(y)); ctx.lineTo(X(x + length * Math.cos(yaw)), Y(y + length * Math.sin(yaw))); ctx.stroke();
+  };
+  // Opponent (truth): body, heading, plates.
+  if (opponent) {
+    const d = dims.opponent_4plate, color = TEAM[teamOf("opponent_4plate")];
+    box(opponent.x, opponent.y, d.length, d.width, opponent.yaw);
+    ctx.fillStyle = color; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
+    arrow(opponent.x, opponent.y, opponent.yaw, 0.55, css("--text"), 2);
+    const seen = live.detection && live.detection.plate_visible;
+    for (const p of opponent.plates) {
+      const half = d.plate_width / 2, a = p.facing + Math.PI / 2;
+      const impacts = live.shooting ? live.shooting.impacts : [];
+      const hit = impacts.some((e) => e.kind === "armor" && e.plate === p.index && live.sim_time - e.sim_time < 1);
+      ctx.strokeStyle = hit ? "#ff9800" : seen ? css("--ok") : css("--text"); ctx.lineWidth = (hit ? 7 : 4) * dpr;
+      ctx.beginPath();
+      ctx.moveTo(X(p.x - half * Math.cos(a)), Y(p.y - half * Math.sin(a)));
+      ctx.lineTo(X(p.x + half * Math.cos(a)), Y(p.y + half * Math.sin(a)));
+      ctx.stroke();
+    }
+  }
+  // Sentry (truth): body, heading, gimbal, aim.
+  if (sentry) {
+    const d = dims.sentry, color = TEAM[teamOf("sentry")];
+    box(sentry.x, sentry.y, d.length, d.width, sentry.yaw);
+    ctx.fillStyle = color; ctx.fill();
+    arrow(sentry.x, sentry.y, sentry.yaw, 0.6, css("--text"), 2);
+    if (typeof sentry.gimbal_yaw === "number") {
+      const c = sentry.camera || sentry;
+      arrow(c.x, c.y, sentry.gimbal_yaw, 2.5, css("--pending"), 1.5);
+    }
+    const aim = live.aim;
+    if (aim && aim.has_solution && typeof aim.ray_world_yaw === "number") {
+      const c = sentry.camera || sentry;
+      ctx.setLineDash([6 * dpr, 4 * dpr]); arrow(c.x, c.y, aim.ray_world_yaw, 4.0, css("--pending"), 1); ctx.setLineDash([]);
+    }
+  }
+  // CV estimate (hollow, dashed): never drawn like truth.
+  const est = live.estimate && live.estimate.processor;
+  if (est && !est.unsupported_frame) {
+    ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
+    if (est.robot_center) {
+      ctx.beginPath(); ctx.arc(X(est.robot_center.x), Y(est.robot_center.y), 0.38 * k, 0, 2 * Math.PI); ctx.stroke();
+    }
+    if (est.position) {
+      const p = est.position, r = 0.12 * k;
+      ctx.beginPath(); ctx.moveTo(X(p.x), Y(p.y) - r); ctx.lineTo(X(p.x) + r, Y(p.y)); ctx.lineTo(X(p.x), Y(p.y) + r); ctx.lineTo(X(p.x) - r, Y(p.y)); ctx.closePath(); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+}
+
+function renderLive() {
+  const note = $("map-note");
+  if (!status || !status.active) { live = null; note.textContent = "No simulation running"; drawMap(); return; }
+  if (!live) { note.textContent = "waiting for live data…"; drawMap(); return; }
+  if (!live.available) { note.textContent = `live view unavailable: ${live.reason}`; drawMap(); return; }
+  const det = live.detection || {};
+  const est = live.estimate && live.estimate.processor;
+  note.textContent = `sim ${fmt(live.sim_time, 1, " s")} · armor ${det.plate_visible ? `visible (${det.armors || 0} in view)` : "not visible"} · ` +
+    (est && !est.unsupported_frame ? `tracking (${est.robot_center ? "robot model" : "plate"})` : "no target tracked");
+  drawMap();
+}
+
+async function pollLive() {
+  if (document.hidden) return;
+  if (liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
+  liveBusy = true;
+  try { live = await api("/api/live/state"); } catch (error) { live = { available: false, reason: error.message }; }
+  liveBusy = false;
+  renderLive();
+}
+
+// ---- robot POV ------------------------------------------------------------------
+async function pollCamera() {
+  if (document.hidden) return;
+  const img = $("pov"), msg = $("pov-msg");
+  const show = (text) => { img.style.display = "none"; msg.style.display = "block"; msg.textContent = text; };
+  if (!status || !status.active) { show("Start a simulation."); $("pov-note").textContent = ""; return; }
+  if (!status.camera) {
+    $("pov-note").textContent = "off";
+    show("Camera disabled in this scenario. Turn it on with sensors.operator_camera: true (it costs GPU).");
+    return;
+  }
+  if (!live || !live.available) { show(live ? `No live view: ${live.reason}` : "Waiting for the dashboard bridge…"); return; }
+  if (povBusy) return;
+  povBusy = true;
+  try {
+    const response = await fetch("/api/live/camera.jpg", { headers: { "X-Arc-Token": token } });
+    if (!response.ok) { show("Waiting for the first camera frame…"); return; }
+    const url = URL.createObjectURL(await response.blob());
+    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; };
+    img.src = url; img.style.display = "block"; msg.style.display = "none";
+    $("pov-note").textContent = `${fmt(live.camera_jpeg_age_s, 1, " s")} ago`;
+  } catch (error) { show(error.message); }
+  finally { povBusy = false; }
+}
+
+// ---- game state (placeholder) --------------------------------------------------------
+function clock(seconds) {
+  if (typeof seconds !== "number") return "—";
+  const m = Math.floor(seconds / 60), s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function renderPractice() {
+  const a = live && live.available && live.autonomy;
+  const canNavigate = !!(a && a.enabled && status && status.active);
+  $("autonomy-controls").hidden = !canNavigate;
+  $("nav-goal").disabled = !canNavigate || navigationPending;
+  $("nav-click").disabled = !canNavigate;
+  if (!canNavigate) { $("nav-click").checked = false; navigationGoal = null; }
+  $("map").style.cursor = canNavigate && $("nav-click").checked ? "crosshair" : "default";
+  $("use-browser-keyboard").disabled = $("use-keyboard").disabled = $("use-gamepad").disabled = !!(a && a.enabled);
+  if (a && a.enabled) $("practice-input").textContent = "Navigation active · manual driving off";
+  if (a && a.enabled) $("nav-status").textContent = `Simulated position · ${a.map_cells ? "Map available" : "Waiting for map…"}`;
+  const s = live && live.available && live.shooting;
+  $("practice-fire").disabled = !(s && s.enabled && status && status.active);
+  $("opponent-motion").disabled = !(status && status.active && status.combined);
+  $("practice-impact").hidden = !s || !s.enabled;
+  if (!s) return;
+  const e = s.impacts.length ? s.impacts[s.impacts.length - 1] : null;
+  $("practice-impact").textContent = `${s.shots} physical shots · ` + (e ?
+    `${e.kind}: ${e.robot || e.target}${e.plate === null ? "" : `, plate ${e.plate}`}` : "no contacts yet");
+}
+
+function renderMatch() {
+  const m = matchData;
+  const active = !!(m && m.active);
+  for (const id of ["match-start", "match-pause", "match-end", "match-reset", "reset-match", "set-apply"]) $(id).disabled = !active;
+  if (!m) return;
+  const referee = !!m.referee_ros;
+  $("match-source").textContent = referee ? "simulated referee" : "manual values";
+  $("match-start").textContent = referee ? "Set Running" : "Start Match";
+  $("match-reset").textContent = referee ? "Set Idle" : "Reset Match";
+  $("match-pause").hidden = referee;
+  $("match-end").hidden = !referee;
+  $("reset-match").textContent = referee ? "Set Idle" : "Reset Match";
+  $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
+  for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
+  if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
+  $("match-state").textContent = m.state;
+  $("match-state").className = `badge ${m.state}`;
+  $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
+  $("match-timer-note").textContent = referee ? "remaining (injected, no countdown)" : m.remaining_s !== null ? "remaining" :
+    "elapsed";
+  $("match-start").disabled = !active || m.state === "running" || m.state === "ended";
+  $("match-pause").disabled = !active || m.state !== "running";
+  const table = $("match-robots");
+  table.textContent = "";
+  const head = document.createElement("tr");
+  for (const h of ["Robot", "Team", "HP", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  table.append(head);
+  const select = $("set-robot"), keep = select.value;
+  select.textContent = "";
+  for (const r of m.robots) {
+    const tr = document.createElement("tr");
+    const cell = (text, source) => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (source && source !== "rules") {
+        const tag = document.createElement("span");
+        tag.className = `src ${source}`; tag.textContent = source;
+        td.append(tag);
+      }
+      tr.append(td);
+    };
+    const val = (item) => item.value === null ? "unknown" : String(item.value);
+    cell(r.id); cell(r.team);
+    cell(val(r.hp), r.hp.source); cell(val(r.ammo), r.ammo.source); cell(val(r.heat), r.heat.source);
+    cell(r.alive.value ? "alive" : "DEAD", r.alive.source);
+    table.append(tr);
+    const option = document.createElement("option"); option.value = r.id; option.textContent = r.id; select.append(option);
+  }
+  if (keep) select.value = keep;
+  $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
+  const b = m.behavior;
+  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}` : "";
+  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
+}
+
+async function pollMatch() {
+  try { matchData = await api("/api/match"); } catch { matchData = null; }
+  renderMatch();
+  renderPractice();
+}
+
+// ---- modes and faults ------------------------------------------------------------
+
+function describeFaults(faults) {
+  const parts = [];
+  for (const [channel, settings] of Object.entries(faults || {})) {
+    const bits = [];
+    if (settings.dropout) bits.push(`${Math.round(settings.dropout * 100)} % dropped`);
+    if (settings.latency_s) bits.push(`${Math.round(settings.latency_s * 1000)} ms late`);
+    if (settings.noise_m) bits.push(`noise ${settings.noise_m} m`);
+    if (settings.noise_rad) bits.push(`noise ${settings.noise_rad} rad`);
+    if (settings.freeze_after_s) bits.push(`freezes after ${settings.freeze_after_s} s`);
+    parts.push(`${channel.replace("_", " ")}: ${bits.join(", ")}`);
+  }
+  return parts.join(" · ");
+}
+
+function renderModes() {
+  const banner = $("fault-banner");
+  const active = status && status.active;
+  const faults = active ? status.faults : {};
+  banner.style.display = active && Object.keys(faults || {}).length ? "block" : "none";
+  banner.textContent = `Faults active: ${describeFaults(faults)}`;
+  const m = active && status.modes;
+  $("modes-line").textContent = !m ? "" :
+    `detector: ${m.detector === "ground_truth" ? "truth (ideal)" : m.detector} · localization: ${m.localization} · ` +
+    `chassis: ${m.chassis === "mcu" ? "production MCU adapter + virtual MCU" : "direct"} · input: ${m.input}` +
+    (status.camera ? " · camera ON (GPU cost: 640×480 @ 30 Hz render)" : "");
+}
+
+// ---- polling and actions ------------------------------------------------------
+let statusBusy = false;
+async function poll() {
+  if (statusBusy || document.hidden) return;
+  statusBusy = true;
+  try {
+    const previousRun = status && status.run && status.run.id;
+    status = await api("/api/status");
+    if ((status.run && status.run.id) !== previousRun || !sceneData) await loadScene();
+    renderStatus();
+    if (!document.body.classList.contains("mode-operator")) metrics = await api("/api/metrics");
+    const log = await api(`/api/log?since=${logNext}`);
+    if (log.lines.length) {
+      const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      pre.textContent += log.lines.join("\n") + "\n";
+      if (pre.textContent.length > 400000) pre.textContent = pre.textContent.slice(-300000);
+      if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+    logNext = log.next;
+    renderStatus();
+    renderMetrics();
+    loadKeys();
+    pollMatch();
+    renderModes();
+  } catch (error) {
+    showError("Lost contact with ArcSim", "Is ./arc still running in its terminal? " + error.message);
+  } finally { statusBusy = false; }
+}
+
+async function act(path, body, message) {
+  actionError = null;
+  let ok = false;
+  try {
+    const result = await api(path, body);
+    notice = message ? message(result) : "";
+    ok = true;
+  } catch (error) { actionError = error.message; notice = ""; }
+  poll();
+  loadRuns();
+  return ok;
+}
+
+$("mode-operator").addEventListener("click", () => setMode("operator"));
+// Browser gamepads share the production /cmd_vel path with keyboard control.
+const controlOwner = crypto.randomUUID();
+let gamepadActive = false, keyboardActive = false, padBusy = false, padFireHeld = false;
+const driveKeys = new Set();
+const movementKeys = new Set(["KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE"]);
+async function firePractice() {
+  if ($("practice-fire").disabled) return;
+  try { await api("/api/control", {kind: "fire"}); }
+  catch (error) { showError("Fire", error.message); }
+}
+$("practice-fire").addEventListener("click", firePractice);
+async function sendNavigationGoal(x, y) {
+  if (navigationPending || !live?.autonomy?.enabled || !status?.active) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 6 || Math.abs(y) > 4) {
+    $("nav-feedback").textContent = "Choose a destination inside the arena."; return;
+  }
+  navigationPending = true;
+  $("nav-feedback").textContent = "Submitting goal…";
+  renderPractice();
+  try {
+    await api("/api/control", {kind: "goal", x, y, yaw: 0});
+    navigationGoal = {x, y};
+    $("nav-feedback").textContent = `Goal requested: (${x.toFixed(2)}, ${y.toFixed(2)}).`;
+  } catch (error) { $("nav-feedback").textContent = `Goal failed: ${error.message}`; }
+  finally { navigationPending = false; renderPractice(); drawMap(); }
+}
+$("nav-goal").addEventListener("click", () => sendNavigationGoal(Number($("nav-x").value), Number($("nav-y").value)));
+$("nav-click").addEventListener("change", renderPractice);
+$("map").addEventListener("click", (event) => {
+  if (!$("nav-click").checked || navigationPending) return;
+  const rect = $("map").getBoundingClientRect();
+  const x = FIELD.xmin + (event.clientX - rect.left) / rect.width * (FIELD.xmax - FIELD.xmin);
+  const y = FIELD.ymax - (event.clientY - rect.top) / rect.height * (FIELD.ymax - FIELD.ymin);
+  $("nav-x").value = x.toFixed(2); $("nav-y").value = y.toFixed(2);
+  sendNavigationGoal(x, y);
+});
+document.addEventListener("keydown", (event) => {
+  if (keyboardActive && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
+    if (event.code === "Escape") { event.preventDefault(); releaseGamepad(); return; }
+    if (event.code === "Space") { event.preventDefault(); driveKeys.clear(); return; }
+    if (movementKeys.has(event.code)) {
+      event.preventDefault();
+      if (!event.repeat) driveKeys.add(event.code);
+    }
+  }
+  if (event.code === "KeyF" && !event.repeat && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
+    event.preventDefault(); firePractice();
+  }
+});
+document.addEventListener("keyup", (event) => { driveKeys.delete(event.code); });
+document.addEventListener("focusin", (event) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) || event.target.isContentEditable) driveKeys.clear();
+});
+$("use-browser-keyboard").addEventListener("click", async () => {
+  await releaseGamepad();
+  try {
+    await api("/api/control", {kind: "gamepad", owner: controlOwner, deadman: false});
+    keyboardActive = true;
+    if (document.hidden || !document.hasFocus()) { await releaseGamepad(); return; }
+    $("practice-input").textContent = "W/S forward/back · A/D strafe · Q/E turn · Space stop · Esc release";
+  } catch (error) { showError("Browser keyboard", error.message); }
+});
+$("use-keyboard").addEventListener("click", async () => {
+  await releaseGamepad();
+  try { await api("/api/control", {kind: "keyboard", owner: controlOwner}); }
+  catch (error) { showError("Keyboard", error.message); }
+  $("practice-input").textContent = "Drive in the launcher terminal.";
+});
+$("use-gamepad").addEventListener("click", async () => {
+  await releaseGamepad();
+  const pad = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find((p) => p && p.mapping === "standard");
+  if (!pad) { $("practice-input").textContent = "Connect a gamepad, press a button, then try again."; return; }
+  try {
+    await api("/api/control", {kind: "gamepad", owner: controlOwner, deadman: false});
+    gamepadActive = true;
+    $("practice-input").textContent = "Hold RT to drive · left stick move · right stick turn · A fire";
+  } catch (error) { showError("Gamepad", error.message); }
+});
+async function releaseGamepad() {
+  if (!gamepadActive && !keyboardActive) return;
+  gamepadActive = keyboardActive = false;
+  driveKeys.clear();
+  $("practice-input").textContent = "Driving released.";
+  try { await api("/api/control", {kind: "release", owner: controlOwner}); } catch { /* server timeout also stops */ }
+}
+window.addEventListener("blur", releaseGamepad);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseGamepad(); });
+window.addEventListener("gamepaddisconnected", releaseGamepad);
+setInterval(async () => {
+  if ((!gamepadActive && !keyboardActive) || padBusy) return;
+  const pad = gamepadActive ? Array.from(navigator.getGamepads()).find((p) => p && p.mapping === "standard") : null;
+  if ((gamepadActive && !pad) || document.hidden) { await releaseGamepad(); return; }
+  const axis = (v) => Math.abs(v || 0) < 0.15 ? 0 : Math.max(-1, Math.min(1, v));
+  const deadman = keyboardActive ? driveKeys.size > 0 : !!pad.buttons[7] && pad.buttons[7].value > 0.5;
+  const held = (key) => Number(driveKeys.has(key));
+  padBusy = true;
+  try {
+    await api("/api/control", {kind: "drive", owner: controlOwner, deadman,
+      x: keyboardActive ? held("KeyW") - held("KeyS") : -axis(pad.axes[1]),
+      y: keyboardActive ? held("KeyA") - held("KeyD") : -axis(pad.axes[0]),
+      w: keyboardActive ? held("KeyQ") - held("KeyE") : -axis(pad.axes[2])});
+    const trigger = !!pad && !!pad.buttons[0] && pad.buttons[0].pressed;
+    if (deadman && trigger && !padFireHeld) await firePractice();
+    padFireHeld = trigger;
+  } catch (error) { await releaseGamepad(); $("practice-input").textContent = `Stopped: ${error.message}`; }
+  finally { padBusy = false; }
+}, 50);
+
+$("mode-developer").addEventListener("click", () => setMode("developer"));
+$("scenario").addEventListener("change", () => { storageSet("arcScenario", $("scenario").value); describe(); renderStatus(); loadKeys(); });
+$("control-mode").addEventListener("change", () => { storageSet("arcControlMode:" + $("scenario").value, $("control-mode").value); loadKeys(); });
+function chosenView() { return (document.querySelector('input[name="view"]:checked') || {}).value || "visual"; }
+for (const radio of document.querySelectorAll('input[name="view"]')) {
+  radio.addEventListener("change", () => storageSet("arcView", chosenView()));
+}
+{ const saved = storageGet("arcView"); const radio = document.querySelector(`input[name="view"][value="${saved}"]`); if (radio) radio.checked = true; }
+function sourceSelection() {
+  return {scenario: $("scenario").value, view: chosenView(), source_mode: $("controls-mode").value,
+    control_mode: $("control-mode").value,
+    autonomy_profile: $("control-mode").value === "full" ? "validation" : $("autonomy-profile").value,
+    controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
+}
+$("controls-mode").addEventListener("change", () => {
+  $("controls-local").hidden = $("controls-mode").value !== "local";
+});
+$("controls-path").value = storageGet("arcControlsCheckout") || "";
+$("controls-path").addEventListener("change", () => storageSet("arcControlsCheckout", $("controls-path").value));
+$("start").addEventListener("click", () => act("/api/start", sourceSelection()));
+$("opponent-motion").addEventListener("change", () => act("/api/control", {
+  kind: "opponent", motion: $("opponent-motion").value
+}, (r) => r.message));
+$("controls-verify").addEventListener("click", () => act("/api/start", {...sourceSelection(), verify: true}));
+$("stop").addEventListener("click", () => act("/api/stop", {}));
+$("check").addEventListener("click", () => act("/api/check", {}));
+$("view-gazebo").addEventListener("click", () => act("/api/view", { which: "gazebo" }));
+$("view-rviz").addEventListener("click", () => act("/api/view", { which: "rviz" }));
+for (const what of ["target", "robots", "scenario", "metrics"]) {
+  $(`reset-${what}`).addEventListener("click", () => act("/api/reset", { what }, (r) => `Reset ${what}: ${r.result}`));
+}
+const matchAct = async (body, message = () => "") => {
+  const ok = await act("/api/match", body, message);
+  await pollMatch();
+  return ok;
+};
+$("match-start").addEventListener("click", () => matchAct({ action: "start" }));
+$("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
+$("match-end").addEventListener("click", () => matchAct({ action: "end" }));
+$("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
+$("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
+$("set-apply").addEventListener("click", async () => {
+  const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
+  if (!/^\d+$/.test(value) || Number(value) > 65535) {
+    actionError = "Enter a whole number from 0 to 65535.";
+    renderStatus();
+    return;
+  }
+  const ok = await matchAct(
+    { action: "set", robot: $("set-robot").value, field, value },
+    () => `${field.toUpperCase()} set to ${value}.`);
+  if (ok) input.value = "";
+});
+window.addEventListener("resize", drawMap);
+$("record").addEventListener("click", () => act("/api/record", { action: status && status.recording ? "stop" : "start" }, (r) => r.result));
+$("mark").addEventListener("click", () => {
+  const text = $("mark-text").value.trim() || "bookmark";
+  act("/api/bookmark", { text }, (r) => r.result);
+  $("mark-text").value = "";
+});
+$("mark-text").addEventListener("keydown", (e) => { if (e.key === "Enter") $("mark").click(); });
+$("runs").addEventListener("change", () => showRun($("runs").value));
+$("replay").addEventListener("click", async () => {
+  await loadRuns();
+  const last = runsList.find((r) => r.state === "stopped") || runsList[0];
+  if (last) { await showRun(last.run); togglePlay(); }
+});
+$("play").addEventListener("click", togglePlay);
+$("open-folder").addEventListener("click", () => act("/api/open-folder", { run: $("runs").value || "last" }, (r) => `Opened ${r.result}`));
+
+setMode(storageGet("arcMode") || "operator");
+if (!token) {
+  showError("This page needs the address ./arc printed", "Close this tab and use the link from the terminal.");
+} else {
+  history.replaceState(null, "", location.pathname);
+  loadScenarios().then(poll).catch((e) => showError("Could not load scenarios", e.message));
+  loadRuns();
+  setInterval(poll, 1500);
+  setInterval(loadRuns, 10000);
+  loadScene();
+  setInterval(pollLive, 200);
+  setInterval(pollCamera, 160);
+}
+</script>
+</body>
+</html>

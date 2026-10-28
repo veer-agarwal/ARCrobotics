@@ -1,0 +1,26 @@
+# Worlds a scenario can name, and their named spawn poses.
+#
+# Frame: the arc_arena.sdf world frame. Origin at the field centre, +X Red to
+# Blue (12 m), +Y toward the High Ground (8 m), floor top at z = 0.012.
+# Poses are (x, y, yaw) in metres and radians.
+worlds:
+  arc_2026_3v3:
+    description: ARC 2026 3v3 field, from the team Onshape CAD
+    gazebo_world: arc_arena          # simulation/sentry_sim/worlds/arc_arena.sdf
+    spawns:
+      # START_POSES in simulation/sentry_sim/launch/sim.launch.py.
+      red_start: {x: -5.25, y: 0.0, yaw: 0.0}
+      blue_start: {x: 5.25, y: 0.0, yaw: 3.141592653589793}
+      # The auto-aim layout (autoaim_sim.launch.py start:=auto): the Sentry's
+      # camera 2 m from the capture point on its team's side, facing it. The
+      # numbers are derived, not chosen: tests/unit/test_migration.py recomputes
+      # them with sentry_autoaim_sim/layout.py and the launch file's constants.
+      red_aim_layout: {x: -2.05, y: 0.0, yaw: 0.0, launch_start: auto}
+      blue_aim_layout: {x: 2.05, y: 0.0, yaw: 3.141592653589793, launch_start: auto}
+      # Where the four-plate opponent starts (CAPTURE_POINT in autoaim_sim.launch.py).
+      capture_point: {x: 0.0, y: 0.0, yaw: 0.0}
+  test_arena:
+    description: 12 x 8 m walled test room with obstacles and ramps
+    gazebo_world: test_arena          # simulation/sentry_sim/worlds/test_arena.sdf
+    spawns:
+      centre: {x: 0.0, y: 0.0, yaw: 0.0}

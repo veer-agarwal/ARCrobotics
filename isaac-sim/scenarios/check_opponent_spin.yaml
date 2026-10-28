@@ -1,0 +1,47 @@
+# The engineering acceptance check: the opponent spinning at 3 rad/s (spin_rate
+# 6 x speed_scale 0.5), the configuration the live checks were validated with.
+# CI and `./arc check --live` run it headless:
+#   ./arc check --live scenarios/check_opponent_spin.yaml
+schema: arc-scenario/1
+name: check_opponent_spin
+title: "Acceptance check: opponent spinning (3 rad/s)"
+category: test
+description: "The opponent spins at 3 rad/s in front of the Sentry; the configuration ./arc check --live validates against."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: spin
+      spin_rate: 6.0
+      # The launch default, written out: rates run at half speed, so 3 rad/s.
+      # This is the configuration the live checks were validated with.
+      speed_scale: 0.5
+referee:
+  enabled: false
+metrics:
+  bag: false

@@ -1,0 +1,46 @@
+# Practice: a stationary Sentry against an orbiting opponent. See docs/SCENARIOS.md.
+schema: arc-scenario/1
+name: stationary_defense
+title: "Stationary defence (opponent circles)"
+category: practice
+description: "Hold position and defend: the opponent circles close to the capture point; do not drive the Sentry."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0          # 0: until you stop it
+  target_visibility: always
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: circle
+      amplitude: 0.8
+      frequency: 0.15
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false

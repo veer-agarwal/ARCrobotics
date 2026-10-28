@@ -1,0 +1,12 @@
+# camera_mode:=gazebo only: the simulated camera under the real camera's topic names (CV_Detection
+# armor_detector_node publishes image_raw and reads camera_info). Nothing in the simulation subscribes.
+- ros_topic_name: /image_raw
+  gz_topic_name: /aim_camera/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+- ros_topic_name: /camera_info
+  gz_topic_name: /aim_camera/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS

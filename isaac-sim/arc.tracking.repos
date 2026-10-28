@@ -1,0 +1,20 @@
+# The branch each pinned dependency follows. vcstool format.
+#
+# Nothing checks these out for a run. `./arc deps propose` compares each
+# branch head with the SHA in arc.repos and writes the newer SHAs into
+# arc.repos for review. A pin changes only when that change is merged.
+#
+# Must list exactly the repositories in arc.repos, with the same URLs.
+repositories:
+  controls_odin1_nav:
+    type: git
+    url: git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git
+    version: odin1-gazebo-sim
+  CV_Detection:
+    type: git
+    url: git@gitlab.com:nyu-robomaster/CV_Detection.git
+    version: gazebo-sim-CV
+  TR-Simulation-ARCTIC-2026:
+    type: git
+    url: https://github.com/Triton-Robotics/TR-Simulation-ARCTIC-2026.git
+    version: main

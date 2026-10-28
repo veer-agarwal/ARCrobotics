@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+"""ArcSim dashboard bridge: one ROS node in the simulator container.
+
+Subscribes to the simulation's topics, keeps only the latest values
+(dashboard_state.State), and serves dashboard-shaped data on 127.0.0.1:
+
+    GET /health       {"ok": true, ...}
+    GET /state        dashboard_state.State.snapshot() as JSON
+    GET /camera.jpg   the latest /camera/image as JPEG (404 while there is none)
+
+POST /fire, /control, /goal, /referee and /opponent expose the existing
+practice inputs. Driving uses an exclusive, expiring lease; opponent changes
+select the existing target driver's trajectory. No referee rules or aim
+commands are generated here. ./arc up
+starts it after the readiness gates (not for ./arc check --live or the
+benchmark); the ArcSim dashboard server proxies it, so the browser needs no ROS.
+
+    python3 dashboard_bridge.py [--port 8767] [--camera-fps 8]
+"""
+import argparse
+import fcntl
+import signal
+import math
+import http.server
+import json
+import os
+import sys
+import threading
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dashboard_state import State  # noqa: E402
+
+PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
+
+
+class Bridge(Node):
+    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False):
+        super().__init__('arc_dashboard_bridge',
+                         parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
+        self.state, self.lock = state, threading.Lock()
+        self.jpeg, self.jpeg_stamp = None, 0.0
+        self.camera_requested_until = 0.0
+        self.clock_wall = 0.0
+        self.control_file, self.control_pub, self.control_owner = None, None, None
+        self.control_at, self.fire_at = 0.0, 0.0
+        self.referee_messages = {}
+        self.referee_pending = None
+        self.referee_ammo = 0
+        self.behavior = None
+        self.autonomy = autonomy
+        self.referee_enabled = referee
+        self.state.autonomy['enabled'] = autonomy
+        self.state.shooting['enabled'] = shooter
+        from std_msgs.msg import Int32, String
+        self.fire_pub = self.create_publisher(Int32, '/shooter/fire', 10) if shooter else None
+        if referee:
+            from rm_decision_interfaces.msg import GameStatus, RobotStatus
+            from std_msgs.msg import UInt16
+            from rclpy.qos import QoSProfile, DurabilityPolicy
+            retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.referee_game_pub = self.create_publisher(
+                GameStatus, '/referee_sim/set_game_status', 1)
+            self.referee_robot_pub = self.create_publisher(
+                RobotStatus, '/referee_sim/set_robot_status', 1)
+            self.referee_ammo_pub = self.create_publisher(
+                UInt16, '/arc/referee/ammo', retained)
+            self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
+            for topic, message in (('/game_status', GameStatus), ('/robot_status', RobotStatus)):
+                self.create_subscription(message, topic,
+                    lambda msg, key=topic: self.on_referee(key, msg), 1)
+            self.create_subscription(String, '/behavior/state', self.on_behavior, retained)
+        if autonomy:
+            from rclpy.qos import QoSProfile, DurabilityPolicy
+            retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            from geometry_msgs.msg import PoseStamped
+            from nav_msgs.msg import OccupancyGrid
+            self.goal_pub = self.create_publisher(PoseStamped, '/goal_pose', 10)
+            self.create_subscription(String, '/odin1/localization_source',
+                lambda m: self.state.autonomy.update(localization=m.data), retained)
+            self.create_subscription(OccupancyGrid, '/map',
+                lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
+        self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
+        self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
+        from rcl_interfaces.srv import SetParameters
+        self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
+        from rclpy.clock import Clock, ClockType
+        self.create_timer(0.05, self.control_watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self.camera_period = 1.0 / max(camera_fps, 0.1)
+        self._last_encode = 0.0
+        from nav_msgs.msg import Odometry
+        from rosgraph_msgs.msg import Clock
+        from sensor_msgs.msg import Image
+        from std_msgs.msg import Bool
+        from tf2_ros import Buffer, TransformListener
+        self.tf = Buffer()
+        TransformListener(self.tf, self)
+        self.create_subscription(Clock, '/clock', self.on_clock, 10)
+        self.create_subscription(Odometry, '/robot/odometry', self.on_odometry, qos_profile_sensor_data)
+        for index, topic in enumerate(PLATE_TOPICS):
+            self.create_subscription(Odometry, topic, lambda m, i=index: self.on_plate(m, i), 10)
+        self.create_subscription(Bool, '/aim/plate_visible', self.on_visible, 10)
+        self.create_subscription(Image, '/camera/image', self.on_image_raw, qos_profile_sensor_data, raw=True)
+        try:
+            from cv_auto_aim_interfaces.msg import AimSolution, Armors, GimbalAttitude, Target
+        except ImportError:
+            self.get_logger().warning('cv_auto_aim_interfaces is not built: no aim data')
+        else:
+            self.create_subscription(Armors, '/detector/armors', self.on_armors, 10)
+            self.create_subscription(Target, '/processor/target',
+                                     lambda m: self.on_target(m, 'processor'), 10)
+            self.create_subscription(Target, '/tracker/target',
+                                     lambda m: self.on_target(m, 'tracker'), 10)
+            self.create_subscription(AimSolution, '/aim_solution', self.on_aim, 10)
+            self.create_subscription(GimbalAttitude, '/gimbal/attitude', self.on_gimbal, 10)
+        self.create_timer(0.05, self.on_tf)
+
+    def on_referee(self, topic, msg):
+        with self.lock:
+            self.referee_messages[topic] = (msg, time.monotonic())
+            pending = self.referee_pending
+            if pending and topic == pending[0] and getattr(msg, pending[1]) == pending[2]:
+                self.referee_pending = None
+
+    def on_behavior(self, msg):
+        try:
+            value = json.loads(msg.data)
+        except (TypeError, ValueError):
+            return
+        if isinstance(value, dict):
+            with self.lock:
+                self.behavior = value
+
+    def referee_status(self):
+        # Caller holds self.lock. Display received state, never optimistic commands.
+        now = time.monotonic()
+        available = self.referee_enabled and now - self.clock_wall < 0.5
+        for topic in ('/game_status', '/robot_status'):
+            sources = self.get_publishers_info_by_topic(topic) if self.referee_enabled else []
+            sample = self.referee_messages.get(topic)
+            available = available and (len(sources) == 1 and sources[0].node_name == 'fake_referee'
+                and sources[0].node_namespace == '/' and sample is not None and now - sample[1] < 1.5)
+        data = {'available': bool(available), 'transport': 'Controls ROS match state',
+                'reason': '' if available else 'Waiting for one live production fake_referee source',
+                'ammo': self.referee_ammo, 'behavior': self.behavior}
+        for topic, key, fields in (
+            ('/game_status', 'game', ('game_progress', 'stage_remain_time')),
+            ('/robot_status', 'robot', ('robot_id', 'current_hp', 'shooter_heat', 'team_color', 'is_attacked'))):
+            sample = self.referee_messages.get(topic)
+            data[key] = {name: getattr(sample[0], name) for name in fields} if sample else None
+        return data
+
+    def referee_action(self, body):
+        # Use the production test source's command topics; it alone owns state.
+        import copy
+        with self.lock:
+            if not self.referee_status()['available']:
+                raise ValueError('Referee input unavailable, stale, or has duplicate publishers')
+            if self.referee_pending and time.monotonic() - self.referee_pending[3] < 1.5:
+                raise ValueError('Waiting for the referee to publish the previous change')
+            action = body.get('action')
+            if action in ('start', 'reset', 'end'):
+                msg = copy.deepcopy(self.referee_messages['/game_status'][0])
+                # Confirmed production idle/running fixture values, not a rule engine.
+                msg.game_progress = {'start': 4, 'reset': 0, 'end': 5}[action]
+                self.referee_game_pub.publish(msg)
+                self.referee_pending = ('/game_status', 'game_progress', msg.game_progress, time.monotonic())
+            elif action == 'set' and body.get('field') == 'ammo':
+                from std_msgs.msg import UInt16
+                value = body.get('value')
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
+                    raise ValueError('Ammo must be a whole number from 0 to 65535')
+                self.referee_ammo = int(value)
+                self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
+            elif action == 'set' and body.get('field') in ('hp', 'heat'):
+                value = body.get('value')
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
+                    raise ValueError('HP and heat must be whole numbers from 0 to 65535')
+                msg = copy.deepcopy(self.referee_messages['/robot_status'][0])
+                setattr(msg, 'current_hp' if body['field'] == 'hp' else 'shooter_heat', int(value))
+                self.referee_robot_pub.publish(msg)
+                field = 'current_hp' if body['field'] == 'hp' else 'shooter_heat'
+                self.referee_pending = ('/robot_status', field, int(value), time.monotonic())
+            else:
+                raise ValueError('Supported test inputs: Running, idle, ended, HP, heat and simulated ammo')
+        return {'ok': True, 'message': 'Test input submitted; displayed state comes from the referee publisher'}
+
+    def opponent_action(self, body):
+        """Select the existing target driver's motion; it remains the sole motion owner."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        motion = str(body.get('motion', '')).strip().lower()
+        allowed = ('static', 'constant', 'strafe', 'circle', 'spin', 'keyboard')
+        if motion not in allowed:
+            raise ValueError('Opponent motion must be one of: ' + ', '.join(allowed))
+        if not self.opponent_params.wait_for_service(timeout_sec=0.25):
+            raise ValueError('The scripted opponent is not running')
+        request = SetParameters.Request()
+        request.parameters = [Parameter(name='trajectory', value=ParameterValue(
+            type=ParameterType.PARAMETER_STRING, string_value=motion))]
+        future = self.opponent_params.call_async(request)
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(2.0):
+            raise ValueError('The scripted opponent did not answer')
+        response = future.result()
+        if response is None or not response.results or not response.results[0].successful:
+            reason = response.results[0].reason if response and response.results else 'no response'
+            raise ValueError('Opponent rejected the motion: ' + reason)
+        return {'ok': True, 'motion': motion,
+                'message': f'Opponent motion changed to {motion}'}
+
+    def on_clock(self, msg):
+        with self.lock:
+            self.clock_wall = time.monotonic()
+            self.state.sim_time = Time.from_msg(msg.clock).nanoseconds * 1e-9
+
+    def on_shot(self, msg):
+        if msg.data.startswith('sentry/small_shooter,'):
+            with self.lock:
+                self.state.shooting['shots'] += 1
+
+    def on_impact(self, msg):
+        from sentry_sim.shooting import impact_event
+        event = impact_event(msg.data)
+        if event:
+            with self.lock:
+                event['sim_time'] = self.state.sim_time
+                self.state.shooting['impacts'].append(event)
+                self.state.shooting['impacts'] = self.state.shooting['impacts'][-10:]
+
+    def release_control(self):
+        if self.control_pub:
+            from geometry_msgs.msg import Twist
+            self.control_pub.publish(Twist())
+            self.destroy_publisher(self.control_pub)
+            self.control_pub = None
+        if self.control_file:
+            self.control_file.close()
+            self.control_file = None
+        self.control_owner = None
+
+    def control_watchdog(self):
+        with self.lock:
+            if self.control_file and time.monotonic() - self.control_at > 0.25:
+                self.release_control()
+
+    def operator_action(self, path, body):
+        # The existing bridge is the only browser control endpoint. Its lease
+        # shares a file lock with the terminal controller in this ROS domain.
+        from std_msgs.msg import Int32
+        from geometry_msgs.msg import Twist
+        with self.lock:
+            now = time.monotonic()
+            if path == '/goal':
+                from geometry_msgs.msg import PoseStamped
+                if not self.autonomy or now - self.clock_wall > 0.3:
+                    raise ValueError('Autonomy is not running')
+                x, y, yaw = (float(body.get(k, 0)) for k in ('x', 'y', 'yaw'))
+                if not all(math.isfinite(v) for v in (x, y, yaw)) or abs(x) > 6 or abs(y) > 4:
+                    raise ValueError('Goal must be finite and inside the competition arena')
+                msg = PoseStamped()
+                msg.header.frame_id = 'map'
+                msg.header.stamp = self.get_clock().now().to_msg()
+                msg.pose.position.x, msg.pose.position.y = x, y
+                msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+                self.goal_pub.publish(msg)
+                return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface'}
+            if path == '/fire':
+                if not self.fire_pub:
+                    raise ValueError('Shooting is disabled in this scenario')
+                if now - self.clock_wall > 0.3:
+                    raise ValueError('Simulation clock is stopped or stale')
+                if now - self.fire_at < 0.15:
+                    raise ValueError('Wait before firing another shot')
+                self.fire_pub.publish(Int32(data=1))
+                self.fire_at = now
+                return {'ok': True, 'message': 'One manual practice shot requested'}
+            if self.autonomy:
+                raise ValueError('Nav2 owns driving in autonomy mode. Use the tactical-map goal control.')
+            owner = body.get('owner')
+            if not isinstance(owner, str) or not 1 <= len(owner) <= 80:
+                raise ValueError('Invalid controller identity')
+            if body.get('release'):
+                if self.control_owner == owner:
+                    self.release_control()
+                return {'ok': True}
+            values = [body.get(k, 0.0) for k in ('x', 'y', 'w')]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                   or abs(v) > 1 for v in values):
+                raise ValueError('Drive axes must be finite and normalized to [-1, 1]')
+            if self.control_owner and self.control_owner != owner:
+                raise ValueError('Another browser controller owns driving')
+            if not self.control_file:
+                handle = open(f'/tmp/arc_operator_{os.environ.get("ROS_DOMAIN_ID", "0")}.lock', 'a+')
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if body.get('kind') not in ('gamepad', 'browser_keyboard'):
+                        handle.close()
+                        raise ValueError('A terminal controller owns driving; close it first')
+                    try:
+                        handle.seek(0)
+                        pid = int(handle.read())
+                        with open(f'/proc/{pid}/cmdline', 'rb') as process:
+                            args = process.read().split(bytes([0]))
+                        if not any(a.endswith((b'/autoaim_control.py', b'/drive_teleop.py')) for a in args):
+                            raise ValueError('The control lock does not identify an ArcSim controller')
+                        os.kill(pid, signal.SIGTERM)
+                        for _ in range(30):
+                            try:
+                                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                break
+                            except BlockingIOError:
+                                time.sleep(0.02)
+                        else:
+                            raise ValueError('Terminal controller did not release control')
+                    except (OSError, ValueError):
+                        handle.close()
+                        raise
+                self.control_file = handle
+                self.control_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+                self.control_owner = owner
+            self.control_at = now
+            message = Twist()
+            if body.get('deadman') is True and now - self.clock_wall < 0.3:
+                message.linear.x, message.linear.y = values[0] * 0.2, values[1] * 0.2
+                message.angular.z = values[2] * 0.35
+            self.control_pub.publish(message)
+            return {'ok': True, 'message': 'Browser control active; release controls to stop'}
+
+    def on_odometry(self, msg):
+        p, q, t = msg.pose.pose.position, msg.pose.pose.orientation, msg.twist.twist
+        with self.lock:
+            self.state.sentry_pose = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+            self.state.sentry_twist = (t.linear.x, t.linear.y, t.angular.z)
+
+    def on_plate(self, msg, index):
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        with self.lock:
+            self.state.plates[index] = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+
+    def on_visible(self, msg):
+        with self.lock:
+            self.state.plate_visible = bool(msg.data)
+
+    def on_armors(self, msg):
+        with self.lock:
+            self.state.armors = len(msg.armors)
+
+    def on_target(self, msg, which):
+        p, c = msg.pose.position, msg.robot_center
+        with self.lock:
+            self.state.set_target(
+                which, msg.header.frame_id, bool(msg.has_target), int(msg.state),
+                [p.x, p.y, p.z] if msg.has_pose else None,
+                [c.x, c.y, c.z] if msg.has_robot_state else None,
+                bool(msg.tracking), bool(msg.suggest_fire))
+
+    def on_aim(self, msg):
+        with self.lock:
+            self.state.aim = {'has_solution': bool(msg.has_solution), 'yaw': float(msg.yaw),
+                              'pitch': float(msg.pitch), 'suggest_fire': bool(msg.suggest_fire),
+                              'status': msg.status, 'range': float(msg.range)}
+
+    def on_gimbal(self, msg):
+        with self.lock:
+            self.state.gimbal = (float(msg.yaw), float(msg.pitch))
+
+    def on_tf(self):
+        from tf2_ros import TransformException
+        try:
+            t = self.tf.lookup_transform('odom', 'pitch_link', Time())
+        except TransformException:
+            return
+        tr, q = t.transform.translation, t.transform.rotation
+        with self.lock:
+            self.state.link = (tr.x, tr.y, tr.z, q.x, q.y, q.z, q.w)
+
+    def on_image_raw(self, data):
+        # Keep the sensor untouched; deserialize only frames the POV will encode.
+        now = time.monotonic()
+        with self.lock:
+            self.state.camera_frames += 1
+        # Sensor production is unchanged. JPEG conversion is dashboard-only
+        # work, so keep it dormant until a POV client asks for frames.
+        if now > self.camera_requested_until:
+            return
+        if now - self._last_encode < self.camera_period:
+            return
+        self._last_encode = now
+        from rclpy.serialization import deserialize_message
+        from sensor_msgs.msg import Image
+        self.on_image(deserialize_message(data, Image))
+
+    def on_image(self, msg):
+        try:
+            import cv2
+            import numpy as np
+            channels = {'rgb8': 3, 'bgr8': 3, 'rgba8': 4, 'bgra8': 4, 'mono8': 1}.get(msg.encoding)
+            if channels is None:
+                return
+            image = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
+            image = image[:, :msg.width * channels].reshape(msg.height, msg.width, channels)
+            if msg.encoding == 'rgb8':
+                image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+            elif msg.encoding == 'rgba8':
+                image = cv2.cvtColor(image, cv2.COLOR_RGBA2BGR)
+            elif msg.encoding == 'bgra8':
+                image = cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
+            ok, data = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        except Exception as error:      # one bad frame must not stop the bridge
+            self.get_logger().warning(f'camera frame not encoded: {error}', throttle_duration_sec=10)
+            return
+        if ok:
+            with self.lock:
+                self.jpeg, self.jpeg_stamp = data.tobytes(), time.time()
+
+
+class EvaluationLog:
+    """runs/<id>/eval.csv: one row per 0.1 s of simulation time while the target
+    or gimbal is evaluable. Read by arc_sim/runsummary.py."""
+    FIELDS = ('sim_time', 'target_center_error_m', 'target_plate_error_m',
+              'gimbal_yaw_error_deg', 'gimbal_pitch_error_deg', 'has_solution', 'plate_visible')
+
+    def __init__(self, bridge, path):
+        import csv
+        self.bridge, self.last = bridge, None
+        self.handle = open(path, 'a', newline='', encoding='utf-8')
+        self.writer = csv.writer(self.handle)
+        if self.handle.tell() == 0:
+            self.writer.writerow(self.FIELDS)
+        bridge.create_timer(0.1, self.tick)
+
+    def tick(self):
+        with self.bridge.lock:
+            state = self.bridge.state
+            if state.sim_time is None or state.sim_time == self.last:
+                return
+            self.last = state.sim_time
+            row = state.evaluation(state.opponent())
+            aim = state.aim or {}
+            visible = state.plate_visible
+        if all(row[k] is None for k in row):
+            return
+        self.writer.writerow([round(self.last, 3)] + ['' if row[k] is None else row[k] for k in self.FIELDS[1:5]]
+                             + [int(bool(aim.get('has_solution'))), '' if visible is None else int(visible)])
+        self.handle.flush()
+
+
+def serve(bridge, port):
+    allowed = {f'127.0.0.1:{port}', f'localhost:{port}'}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, body, content_type):
+            self.send_response(code)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
+                    or self.headers.get('Content-Type') != 'application/json'):
+                return self._send(403, b'{"error":"invalid control request"}', 'application/json')
+            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent'):
+                return self._send(404, b'{"error":"not found"}', 'application/json')
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 <= size <= 2048:
+                    raise ValueError('Request too large')
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict):
+                    raise ValueError('Expected a JSON object')
+                result = (bridge.referee_action(body) if self.path == '/referee'
+                          else bridge.opponent_action(body) if self.path == '/opponent'
+                          else bridge.operator_action(self.path, body))
+                return self._send(200, json.dumps(result).encode(), 'application/json')
+            except (ValueError, OSError) as error:
+                bridge.get_logger().warning(f'Operator request {self.path} rejected: {error}')
+                return self._send(409, json.dumps({'error': str(error)}).encode(), 'application/json')
+            except Exception:
+                # Preserve the traceback in the run log and give the operator
+                # an HTTP error instead of silently closing the connection.
+                import traceback
+                traceback.print_exc()
+                return self._send(500, b'{"error":"Dashboard bridge error; see dashboard_bridge.log"}',
+                                  'application/json')
+
+        def do_GET(self):
+            if self.headers.get('Host', '') not in allowed:
+                return self._send(403, b'{"error": "bad host"}', 'application/json')
+            if self.path == '/health':
+                return self._send(200, json.dumps({'ok': True, 'pid': os.getpid()}).encode(),
+                                  'application/json')
+            if self.path == '/referee':
+                with bridge.lock:
+                    data = bridge.referee_status()
+                return self._send(200, json.dumps(data).encode(), 'application/json')
+            if self.path == '/state':
+                with bridge.lock:
+                    data = bridge.state.snapshot()
+                    data['camera_jpeg_age_s'] = (round(time.time() - bridge.jpeg_stamp, 2)
+                                                 if bridge.jpeg else None)
+                return self._send(200, json.dumps(data).encode(), 'application/json')
+            if self.path == '/camera.jpg':
+                with bridge.lock:
+                    bridge.camera_requested_until = time.monotonic() + 1.0
+                    jpeg = bridge.jpeg
+                if jpeg is None:
+                    return self._send(404, b'{"error": "no camera frame"}', 'application/json')
+                return self._send(200, jpeg, 'image/jpeg')
+            self._send(404, b'{"error": "not found"}', 'application/json')
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--shooter', action='store_true')
+    parser.add_argument('--autonomy', action='store_true')
+    parser.add_argument('--referee', action='store_true')
+    parser.add_argument('--port', type=int, default=8767)
+    parser.add_argument('--camera-fps', type=float, default=8.0)
+    parser.add_argument('--eval-csv', default='',
+                        help='write the truth-vs-estimate evaluation here at 10 Hz (simulation time)')
+    args, _ = parser.parse_known_args()
+    rclpy.init()
+    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee)
+    if args.eval_csv and not args.autonomy:
+        EvaluationLog(bridge, args.eval_csv)
+    server = serve(bridge, args.port)
+    bridge.get_logger().info(f'dashboard bridge on 127.0.0.1:{args.port}')
+    try:
+        rclpy.spin(bridge)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bridge.release_control()
+        server.shutdown()
+        bridge.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

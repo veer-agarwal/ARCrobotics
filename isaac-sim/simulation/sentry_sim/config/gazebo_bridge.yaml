@@ -1,0 +1,115 @@
+# ros_gz_bridge topic map. Direction: GZ_TO_ROS, ROS_TO_GZ, BIDIRECTIONAL
+# /cmd_vel is ROS-only (teleop / Nav2 -> swerve_controller.py); nothing in Gazebo consumes it, so it is not bridged.
+- ros_topic_name: /clock
+  gz_topic_name: /clock
+  ros_type_name: rosgraph_msgs/msg/Clock
+  gz_type_name: gz.msgs.Clock
+  direction: GZ_TO_ROS
+
+# --- gimbal ---
+# Physical RoboMaster OSS shooter; manual simulator controls and physics events.
+- ros_topic_name: /shooter/fire
+  gz_topic_name: /sentry/small_shooter/shoot
+  ros_type_name: std_msgs/msg/Int32
+  gz_type_name: gz.msgs.Int32
+  direction: ROS_TO_GZ
+- ros_topic_name: /referee_system/shoot_info
+  gz_topic_name: /referee_system/shoot_info
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: GZ_TO_ROS
+- ros_topic_name: /referee_system/attack_info
+  gz_topic_name: /referee_system/attack_info
+  ros_type_name: std_msgs/msg/String
+  gz_type_name: gz.msgs.StringMsg
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /gimbal/pitch_cmd
+  gz_topic_name: /gimbal/pitch_cmd
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+
+# --- swerve modules (from scripts/swerve_controller.py): steer rate [rad/s] and wheel rate [rad/s] per module ---
+- ros_topic_name: /swerve/fl/steer_vel
+  gz_topic_name: /swerve/fl/steer_vel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/fl/wheel
+  gz_topic_name: /swerve/fl/wheel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/fr/steer_vel
+  gz_topic_name: /swerve/fr/steer_vel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/fr/wheel
+  gz_topic_name: /swerve/fr/wheel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/rl/steer_vel
+  gz_topic_name: /swerve/rl/steer_vel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/rl/wheel
+  gz_topic_name: /swerve/rl/wheel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/rr/steer_vel
+  gz_topic_name: /swerve/rr/steer_vel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /swerve/rr/wheel
+  gz_topic_name: /swerve/rr/wheel
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+
+# --- robot state ---
+- ros_topic_name: /robot/odometry
+  gz_topic_name: /odom
+  ros_type_name: nav_msgs/msg/Odometry
+  gz_type_name: gz.msgs.Odometry
+  direction: GZ_TO_ROS
+- ros_topic_name: /tf
+  gz_topic_name: /tf
+  ros_type_name: tf2_msgs/msg/TFMessage
+  gz_type_name: gz.msgs.Pose_V
+  direction: GZ_TO_ROS
+- ros_topic_name: /joint_states
+  gz_topic_name: /joint_states
+  ros_type_name: sensor_msgs/msg/JointState
+  gz_type_name: gz.msgs.Model
+  direction: GZ_TO_ROS
+
+# --- Odin1 (gpu_lidar <topic> is /odin1/lidar; gz appends /points for the cloud) ---
+- ros_topic_name: /odin1/cloud_raw
+  gz_topic_name: /odin1/lidar/points
+  ros_type_name: sensor_msgs/msg/PointCloud2
+  gz_type_name: gz.msgs.PointCloudPacked
+  direction: GZ_TO_ROS
+- ros_topic_name: /odin1/imu
+  gz_topic_name: /odin1/imu
+  ros_type_name: sensor_msgs/msg/Imu
+  gz_type_name: gz.msgs.IMU
+  direction: GZ_TO_ROS
+
+# --- gimbal camera (inert unless the robot is spawned with with_camera:=true; gz camera <topic> is camera/image,
+#     gz-sensors replaces the last image topic segment with camera_info) ---
+- ros_topic_name: /camera/image
+  gz_topic_name: /camera/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+- ros_topic_name: /camera/camera_info
+  gz_topic_name: /camera/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS

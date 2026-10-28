@@ -1,0 +1,53 @@
+# Type C gimbal emulation for the auto-aim simulation (typec_gimbal_emulator.py).
+#
+# The Type C board, not the Jetson, closes the aim loop: the Jetson sends absolute yaw/pitch, the board
+# filters each packet, slews a command reference every 5 ms and clamps pitch, and its PID tracks that.
+# Which firmware the Sentry actually runs is NOT confirmed yet (ask the controls lead). Two variants:
+#
+#   accel_limited  CV_Detection yolo_cpp/test/fixtures/typec_vision_reference.hpp, a snapshot of
+#                  Type C revision ac220f66 (not on controls_typec main); CV_Detection's closed-loop test
+#                  and its solver defaults (60 deg/s, commit 78e3567) assume these values. DEFAULT.
+#   rate_limited   controls_typec main (557596a, 2026-09-25), ROBOT_TYPE=sentry: per-tick rate limit only.
+#                  Select with the launch argument firmware_variant:=rate_limited, which loads the values
+#                  in the second block below.
+#
+# Firmware values are in degrees; references are controls_typec paths unless noted.
+typec_gimbal_emulator:
+  ros__parameters:
+    firmware.variant: accel_limited
+    firmware.yaw_max_slew_deg_s: 60.0        # fixture VISION_YAW_MAX_SLEW_DEG_S
+    firmware.pitch_max_slew_deg_s: 60.0      # fixture VISION_PITCH_MAX_SLEW_DEG_S
+    firmware.yaw_max_accel_deg_s2: 360.0     # fixture VISION_YAW_MAX_ACCEL_DEG_S2
+    firmware.pitch_max_accel_deg_s2: 240.0   # fixture VISION_PITCH_MAX_ACCEL_DEG_S2
+    firmware.slew_error_gain_s: 8.0          # fixture VISION_SLEW_ERROR_GAIN_S
+    firmware.target_filter_alpha: 0.20       # fixture VISION_TARGET_FILTER_ALPHA
+    firmware.target_vel_filter_alpha: 0.20   # fixture VISION_TARGET_VEL_FILTER_ALPHA
+    firmware.target_acc_filter_alpha: 0.35   # fixture VISION_TARGET_ACC_FILTER_ALPHA
+    firmware.vel_lead_time_s: 0.0            # no velocity lead in the fixture path
+    firmware.use_accel_lead: false
+    firmware.tracking_keep_s: 0.2            # application/robot_configs/robot_sentry.h:54 VISION_TRACKING_KEEP_MS
+    # Pitch software limits, degrees of IMU pitch (+up), clamped on the command:
+    # application/robot_configs/robot_sentry.h:24-25 PITCH_MAX_ANGLE / PITCH_MIN_ANGLE,
+    # applied by LimitPitchAngle() in application/cmd/robot_cmd.c:1071. Sentry yaw has no limit.
+    firmware.pitch_max_deg: 25.0
+    firmware.pitch_min_deg: -28.0
+    firmware.ctrl_dt_s: 0.005                # RobotTask at 200 Hz, application/cmd/robot_cmd.c VISION_CTRL_DT_S
+
+    # Motor loops (cascaded angle/speed PID on GM6020s, robot_sentry.h:180-204) as a first-order lag.
+    # 35 ms is CV_Detection's closed-loop test assumption, NOT a measurement. Phase 3 calibrates it
+    # against a logged real run. 0 = ideal.
+    plant_tau_s: 0.035
+    plant_max_rate_deg_s: 0.0                # 0 = no extra limit beyond the firmware slew
+    attitude_rate: 100.0                     # Type C sends attitude at 100 Hz (robot_cmd.c VISION_SEND_DIV)
+    attitude_stamp_offset_s: 0.0             # stm32_serial_bridge attitude_receive_delay_s
+    command_timeout_s: 0.25                  # stm32_serial_bridge command staleness (250 ms)
+
+# Serial mode only. The SP wire has no source timestamp. Calibrate this
+# receive-time offset against Gazebo TF with check_gimbal_parity.py; keep the
+# direct ROS baseline's attitude_stamp_offset_s above independent.
+stm32_serial_bridge_node:
+  ros__parameters:
+    # Measured against moving Gazebo TF in 20261021-122139-hardware_parity_smoke:
+    # common delay 32 ms, residual 0.760 deg (zero offset: 2.012 deg).
+    # This models simulator TF + serial polling latency, not physical calibration.
+    attitude_receive_delay_s: 0.032

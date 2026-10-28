@@ -1,0 +1,53 @@
+# Fault injection, ArcSim only. The camera fault delays /camera/image (the Robot POV);
+# the detection delay is the ideal detector's perception.latency_s, the path the
+# production tracker reads today.
+schema: arc-scenario/1
+name: camera_latency
+title: "Fault: camera latency (150 ms) and late detections"
+category: test
+description: "The operator camera image arrives 150 ms late and the ideal detections 100 ms late, while the opponent strafes."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0
+  target_visibility: always
+faults:
+  camera:
+    latency_s: 0.15
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: true
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+    perception:
+      latency_s: 0.1
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: strafe
+      amplitude: 1.3
+      frequency: 0.5
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false

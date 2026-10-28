@@ -1,0 +1,63 @@
+# ArcSim dashboard
+
+Run `./arc`; setup and AGX instructions are in [Quickstart](../QUICKSTART.md).
+The local host server serves the page, proxies the ROS bridge and runs the existing
+CLI lifecycle commands. The browser needs no ROS installation or third-party account.
+
+## Operator workflow
+
+- **Scenario:** Operator mode lists runnable practice presets. Developer mode also
+  exposes engineering tests. Scenarios configure the world and stack; engineering
+  checks measure whether a specific integration works.
+- **Controls source:** Stable enforces clean pinned dependencies. Local Development
+  accepts an existing Controls checkout and builds it separately. See
+  [Local Development](../QUICKSTART.md#test-an-existing-controls-checkout).
+- **Start / Stop:** one world and clock. Closing the page releases browser driving
+  but does not stop the simulation. Stop or launcher Ctrl+C shuts it down.
+- **Views:** tactical map, robot POV, Open Gazebo and Open RViz. Headless/Testing
+  disables GUI windows; it still renders sensors on the GPU.
+- **Practice driving:** Browser WASD uses W/S forward/back, A/D sideways, Q/E turn,
+  Space stop, Esc release. Terminal keyboard is a separate selection. Browser
+  gamepad uses RT deadman, left stick translation, right X turn and A fire.
+  Input ownership and timeout prevent competing manual command streams.
+- **Autonomy:** manual driving is disabled when Nav2 owns the chassis. Enter X/Y
+  and Send Nav2 goal, or enable **Click map to navigate** and click a clear point.
+  Goals face +X. A crosshair marks the request, not Nav2 acceptance or arrival.
+  The structural tactical map is not the observed occupancy grid; use RViz `/map`
+  to inspect observed free space. Production planning refuses unknown space.
+- **Fire once / F:** optional physical shooting when the plugin is enabled. Impacts
+  identify armor versus body/wall; no referee ammunition or heat authorization.
+- **Resets / recordings / bookmarks:** see [Scenarios](SCENARIOS.md). Match controls
+  affect the placeholder game state; Match Pause does not pause Gazebo physics.
+
+## Data and control path
+
+```text
+Gazebo / ROS → simulation/arc_dashboard/dashboard_bridge.py (127.0.0.1:8767)
+            → arc_sim/launcher.py → browser
+browser input → launcher control proxy → ROS bridge → existing production interfaces
+```
+
+`dashboard_state.py` produces JSON from odometry, TF, opponent plate poses, aim,
+CV estimates, shooting events and autonomy status. The camera is JPEG from
+`/camera/image`. The host scene endpoint reads the selected world's geometry.
+Solid footprints/trails show simulator pose; dashed/hollow marks show CV estimates.
+The autonomy pose is ideal Odin-output emulation, not an independent estimator.
+
+The bridge is **not read-only**: bounded manual commands, fire and navigation goals
+use its control endpoints. Navigation follows `/goal_pose` → production
+`foxglove_nav_goal.py` → Nav2 `NavigateToPose`; no second planner lives in the UI.
+
+## Developer mode and limits
+
+Developer mode adds logs, checks, metrics, parity details and saved-run inspection.
+Readiness lights mean startup gates passed, not continuous health. Aim-error
+charts replay recorded metrics, not world physics or a ROS bag. Saved evidence
+lives under `runs/`; see [Current status](../CURRENT_STATUS.md) for acceptance.
+
+HP, ammo, heat and the timer are manual placeholders in `match.json`, shared with
+`./arc match`; official rule values remain unset in `rules/arc2026.yaml`.
+
+There is no browser 3D engine, streamed point-cloud viewer or browser physics
+replay. Use the existing Gazebo/RViz windows. Those future designs are intentionally
+not presented as installed components.

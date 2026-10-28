@@ -1,0 +1,49 @@
+# Fault injection, ArcSim only. Becomes meaningful for production code once Nav2 runs in
+# simulation (docs/PARITY.md, P2.7).
+schema: arc-scenario/1
+name: lost_localization
+title: "Fault: noisy, then frozen odometry"
+category: test
+description: "/robot/odometry gets 20 cm / 0.1 rad noise and freezes after 30 s. No production node consumes it in simulation yet: this exercises the dashboard and evaluators until Nav2 runs."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0
+  target_visibility: always
+faults:
+  odometry:
+    noise_m: 0.2
+    noise_rad: 0.1
+    freeze_after_s: 30
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: static
+referee:
+  enabled: false
+metrics:
+  bag: false
