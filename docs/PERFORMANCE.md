@@ -113,3 +113,21 @@ now general.
   slightly better in these runs.
 - **250 Hz:** ran slightly faster.
 - **Ranking the two** needs repeated runs.
+
+### 2. The dashboard bridge takes the clock once
+
+The bridge is on sim time, and it also subscribed to `/clock` itself, so it took every
+Gazebo clock tick twice. That is about 640 extra Python callbacks a second at the
+default rate.
+
+- **What replaces the subscription:** a steady 20 Hz timer reads the node's own clock.
+  It notes when sim time last advanced (operator inputs need a live clock: 0.3 s
+  threshold) and shows sim time.
+- **Impact events** take their time from the node's clock directly.
+
+| | RTF median | RTF overall | Container CPU | Bridge CPU |
+|---|---|---|---|---|
+| before (baseline2-1, -2) | 0.643 / 0.642 | 0.637 / 0.638 | 10.4 | 66 % |
+| after (f3-bridge-clock, -2) | 0.664 / 0.664 (+3 %) | 0.655 / 0.656 | 10.4 | 64 % |
+
+The check passed: aim 91 % / 3.6 deg / 96 %.
