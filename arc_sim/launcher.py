@@ -154,11 +154,18 @@ def list_scenarios():
                 'category': None, 'runnable': False, 'problems': []}
         try:
             loaded = scenario_mod.load(path)
-            problems = get_backend(loaded['backend']).capability_errors(loaded)
+            backend = get_backend(loaded['backend'])
+            problems = backend.capability_errors(loaded)
+            robot = backend.sentry(loaded)
+            default_mode = ('configured' if loaded['category'] == 'test' else
+                            'nav' if robot['stack']['nav'] else
+                            'aim' if robot['stack']['autoaim'] else 'manual')
             item.update(name=loaded['name'], title=loaded['title'],
                         target_visibility=loaded['run']['target_visibility'],
                         description=loaded.get('description', ''),
                         category=loaded['category'], runnable=not problems, problems=problems,
+                        control_modes=scenario_mod.control_modes(loaded),
+                        default_control_mode=default_mode,
                         robots=[{'id': r['id'], 'type': r['type']} for r in loaded['robots']])
         except scenario_mod.ScenarioError as error:
             item['problems'] = error.problems
@@ -172,11 +179,11 @@ class Job:
     """One ./arc child process. Own process group, same session: Ctrl+C in the
     terminal does not reach it directly, but a cached sudo login still does."""
 
-    def __init__(self, kind, argv, log):
+    def __init__(self, kind, argv, log, after=None):
         self.kind, self.argv, self.log = kind, argv, log
+        self.after = after
+        self.finished = threading.Event()
         self.rc = None
-        self.after_done = True
-        self.after_thread = None
         self.error = None
         self.started = time.time()
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -194,9 +201,17 @@ class Job:
             elif self.error and line.startswith('  ') and len(self.error) < 2000:
                 self.error += '\n' + line.strip()
         self.rc = self.process.wait()
+        try:
+            if self.after:
+                self.after(self)
+        except Exception as error:
+            self.rc, self.error = 1, str(error)
+            self.log('ERROR: ' + self.error)
+        finally:
+            self.finished.set()
 
     def running(self):
-        return self.rc is None or not self.after_done
+        return not self.finished.is_set()
 
     def interrupt(self, wait=90):
         """Ctrl+C for this job only: ./arc stops whatever it was starting."""
@@ -210,8 +225,6 @@ class Job:
             except subprocess.TimeoutExpired:
                 os.killpg(self.process.pid, signal.SIGKILL)
         self.thread.join(timeout=5)
-        if self.after_thread is not None:
-            self.after_thread.join(timeout=5)
 
     def summary(self):
         return {'kind': self.kind, 'running': self.running(), 'rc': self.rc,
@@ -232,27 +245,9 @@ class Launcher:
         self.shutting_down = False
         self.interactive = sys.stdin.isatty()
         self.metrics = metrics.RunMetrics()
-        self._status_cache_lock = threading.Lock()
-        self._status_cache = (0.0, None)
-        self._status_signature = None
         self._views = (0.0, None, {})     # (when, run id, {gazebo, rviz})
-
-    def _status_data(self):
-        # The page has several independent polls. One Docker probe per second
-        # is enough for display; control leases and safety remain live in ROS.
-        with self._status_cache_lock:
-            now = time.monotonic()
-            stamp, data = self._status_cache
-            current = runs.current()
-            try:
-                signature = (current, os.stat(os.path.join(current, 'run.json')).st_mtime_ns)
-            except (OSError, TypeError):
-                signature = (current, None)
-            if data is None or signature != self._status_signature or now - stamp >= 1.0:
-                data = cli.status_data(deps=False)
-                self._status_cache = (now, data)
-                self._status_signature = signature
-            return data
+        self._health_lock = threading.Lock()
+        self._health = (0.0, None, None)
 
     # ---- log ------------------------------------------------------------
     def log(self, line):
@@ -278,32 +273,23 @@ class Launcher:
         shown = [os.path.relpath(a, paths.REPO_ROOT) if a.startswith(paths.REPO_ROOT) else a
                  for a in argv[1:]]
         self.log('$ ./arc ' + ' '.join(shown))
-        job = Job(kind, argv, self.log)
-        job.after_done = after is None
+        job = Job(kind, argv, self.log, after)
         self.job = job
-        if after:
-            job.after_thread = threading.Thread(target=self._after, args=(job, after), daemon=True)
-            job.after_thread.start()
         return job
 
-    def _after(self, job, callback):
-        job.thread.join()
-        while job.rc is None:
-            time.sleep(0.05)
-        try:
-            callback(job)
-        finally:
-            with self._status_cache_lock:
-                self._status_cache = (0.0, None)
-            job.after_done = True
-
-    def start(self, file, view='visual', source_mode='stable', controls_checkout='', demo=False, verify=False, autonomy_profile='practice'):
+    def start(self, file, view='visual', source_mode='stable', controls_checkout='', demo=False,
+              verify=False, control_mode=None, autonomy_profile='practice'):
         known = {s['file']: s for s in list_scenarios()}
         if file not in known:
             raise ActionError(f'unknown scenario {file!r}')
         if not known[file]['runnable']:
             raise ActionError(f'{file} cannot run yet: ' + '; '.join(known[file]['problems']))
-        run = self._status_data()['run']
+        if control_mode:
+            try:
+                cli._load_scenario(os.path.join(paths.SCENARIOS_DIR, file), control_mode)
+            except cli.Abort as error:
+                raise ActionError(str(error))
+        run = cli.status_data(deps=False, probe=False)['run']
         if run and run['state'] in ('starting', 'ready'):
             raise ActionError(f'a simulation is already running ({run["id"]}); stop it first')
         if view not in ('visual', 'headless'):
@@ -315,8 +301,11 @@ class Launcher:
         if autonomy_profile not in ('practice', 'validation'):
             raise ActionError('Unknown autonomy profile')
         argv = [ARC, 'up', os.path.join(paths.SCENARIOS_DIR, file), '--detach', '--source-mode', source_mode]
+        if control_mode:
+            argv += ['--control-mode', control_mode]
         if file == 'jetson_autonomy.yaml':
-            argv += ['--autonomy-profile', 'validation' if verify else autonomy_profile]
+            argv += ['--autonomy-profile',
+                     'validation' if verify or control_mode == 'full' else autonomy_profile]
         if source_mode == 'local':
             if not isinstance(controls_checkout, str) or not os.path.isabs(os.path.expanduser(controls_checkout)):
                 raise ActionError('Choose an absolute Controls checkout path')
@@ -339,7 +328,7 @@ class Launcher:
                 self.metrics = metrics.RunMetrics()
             if job.rc == 0:
                 state = runs.read(now) or {}
-                loaded, backend = cli._load_scenario(state['scenario'])
+                loaded, backend = cli._load_scenario(state['scenario'], state.get('control_mode'))
                 if state.get('state') == 'ready' and not backend.sentry(loaded)['stack']['nav']:
                     self.want_controller.set()
             elif job.error is None:
@@ -370,7 +359,7 @@ class Launcher:
         Metrics restarts this page's counters. Never a Gazebo world reset."""
         if what == 'metrics':
             self.metrics.reset()
-            run = self._status_data()['run']
+            run = cli.status_data(deps=False, probe=False)['run']
             if run:
                 runsummary.add_bookmark(run['dir'], 'metrics reset')
             self.log('Metrics reset: aim figures count from now.')
@@ -379,7 +368,7 @@ class Launcher:
             raise ActionError(f'unknown reset {what!r}')
         if self._busy():
             raise ActionError(f'{self.job.kind} is still running; wait for it to finish')
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if not run or run['state'] != 'ready':
             raise ActionError('nothing to reset: no simulation is ready')
         if what != 'scenario':
@@ -450,7 +439,7 @@ class Launcher:
         self._run_job('stop', [ARC, 'down'])
 
     def check(self):
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if not run or run['state'] != 'ready':
             raise ActionError('start a simulation first; checks run against the running world')
         self._run_job('check', [ARC, 'check', '--live-only', run['scenario']])
@@ -460,7 +449,11 @@ class Launcher:
         if which not in ('gazebo', 'rviz'):
             raise ActionError(f'unknown view {which!r}')
         result = self._quick(['view', which])
-        self._views = (0.0, None, {})
+        run = cli.status_data(deps=False, probe=False)['run']
+        if run:
+            views = dict(self._views[2]) if self._views[1] == run['id'] else {}
+            views[which] = True
+            self._views = (time.monotonic(), run['id'], views)
         return result
 
     # ---- live view and game state ------------------------------------------
@@ -469,7 +462,7 @@ class Launcher:
         import urllib.error
         import urllib.request
         from .backends import gazebo
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if not run or run['state'] != 'ready':
             return None, 'no simulation is running'
         bridge = (runs.read(run['dir']) or {}).get('bridge') or {}
@@ -526,22 +519,55 @@ class Launcher:
         return result[1]
 
     def _match_run(self, need_active=True):
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if need_active and (not run or run['state'] not in ('starting', 'ready')):
             raise ActionError('start a simulation first: the game state belongs to a run')
         return run
 
     def match_status(self):
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         loaded = None
         if run and run.get('scenario') and os.path.isfile(run['scenario']):
-            loaded = scenario_mod.load(run['scenario'])
+            loaded = scenario_mod.load(run['scenario'], run.get('control_mode'))
         active = bool(run and run['state'] in ('starting', 'ready'))
-        return dict(match.status(run['dir'] if active else None, loaded if active else None),
+        data = dict(match.status(run['dir'] if active else None, loaded if active else None),
                     active=active)
+        if active and run.get('control_mode') == 'full':
+            result, reason = self._bridge('/referee')
+            received = json.loads(result[1]) if result and result[0] == 200 else {}
+            game, robot = received.get('game') or {}, received.get('robot') or {}
+            data.update(referee_ros=True, placeholder=False,
+                active=bool(received.get('available')), state={0: 'idle', 4: 'running', 5: 'ended'}.get(
+                    game.get('game_progress'), 'unavailable'), remaining_s=game.get('stage_remain_time'),
+                elapsed_s=0, events=[],
+                note=('HP, heat and phase use Controls ROS messages; ammo is an ArcSim adapter. '
+                      'The behavior node, never the dashboard, selects goals.' if received.get('available') else
+                      reason or received.get('reason', 'Referee source unavailable')))
+            # One production RobotStatus represents our Sentry, never its opponent.
+            data['robots'] = [r for r in data['robots'] if r['type'] == 'sentry'][:1]
+            for entry in data['robots']:
+                entry['team'] = ('blue' if robot['team_color'] else 'red') if robot else 'unknown'
+                for field, key in (('hp', 'current_hp'), ('heat', 'shooter_heat')):
+                    entry[field] = {'value': robot.get(key), 'source': 'ROS test input'}
+                entry['ammo'] = {'value': received.get('ammo'), 'source': 'sim adapter'}
+                entry['alive'] = {'value': robot.get('current_hp', 0) > 0, 'source': 'HP test value'}
+            data['behavior'] = received.get('behavior')
+        return data
 
     def match_action(self, body):
         run = self._match_run()
+        current = self.match_status()
+        if current.get('referee_ros'):
+            if body.get('action') == 'set' and body.get('robot') not in [r['id'] for r in current['robots']]:
+                raise ActionError('Referee input supports only this Sentry')
+            result, reason = self._bridge('/referee', body=body)
+            if result is None:
+                raise ActionError(reason)
+            reply = json.loads(result[1])
+            if result[0] != 200:
+                raise ActionError(reply.get('error', 'Referee command rejected'))
+            runsummary.add_bookmark(run['dir'], f'referee test input submitted: {body}')
+            return self.match_status()
         try:
             if body.get('action') == 'set':
                 match.set_value(run['dir'], str(body.get('robot')), str(body.get('field')),
@@ -558,10 +584,10 @@ class Launcher:
     def parity_data(self):
         """The current run's saved parity report, else the static matrix for its scenario."""
         from . import parity
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         loaded = None
         if run and run.get('scenario') and os.path.isfile(run['scenario']):
-            loaded = scenario_mod.load(run['scenario'])
+            loaded = scenario_mod.load(run['scenario'], run.get('control_mode'))
             try:
                 with open(os.path.join(run['dir'], 'parity.json'), encoding='utf-8') as handle:
                     return dict(json.load(handle), saved=True)
@@ -570,17 +596,17 @@ class Launcher:
         return dict(parity.report(loaded, {}, None, run['id'] if run else None), saved=False)
 
     def run_parity(self, drive):
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if not run or run['state'] != 'ready':
             raise ActionError('start a simulation first: parity checks run against the live world')
         self._run_job('parity', [ARC, 'parity'] + (['--drive'] if drive else []))
 
     def metrics_data(self):
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         return {'run': run['id'] if run else None,
                 'metrics': self.metrics.read(run['dir']) if run else {}}
 
-    def keys(self, file=None):
+    def keys(self, file=None, control_mode=None):
         """The controller's key help for a scenario file, or the active run's."""
         path = None
         if file:
@@ -588,11 +614,17 @@ class Launcher:
                 raise ActionError(f'unknown scenario {file!r}')
             path = os.path.join(paths.SCENARIOS_DIR, file)
         else:
-            run = self._status_data()['run']
+            run = cli.status_data(deps=False, probe=False)['run']
             path = run['scenario'] if run else None
+            control_mode = run.get('control_mode') if run else None
         if not path:
             return ''
-        loaded = scenario_mod.load(path)
+        try:
+            loaded = scenario_mod.load(path, control_mode)
+        except scenario_mod.ScenarioError as error:
+            raise ActionError(str(error))
+        if get_backend(loaded['backend']).sentry(loaded)['stack']['nav']:
+            return 'Select a goal on the tactical map in Practice controls.'
         return get_backend(loaded['backend']).controller_help(loaded)
 
     # ---- status ---------------------------------------------------------
@@ -615,20 +647,40 @@ class Launcher:
         self._views = (time.monotonic(), run['id'], views)
         return views
 
+    def _refresh_health(self, run):
+        # One bounded background probe, never Docker on a camera/control HTTP request.
+        try:
+            data = cli.status_data(deps=False)
+            current = data['run']
+            if current and current['id'] == run['id']:
+                if current['container_running'] and current['view'] != 'headless':
+                    self._open_views(current, get_backend(current['backend']))
+                self._health = (time.monotonic(), run['id'], current['container_running'])
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            self._health = (time.monotonic(), run['id'], None)
+        finally:
+            self._health_lock.release()
+
     def status(self):
-        # Keep completion, error and run ownership coherent within one reply.
-        job_summary = self.job.summary() if self.job else None
-        last_start = (job_summary if self.last_start is self.job else
-                      self.last_start.summary() if self.last_start else None)
-        data = self._status_data()
+        # Snapshot completion before reading the run. A reset may finish during
+        # this request; don't pair its completed job with the previous run.
+        job = self.job
+        job_summary = job.summary() if job else None
+        data = cli.status_data(deps=False, probe=False)
         run = data['run']
         active = run is not None and run['state'] in ('starting', 'ready')
-        start_failed = bool(last_start and not last_start['running']
-                            and last_start['rc'] not in (0, None))
+        if active:
+            stamp, run_id, alive = self._health
+            if run_id == run['id'] and time.monotonic() - stamp < 10:
+                run['container_running'] = alive
+            if (run_id != run['id'] or time.monotonic() - stamp >= 3) and self._health_lock.acquire(blocking=False):
+                threading.Thread(target=self._refresh_health, args=(run,), daemon=True).start()
+        start_failed = (self.last_start is not None and not self.last_start.running()
+                        and self.last_start.rc not in (0, None))
         loaded = None
         if run and run.get('scenario') and os.path.isfile(run['scenario']):
             try:
-                loaded = scenario_mod.load(run['scenario'])
+                loaded = scenario_mod.load(run['scenario'], run.get('control_mode'))
             except scenario_mod.ScenarioError:
                 loaded = None
         backend = get_backend(loaded['backend']) if loaded else None
@@ -671,8 +723,8 @@ class Launcher:
             elif not views['available']:
                 views['reason'] = ('this run was started without a desktop display; '
                                    'start it from your desktop session to open windows')
-            elif run['container_running']:
-                views.update(self._open_views(run, backend))
+            elif self._views[1] == run['id']:
+                views.update(self._views[2])
         summary = backend.summary(loaded) if loaded else None
         raw = runs.read(run['dir']) if run else {}
         return {
@@ -727,7 +779,7 @@ class Launcher:
         while not self.shutting_down:
             if self.want_controller.is_set():
                 self.want_controller.clear()
-                run = self._status_data()['run']
+                run = cli.status_data(deps=False, probe=False)['run']
                 if run and run['state'] == 'ready' and self.interactive:
                     self._run_controller()
                     if self.shutting_down:
@@ -741,7 +793,7 @@ class Launcher:
                     if not sys.stdin.readline():      # end of input
                         self.interactive = False
                         continue
-                    run = self._status_data()['run']
+                    run = cli.status_data(deps=False, probe=False)['run']
                     if run and run['state'] == 'ready':
                         self.want_controller.set()
                     else:
@@ -760,7 +812,7 @@ class Launcher:
             if self.job.kind in ('start', 'reset'):
                 _say('Interrupting the start in progress ...')
             self.job.interrupt()
-        run = self._status_data()['run']
+        run = cli.status_data(deps=False, probe=False)['run']
         if run and run['id'] in self.owned_runs and run['state'] != 'stopped':
             _say(f'Stopping the simulation this launcher started ({run["id"]}) ...')
             subprocess.run([ARC, 'down'], stdin=subprocess.DEVNULL)
@@ -823,7 +875,7 @@ def make_handler(launcher, port_ref):
                 return self._send(200, launcher.metrics_data())
             if path == '/api/keys':
                 try:
-                    text = launcher.keys(query.get('scenario', [None])[0])
+                    text = launcher.keys(query.get('scenario', [None])[0], query.get('control_mode', [None])[0])
                 except ActionError as error:
                     return self._send(409, {'error': str(error)})
                 return self._send(200, {'keys': text})
@@ -873,7 +925,7 @@ def make_handler(launcher, port_ref):
                     launcher.start(str(body.get('scenario', '')), str(body.get('view', 'visual')),
                                    str(body.get('source_mode', 'stable')), body.get('controls_checkout', ''),
                                    body.get('demo') is True, body.get('verify') is True,
-                                   str(body.get('autonomy_profile', 'practice')))
+                                   body.get('control_mode'), str(body.get('autonomy_profile', 'practice')))
                 elif path == '/api/stop':
                     launcher.stop()
                 elif path == '/api/check':

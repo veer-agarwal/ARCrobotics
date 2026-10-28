@@ -6,6 +6,33 @@ import os
 import sys
 import unittest
 
+
+class CameraDecoding(unittest.TestCase):
+    def test_discarded_pov_frames_are_not_deserialized(self):
+        import ast
+        import threading
+        import types
+        from unittest.mock import Mock, patch
+        path = os.path.join(paths.SIMULATION_DIR, 'arc_dashboard', 'dashboard_bridge.py')
+        with open(path) as handle:
+            tree = ast.parse(handle.read())
+        method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'on_image_raw')
+        clock = Mock()
+        namespace = {'time': clock}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), path, 'exec'), namespace)
+        decode = Mock(return_value='decoded')
+        bridge = types.SimpleNamespace(lock=threading.Lock(), state=types.SimpleNamespace(camera_frames=0),
+                                       camera_requested_until=999,
+                                       camera_period=.125, _last_encode=0, on_image=Mock())
+        with patch.dict(sys.modules, {'rclpy.serialization': types.SimpleNamespace(deserialize_message=decode),
+                                    'sensor_msgs.msg': types.SimpleNamespace(Image=object)}):
+            for now in (1.0, 1.03, 1.06, 1.09, 1.13):
+                clock.monotonic.return_value = now
+                namespace['on_image_raw'](bridge, b'image')
+        self.assertEqual(bridge.state.camera_frames, 5)
+        self.assertEqual(decode.call_count, 2)
+        self.assertEqual(bridge.on_image.call_count, 2)
+
 from arc_sim import paths
 
 sys.path.insert(0, os.path.join(paths.SIMULATION_DIR, 'arc_dashboard'))
@@ -229,6 +256,79 @@ class BrowserControlRegression(unittest.TestCase):
             node.autonomy = True
             with self.assertRaises(ValueError):
                 handle(node, '/control', dict(owner='browser', x=1))
+
+
+class RefereeInputs(unittest.TestCase):
+    def test_autonomy_dashboard_never_writes_placeholder_match_state(self):
+        import json
+        from unittest.mock import Mock, patch
+        from arc_sim import launcher
+        ui = launcher.Launcher.__new__(launcher.Launcher)
+        ui._match_run = Mock(return_value={'dir': '/unused'})
+        ui.match_status = Mock(return_value={'referee_ros': True, 'robots': [{'id': 'red_sentry'}]})
+        ui._bridge = Mock(return_value=((200, json.dumps({'ok': True}).encode(), 'application/json'), None))
+        with patch.object(launcher.match, 'set_value') as placeholder, patch.object(launcher.runsummary, 'add_bookmark'):
+            ui.match_action({'action': 'set', 'robot': 'red_sentry', 'field': 'hp', 'value': '20'})
+            placeholder.assert_not_called()
+            self.assertEqual(ui._bridge.call_args.args, ('/referee',))
+            with self.assertRaises(launcher.ActionError):
+                ui.match_action({'action': 'set', 'robot': 'opponent', 'field': 'hp', 'value': '20'})
+            ui._bridge.return_value = ((409, b'{"error":"source stale"}', 'application/json'), None)
+            with self.assertRaisesRegex(launcher.ActionError, 'source stale'):
+                ui.match_action({'action': 'start'})
+
+    def test_commands_use_production_source_without_optimistic_state(self):
+        import ast
+        import threading
+        import time
+        import types
+        from pathlib import Path
+        source = Path(paths.SIMULATION_DIR) / 'arc_dashboard/dashboard_bridge.py'
+        tree = ast.parse(source.read_text())
+        methods = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                   and n.name in ('on_referee', 'referee_status', 'referee_action')]
+        namespace = {'time': time}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), 'exec'), namespace)
+        ns = types.SimpleNamespace
+        sent_game, sent_robot = [], []
+        sources = [ns(node_name='fake_referee', node_namespace='/')]
+        node = ns(lock=threading.Lock(), autonomy=True, clock_wall=time.monotonic(),
+                  referee_messages={}, referee_pending=None, referee_ammo=0, behavior=None,
+                  get_publishers_info_by_topic=lambda topic: sources,
+                  referee_game_pub=ns(publish=sent_game.append),
+                  referee_robot_pub=ns(publish=sent_robot.append))
+        for name in ('on_referee', 'referee_status', 'referee_action'):
+            setattr(node, name, types.MethodType(namespace[name], node))
+        self.assertFalse(node.referee_status()['available'])
+        node.on_referee('/game_status', ns(game_progress=0, stage_remain_time=120))
+        node.on_referee('/robot_status', ns(robot_id=7, current_hp=400, shooter_heat=20,
+                                           team_color=False, is_attacked=False))
+        self.assertTrue(node.referee_status()['available'])
+        node.referee_action({'action': 'set', 'field': 'hp', 'value': '10'})
+        self.assertEqual(node.referee_status()['robot']['current_hp'], 400)
+        self.assertEqual(sent_robot[-1].current_hp, 10)
+        self.assertEqual(sent_robot[-1].shooter_heat, 20)
+        with self.assertRaises(ValueError):
+            node.referee_action({'action': 'set', 'field': 'heat', 'value': '50'})
+        node.on_referee('/robot_status', sent_robot[-1])
+        self.assertEqual(node.referee_status()['robot']['current_hp'], 10)
+        for field, value in [('unknown', '1'), ('heat', '-1'), ('hp', '65536'), ('hp', True), ('hp', '2.5')]:
+            with self.assertRaises(ValueError):
+                node.referee_action({'action': 'set', 'field': field, 'value': value})
+        node.referee_action({'action': 'start'})
+        self.assertEqual(sent_game[-1].game_progress, 4)
+        self.assertEqual(sent_game[-1].stage_remain_time, 120)
+        node.on_referee('/game_status', sent_game[-1])
+        node.referee_action({'action': 'end'})
+        self.assertEqual(sent_game[-1].game_progress, 5)
+        node.on_referee('/game_status', sent_game[-1])
+        sources.append(sources[0])
+        self.assertFalse(node.referee_status()['available'])
+        with self.assertRaises(ValueError):
+            node.referee_action({'action': 'reset'})
+        sources.pop()
+        node.clock_wall -= 2
+        self.assertFalse(node.referee_status()['available'])
 
 
 if __name__ == '__main__':

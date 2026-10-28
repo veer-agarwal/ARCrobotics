@@ -109,9 +109,9 @@ def cmd_bootstrap(args):
 
 # ---------------------------------------------------------------- up / down
 
-def _load_scenario(path):
+def _load_scenario(path, control_mode=None):
     try:
-        loaded = scenario_mod.load(path)
+        loaded = scenario_mod.load(path, control_mode)
     except scenario_mod.ScenarioError as error:
         raise Abort(f'Invalid scenario {error.path}:\n  ' + '\n  '.join(error.problems))
     backend = get_backend(loaded['backend'])
@@ -237,7 +237,14 @@ def _stop(backend, run_dir, process=None, dry_run=False):
     # If Docker cannot be asked, try the stop anyway: stopping a container that
     # is not there fails harmlessly.
     if _running(backend, strict=False) is not False:
-        subprocess.run(argv, capture_output=True)
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise Abort('Docker stop timed out; simulator shutdown is not confirmed')
+        if _running(backend, strict=False) is not False:
+            detail = (result.stderr or result.stdout).strip()
+            raise Abort('Simulator shutdown is not confirmed; run remains active' +
+                        (f': {detail}' if detail else ''))
     state = runs.read(run_dir) or {}
     pgid = state.get('pgid')
     if process is not None and process.poll() is None:
@@ -289,7 +296,7 @@ def _start_bridge(backend, run_dir, loaded=None):
         ok, text = False, 'did not answer within 40 s'
     runs.write(run_dir, bridge={'port': backend.BRIDGE_PORT, 'ok': ok,
                                 'error': None if ok else text[-500:]})
-    say('  dashboard    ok (live telemetry; camera follows runtime profile)' if ok else
+    say('  dashboard    ok (live map and camera)' if ok else
         f'  WARNING: the dashboard bridge did not start, so the dashboard has no live map: {text}')
 
 
@@ -376,7 +383,9 @@ def _build_selected_sources(backend, loaded, args, snapshot):
 
 def start(loaded, backend, args):
     """Start the world and wait for the gates. Returns (run_dir, process)."""
-    loaded["autonomy_profile"] = getattr(args, "autonomy_profile", "validation")
+    loaded['autonomy_profile'] = getattr(args, 'autonomy_profile', 'validation')
+    if loaded.get('control_mode') == 'full':
+        loaded['autonomy_profile'] = 'validation'
     if loaded['autonomy_profile'] == 'practice' and not backend.sentry(loaded)['stack']['nav']:
         raise Abort('Autonomy Practice requires a navigation scenario')
     if loaded['autonomy_profile'] == 'practice' and backend.sentry(loaded)['stack']['nav']:
@@ -446,7 +455,7 @@ def start(loaded, backend, args):
     # pseudo-terminal, in arc's session, in its own process group.
     process = docker.spawn_background(argv, log_path)
     runs.write(run_dir, state='starting', started_at=time.time(), backend=loaded['backend'],
-               scenario=loaded['path'], container=backend.CONTAINER, pid=process.pid,
+               scenario=loaded['path'], control_mode=loaded.get('control_mode'), container=backend.CONTAINER, pid=process.pid,
                pgid=os.getpgid(process.pid), argv=[str(a) for a in argv],
                gpu_file=gpu_file, display_granted=granted, view=view, foxglove=foxglove,
                autonomy_profile=loaded['autonomy_profile'],
@@ -501,7 +510,7 @@ def _interrupt_on_signals():
 
 
 def cmd_up(args):
-    loaded, backend = _load_scenario(args.scenario)
+    loaded, backend = _load_scenario(args.scenario, getattr(args, 'control_mode', None))
     if getattr(args, 'verify_controls', False):
         if args.source_mode != 'local' or not backend.sentry(loaded)['stack']['nav']:
             raise Abort('Controls verification requires Local Development and an autonomy scenario')
@@ -531,7 +540,7 @@ def cmd_up(args):
                 raise Abort('Controls source mount does not match selected read-only checkout')
             shell = ('python3 /arc/simulation/arc_checks/check_autonomy.py --output-dir ' +
                      shlex.quote('/runs/' + os.path.basename(run_dir) + '/navigation') +
-                     ' --controls-sha ' + source['adapter_sha256'])
+                     ' --profile validation --controls-sha ' + source['adapter_sha256'])
             if source['max_linear_speed'] is not None:
                 shell += ' --max-linear-speed ' + str(source['max_linear_speed'])
             with open(os.path.join(run_dir, 'local-controls-verification.log'), 'w') as log:
@@ -587,7 +596,7 @@ def _current_run_scenario():
 def cmd_view(args):
     """Open the Gazebo GUI or RViz on the running world, also a headless one."""
     run_dir, state = _current_run_scenario()
-    loaded, backend = _load_scenario(state['scenario'])
+    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
     log = f'{backend.RUNS_MOUNT}/{os.path.basename(run_dir)}/{args.which}_window.log'
     argv = backend.exec_command(['docker'] if args.dry_run else docker.command(),
                                 backend.view_shell(loaded, args.which, log))
@@ -622,7 +631,7 @@ def _ready_run():
     run_dir, state = _current_run_scenario()
     if state.get('state') != 'ready':
         raise Abort(f'The run {os.path.basename(run_dir)} is {state.get("state")}, not ready yet.')
-    loaded, backend = _load_scenario(state['scenario'])
+    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
     return run_dir, state, loaded, backend
 
 
@@ -642,7 +651,7 @@ def cmd_reset(args):
     simulation time and desyncs the aim stack)."""
     if args.what == 'scenario':
         run_dir, state = _current_run_scenario()
-        loaded, backend = _load_scenario(state['scenario'])
+        loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
         say(f'Reset scenario: stopping {os.path.basename(run_dir)}, then starting '
             f'{loaded["name"]} again in a fresh world.')
         if not args.dry_run:
@@ -795,7 +804,7 @@ def cmd_parity(args):
             say('No simulation is ready: static parity only (start one for the live checks).\n')
         say(parity.render_text(parity.report(None, {})))
         return 0
-    loaded, backend = _load_scenario(state['scenario'])
+    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
     if not args.dry_run and not docker.ensure_access(say):
         return 1
     if args.drive:
@@ -840,6 +849,10 @@ def cmd_match(args):
     """The dashboard's game-state panel from the CLI. A placeholder: see arc_sim/match.py."""
     from . import match
     run_dir, state = _current_run_scenario()
+    loaded = scenario_mod.load(state['scenario'], state.get('control_mode'))
+    if any(r['stack']['nav'] for r in loaded['robots']):
+        raise Abort('Use the dashboard Match controls for production ROS referee test inputs; '
+                    './arc match only edits the manual placeholder.')
     try:
         if args.action == 'set':
             if len(args.values) != 3:
@@ -869,7 +882,7 @@ def cmd_match(args):
 def cmd_control(args):
     """The scenario's controller, attached to the run that is already up."""
     run_dir, state = _current_run_scenario()
-    loaded, backend = _load_scenario(state['scenario'])
+    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
     if backend.sentry(loaded)['stack']['nav']:
         raise Abort('Nav2 owns driving in autonomy mode. Use an RViz Nav2 goal; stop with ./arc down.')
     if args.dry_run:
@@ -931,10 +944,11 @@ def cmd_down(args):
     return 0
 
 
-def status_data(deps=True):
+def status_data(deps=True, probe=True):
     """Dependencies and the current run, as data. `./arc status --json` prints
-    it; the launcher page polls it. Never asks for a password: with sudo it
-    uses a cached login only, else container_running is None."""
+    it. probe=False reads lifecycle files only for dashboard hot paths.
+    Never asks for a password: with sudo it uses a cached login only,
+    else container_running is None."""
     out = {'deps': [], 'run': None}
     if deps:
         for name, entry in repos.pins().items():
@@ -946,12 +960,12 @@ def status_data(deps=True):
     state = runs.read(run_dir) if run_dir else None
     if state:
         alive = None
-        if not docker.needs_sudo() or docker._sudo_cached():
+        if probe and (not docker.needs_sudo() or docker._sudo_cached()):
             alive = _running(get_backend(state['backend']), strict=False)
         out['run'] = {
             'id': os.path.basename(run_dir), 'dir': run_dir, 'state': state.get('state'),
             'scenario': state.get('scenario'), 'backend': state.get('backend'),
-            'controls_source': state.get('controls_source'),
+            'controls_source': state.get('controls_source'), 'control_mode': state.get('control_mode'),
             'autonomy_profile': state.get('autonomy_profile', 'validation'),
             'events': state.get('events', {}), 'debug_gui': bool(state.get('debug_gui')),
             'view': state.get('view') or ('gui' if state.get('debug_gui') else 'visual'),
@@ -1170,15 +1184,10 @@ def _check_hardware(args):
               stdout=log, stderr=subprocess.STDOUT, timeout=600))
         if not phase('start', launch):
             return 1
-        # A new ros2 process needs seconds to discover the nodes it queries
-        # (DDS participant discovery): wait for them, up to 20 s, before asking.
         diagnostics = (
             'set -e; '
             'test -L /tmp/arc_typec && test -c /tmp/arc_typec; '
             'test -L /tmp/arc_mcu_radar && test -c /tmp/arc_mcu_radar; '
-            'for i in $(seq 40); do nodes=$(ros2 node list); '
-            'grep -qx /typec_gimbal_emulator <<<"$nodes" && grep -qx /stm32_serial_bridge_node <<<"$nodes" '
-            '&& break; sleep 0.5; done; '
             'transport=$(ros2 param get /typec_gimbal_emulator transport); '
             'echo "$transport"; [[ "${transport##* }" == serial ]]; '
             'for binary in stm32_serial_bridge armor_tracker_node armor_processor_node aim_solver_node; '
@@ -1240,7 +1249,8 @@ def _check_autonomy(args):
     """One authenticated build/start/acceptance/stop operation for the autonomy scenario."""
     import json
     import tempfile
-    loaded, backend = _load_scenario(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
+    loaded, backend = _load_scenario(
+        os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'), 'full')
     _check_deps(backend)
     if not args.dry_run and not docker.ensure_access(say):
         return 1
@@ -1250,7 +1260,7 @@ def _check_autonomy(args):
     check = backend.exec_command(['docker'] if args.dry_run else docker.command(),
         'set -e; ros2 node list; ros2 topic list; '
         'pgrep -af "[/](ultraviolet_odin1_nav|nav2_[^/]+)/"; '
-        'python3 /arc/simulation/arc_checks/check_autonomy.py')
+        'python3 /arc/simulation/arc_checks/check_autonomy.py --behavior')
     args.view, args.no_bridge = 'headless', False
     if args.dry_run:
         for command in commands:
@@ -1350,7 +1360,7 @@ def cmd_scenario(args):
     ok = True
     for path in args.files:
         try:
-            loaded = scenario_mod.load(path)
+            loaded = scenario_mod.load(path, control_mode)
             say(scenario_mod.describe(loaded))
             problems = get_backend(loaded['backend']).capability_errors(loaded)
             for p in problems:
@@ -1446,6 +1456,7 @@ def main(argv=None):
     p.add_argument('--no-bridge', action='store_true',
                    help='do not start the dashboard bridge (benchmarks; the live map needs it)')
     p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--control-mode', choices=['manual', 'nav', 'aim', 'full', 'configured'])
     p.add_argument('--source-mode', choices=['stable', 'local'])
     p.add_argument('--controls-checkout', default='')
     p.add_argument('--dev-max-linear-speed', type=float)

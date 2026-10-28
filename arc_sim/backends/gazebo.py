@@ -220,6 +220,8 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     if robot['stack']['nav']:
         args.append('autonomy:=true')
         args.append('autonomy_profile:=' + scenario.get('autonomy_profile', 'validation'))
+    if scenario.get('control_mode') == 'full':
+        args += ['behavior:=true', 'aim_gimbal:=true']
     if robot.get('shooter'):
         args.append('shooter:=true')
     args.append(f'record:={_bool(scenario["metrics"]["bag"])}')
@@ -435,7 +437,7 @@ def required_topics(scenario):
     names = ['/clock', '/robot/odometry', '/joint_states', '/tf']
     if robot['stack']['nav']:
         names += ['/odin1/odometry_highfreq', '/map', '/odin1/cloud_obstacles_host_time']
-        if scenario.get('autonomy_profile') != 'practice':
+        if scenario.get('control_mode') == 'full' or scenario.get('autonomy_profile') != 'practice':
             names += ['/mission/state']
     if robot['sensors']['odin1_lidar']:
         names += ['/odin1/cloud_raw', '/odin1/imu']
@@ -452,16 +454,6 @@ def _echo_once(topic, timeout, msg_type=None):
             + (f' {msg_type}' if msg_type else '') + ' >/dev/null')
 
 
-def _echo_retry(topic, timeout, msg_type=None, attempts=2):
-    """_echo_once, repeated by a new process if one waits in vain.
-
-    Seen once on WSL2: the world ran, but a docker exec'd `ros2 topic echo`
-    received no /clock for its whole wait. A new process discovers afresh.
-    """
-    return (f'for attempt in $(seq {attempts}); do {_echo_once(topic, timeout, msg_type)} && exit 0; '
-            f'echo "no {topic} within {timeout} s (attempt $attempt of {attempts})"; done; exit 1')
-
-
 def gates(scenario):
     """Readiness gates, in order: (name, shell command run in the container, timeout s).
 
@@ -471,7 +463,7 @@ def gates(scenario):
     robot = sentry(scenario)
     topics = ' '.join(shlex.quote(t) for t in required_topics(scenario))
     out = [
-        ('clock', _echo_retry('/clock', 150, 'rosgraph_msgs/msg/Clock'), 330),
+        ('clock', _echo_once('/clock', 120, 'rosgraph_msgs/msg/Clock'), 150),
         ('topics', 'for i in $(seq 90); do list=$(ros2 topic list); '
                    f'ok=1; for t in {topics}; do grep -qx "$t" <<<"$list" || ok=0; done; '
                    '[[ $ok == 1 ]] && exit 0; sleep 1; done; '
@@ -488,24 +480,22 @@ def gates(scenario):
                              'sensor_msgs/msg/PointCloud2 >/dev/null', 45))
     if robot['stack']['nav']:
         out += [('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100),
-                ('Nav2 active', 'for i in $(seq 60); do ros2 lifecycle get /controller_server 2>/dev/null | grep -Fq "active [3]" && exit 0; sleep 1; done; exit 1', 90)]
+                # A lost service response can leave ros2 lifecycle waiting forever.
+                # Bound each attempt so discovery / transport failures can retry.
+                ('Nav2 active', 'for i in $(seq 12); do timeout -k 1 5 ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', 90)]
     if combined(scenario):
         visibility = scenario['run']['target_visibility']
         out.append(('plates', ' && '.join(_echo_once(t, 30, 'nav_msgs/msg/Odometry')
                                           for t in PLATE_TOPICS), 60))
         # The pipeline's first output proves it runs end to end. An opponent that
         # hides takes longer to appear; one that is never visible produces none.
-        # Every echo names its type: without one, `ros2 topic echo` exits at once
-        # when its new process has not discovered the publisher yet.
         if visibility != 'never':
             wait = 45 if visibility == 'always' else 120
-            out += [('detections', _echo_once('/detector/armors', wait,
-                                              'cv_auto_aim_interfaces/msg/Armors'), wait + 15),
+            out += [('detections', _echo_once('/detector/armors', wait), wait + 15),
                     ('aim_solution',
                      f'timeout {wait} ros2 topic echo --once --filter "m.has_solution" '
                      '/aim_solution cv_auto_aim_interfaces/msg/AimSolution >/dev/null', wait + 15)]
-        out.append(('gimbal', _echo_once('/gimbal/attitude', 30,
-                                         'cv_auto_aim_interfaces/msg/GimbalAttitude'), 45))
+        out.append(('gimbal', _echo_once('/gimbal/attitude', 30), 45))
     return out
 
 

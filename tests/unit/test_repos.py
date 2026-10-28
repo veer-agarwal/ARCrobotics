@@ -144,13 +144,16 @@ class LocalControls(unittest.TestCase):
             subprocess.run(['git', 'init', '-q', directory], check=True)
             subprocess.run(['git', '-C', directory, '-c', 'user.name=Test', '-c',
                             'user.email=test@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty'], check=True)
-            for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager'):
+            for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager', 'ultraviolet_referee_sim'):
                 folder = root / 'ros_ws/src' / name
                 folder.mkdir(parents=True)
                 (folder / 'package.xml').write_text('<package/>')
             adapter = root / 'ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py'
             adapter.parent.mkdir()
             adapter.write_text('speed = .2')
+            deployment = root / 'config/deployments/shanghai_sentry.yaml'
+            deployment.parent.mkdir(parents=True)
+            deployment.write_text('mission: {goals: {}}')
             before = repos.controls_snapshot(root)
             self.assertIsNone(repos.controls_build_plan(before, None))
             self.assertEqual(repos.controls_build_plan(before, before), [])
@@ -158,6 +161,10 @@ class LocalControls(unittest.TestCase):
             after = repos.controls_snapshot(root)
             self.assertNotEqual(before['adapter_sha256'], after['adapter_sha256'])
             self.assertEqual(repos.controls_build_plan(after, before), ['ultraviolet_odin1_nav'])
+            deployment.write_text('mission: {goals: {objective: {x_m: 1}}}')
+            configured = repos.controls_snapshot(root)
+            self.assertNotEqual(after['deployment_sha256'], configured['deployment_sha256'])
+            self.assertEqual(repos.controls_build_plan(configured, after), [])
             message = root / 'ros_ws/src/rm_decision_interfaces/New.msg'
             message.write_text('float64 value')
             changed = repos.controls_snapshot(root)

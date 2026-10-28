@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-10-22. This is the verification summary for the current working tree.
+Updated 2026-10-26. This is the verification summary for the current working tree.
 Saved runs are local, ignored evidence; they are not distributed with a clone.
 
 | Area | Implemented | Verification / limit |
@@ -15,7 +15,7 @@ Saved runs are local, ignored evidence; they are not distributed with a clone.
 | Click navigation | Practice-control toggle and numeric goals → existing production goal interface | JavaScript coordinate/bounds/error checks pass. Live map-click-to-motion verification remains pending. Marker means requested goal, not accepted or arrived. |
 | Local Controls development | Read-only selected checkout, isolated workspace, affected-package rebuilds, source hashes and parameter demonstration | Host/package-selection and launcher checks pass. **Selected-checkout compilation and Gazebo verification pending** using the dashboard's “Verify local autonomy and stop”. |
 | Decision-making | Production mission manager runs | Waits for referee state; no connected autonomous mission-to-goal dispatcher in this demonstration. |
-| AGX Orin | Native ARM64 image/build path, bounded builds, architecture guards and environment evidence | Physical AGX qualification pending. Headless rendering still needs the GPU. |
+| AGX Orin | Native ARM64 image/build path, bounded builds, architecture guards and environment evidence | Operator reports physical AGX startup and autonomy acceptance passing on 2026-10-26. Interactive performance is poor; interval profiling and post-optimization acceptance are pending. |
 
 ## Production, simulated and idealized
 

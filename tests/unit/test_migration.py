@@ -64,6 +64,28 @@ class LaunchArguments(unittest.TestCase):
 
 
 class Spawns(unittest.TestCase):
+    def test_wheel_diagnostic_follows_autonomy_runtime(self):
+        from types import SimpleNamespace
+        with open(SIM_LAUNCH) as handle:
+            tree = ast.parse(handle.read())
+        block = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
+                     and 'wheel_odometry.py' in ast.unparse(n))
+        code = compile(ast.Module(body=[block], type_ignores=[]), SIM_LAUNCH, 'exec')
+        cases = [
+            (False, 'validation', False, True),
+            (True, 'validation', False, True),
+            (True, 'practice', False, False),
+            (True, 'validation', True, False),
+        ]
+        for autonomy, profile, behavior, expected in cases:
+            nodes = []
+            exec(code, dict(autonomy=autonomy,
+                 lc={'autonomy_profile': profile, 'behavior': str(behavior).lower()},
+                 _as_bool=lambda value: value == 'true', actions=nodes, Node=lambda **kw: kw,
+                 WHEEL_ODOM_PARAMS={}, WHEEL_ODOM_TOPICS=[], drive='swerve', ns='', in_ns={},
+                 namespacing=SimpleNamespace(remappings=lambda *args: [])))
+            self.assertEqual(bool(nodes), expected)
+
     def setUp(self):
         self.spawns = scenario.worlds()['arc_2026_3v3']['spawns']
 

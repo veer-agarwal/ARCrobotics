@@ -242,9 +242,9 @@ image dependencies change; choosing Local Development does not rebuild the image
 
 ## Jetson AGX Orin: native ARM64 setup
 
-**Status:** the autonomy demonstration passed on the development host on
-2026-10-21. The ARM64 Docker build path exists, but this checkout has not yet
-passed on a physical AGX. Treat the first AGX run as platform qualification.
+**Status:** the operator reports physical AGX startup and autonomy acceptance
+passing on 2026-10-26. Interactive performance remains poor; see the consolidated
+[performance investigation](docs/BENCHMARK.md#agx-slowdown-investigation).
 Target JetPack 6 / L4T 36 (Ubuntu 22.04 host); other JetPack releases are unverified.
 ROS 2 Humble and Gazebo Harmonic stay inside Docker; do not install host ROS or
 replace JetPack's graphics drivers for this simulator.
@@ -388,5 +388,5 @@ model's documented approximation.
 The real mission manager starts enabled and reports `WAITING_FOR_STATE` without
 referee inputs. It has no production mission-to-Nav2 dispatcher; operator goals
 are intentional. Shooting and referee integration are outside this scenario.
-The ARM64 Docker build path is retained, but actual AGX Orin compilation,
-performance and deployment remain unverified until tested on a Jetson.
+Physical AGX startup and autonomy acceptance have been reported passing.
+Interactive performance and the latest optimizations still require device measurements.

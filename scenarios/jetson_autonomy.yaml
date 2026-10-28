@@ -1,8 +1,8 @@
 schema: arc-scenario/1
 name: jetson_autonomy
-title: Jetson autonomy — production Nav2 / emulated Odin pose
+title: Obstacle Course
 category: practice
-description: Production cloud filters, live OctoMap, Nav2 and MCU adapter. Ideal Odin pose and noise-free LiDAR range baseline; noisy-sensor robustness is unverified. Mission decisions have no goal dispatcher.
+description: Single Sentry in the test arena with a central obstacle. Nav2 uses ideal Odin pose and the noise-free LiDAR baseline; noisy-sensor robustness is unverified.
 backend: gazebo
 world: test_arena
 mode: free

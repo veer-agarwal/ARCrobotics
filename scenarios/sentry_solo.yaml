@@ -3,7 +3,7 @@
 # exactly those in contract/CONTRACT.md, so the existing checks apply unchanged.
 schema: arc-scenario/1
 name: sentry_solo
-title: Sentry solo
+title: Free Practice
 category: practice
 description: "One Sentry in the Red starting zone with its Odin1 LiDAR and IMU; no opponent. Drive it around the arena."
 backend: gazebo

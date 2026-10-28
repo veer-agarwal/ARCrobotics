@@ -440,7 +440,7 @@ def launch_setup(context, *args, **kwargs):
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
-        'raw_sensor_topics', 'autonomy', 'autonomy_profile')}
+        'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'profile_mapping_only', 'behavior')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -687,7 +687,7 @@ def launch_setup(context, *args, **kwargs):
         if lc['autonomy_profile'] not in ('practice', 'validation'):
             raise RuntimeError('autonomy_profile must be practice or validation')
         if practice:
-            # Only clock delivery changes: physics and sensor rates stay intact.
+            # Bound ROS clock transport only. Physics and sensor rates are unchanged.
             for entry in entries:
                 if entry['ros_topic_name'] == '/clock':
                     entry['ros_topic_name'] = '/arc/clock_raw'
@@ -698,7 +698,9 @@ def launch_setup(context, *args, **kwargs):
                 arguments=['messages', '/arc/clock_raw', '100.0', '/clock'],
                 parameters=[{'use_wall_clock': True, 'lazy': False}],
                 on_exit=[EmitEvent(event=Shutdown(reason='Practice clock transport exited'))]))
-        actions.extend(autonomy_actions(profile=lc['autonomy_profile']))
+        actions.extend(autonomy_actions(profile=lc['autonomy_profile'],
+                                        mapping_only=_as_bool(lc['profile_mapping_only']),
+                                        behavior=_as_bool(lc['behavior'])))
     if not flags['bridge_clock']:
         bridge_config = _bridge_config_without_clock(bridge_config)
         actions.append(LogInfo(msg=f'bridge without /clock: {bridge_config}'))
@@ -734,9 +736,9 @@ def launch_setup(context, *args, **kwargs):
                         name='swerve_controller', output='screen',
                         parameters=[swerve_params],
                         remappings=swerve_remaps, **in_ns))
-    # Wheel odometry is a comparison diagnostic; production planar Odin pose
-    # remains the navigation source. Practice has no consumers of these outputs.
-    if not (autonomy and lc['autonomy_profile'] == 'practice'):
+    # Autonomy uses Odin output -> production planar_robot_frame. Wheel odom
+    # is a chassis diagnostic; no autonomy consumer reads its output.
+    if not (autonomy and (lc['autonomy_profile'] == 'practice' or _as_bool(lc['behavior']))):
         actions.append(Node(package='sentry_sim', executable='wheel_odometry.py',
                             name='wheel_odometry', output='screen',
                             parameters=[dict(WHEEL_ODOM_PARAMS, drive=drive, use_sim_time=True)],
@@ -824,7 +826,11 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('autonomy_profile', default_value='validation',
-                              description='practice: bounded clock and no mission manager; validation: full configuration'),
+                              description='practice: bounded clock and lean Nav2; validation: full configuration'),
+        DeclareLaunchArgument('profile_mapping_only', default_value='false',
+                              description='Benchmark isolation only: omit navigation and mission nodes'),
+        DeclareLaunchArgument('behavior', default_value='false',
+                              description='run referee-driven production-review Sentry behavior'),
         DeclareLaunchArgument('autonomy', default_value='false',
                               description='Production Jetson nodes with explicitly emulated Odin pose output'),
         DeclareLaunchArgument('world',

@@ -1,6 +1,7 @@
 """Scenario -> launch translation, Docker argv, gates and checks for the Gazebo backend."""
 import os
 import shlex
+import subprocess
 import tempfile
 import unittest
 
@@ -70,6 +71,14 @@ class Capabilities(unittest.TestCase):
 
 
 class SoloLaunch(unittest.TestCase):
+    def test_behavior_mode_enables_existing_launch_integration(self):
+        selected = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'), 'full')
+        package, launch_file, args = gazebo.launch(selected)
+        self.assertEqual((package, launch_file), ('sentry_sim', 'sim.launch.py'))
+        self.assertIn('autonomy:=true', args)
+        self.assertIn('behavior:=true', args)
+        self.assertIn('aim_gimbal:=true', args)
+
     def test_default_scenario_is_a_plain_red_start(self):
         package, launch_file, args = gazebo.launch(scenario.load(SOLO))
         self.assertEqual((package, launch_file), ('sentry_sim', 'sim.launch.py'))
@@ -425,6 +434,28 @@ class DashboardBridge(unittest.TestCase):
 
 
 class Gates(unittest.TestCase):
+    def test_nav2_gate_recovers_from_lost_response_and_rejects_inactive(self):
+        s = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
+        s['autonomy_profile'] = 'practice'
+        self.assertNotIn('/mission/state', gazebo.required_topics(s))
+        shell = next(command for name, command, _ in gazebo.gates(s) if name == 'Nav2 active')
+        with tempfile.TemporaryDirectory() as directory:
+            fake = os.path.join(directory, 'ros2')
+            marker = os.path.join(directory, 'attempts')
+            with open(fake, 'w') as handle:
+                handle.write('#!/bin/bash\n'
+                             'echo attempt >> "$ATTEMPTS"\n'
+                             'case $(wc -l < "$ATTEMPTS") in\n'
+                             '1) exec sleep 60;;\n'
+                             '2) echo "inactive [2]";;\n'
+                             '*) echo "active [3]";;\nesac\n')
+            os.chmod(fake, 0o755)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'], ATTEMPTS=marker)
+            result = subprocess.run(['bash', '-c', shell], env=env, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(marker) as handle:
+                self.assertEqual(len(handle.readlines()), 3)
+
     def test_gate_order_and_topics(self):
         names = [g[0] for g in gazebo.gates(scenario.load(SOLO))]
         self.assertEqual(names, ['clock', 'topics', 'odometry', 'lidar'])

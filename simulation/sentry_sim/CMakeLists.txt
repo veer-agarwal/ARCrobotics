@@ -26,6 +26,7 @@ install(DIRECTORY launch worlds models urdf config rviz test meshes
 
 install(PROGRAMS
   scripts/odin_output_emulator.py
+  scripts/sentry_behavior.py
   scripts/swerve_controller.py
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py

@@ -48,6 +48,7 @@ export CMAKE_BUILD_PARALLEL_LEVEL="$build_jobs" MAKEFLAGS="-j$build_jobs"
 base_paths=(/arc/simulation /deps/CV_Detection/cv_auto_aim_interfaces /deps/CV_Detection/yolo_cpp)
 
 base_paths+=(/deps/controls_odin1_nav/ros_ws/src/ultraviolet_odin1_nav
+             /deps/controls_odin1_nav/ros_ws/src/ultraviolet_referee_sim
              /deps/controls_odin1_nav/ros_ws/src/ultraviolet_mission_manager
              /deps/controls_odin1_nav/ros_ws/src/rm_decision_interfaces)
 
@@ -63,7 +64,7 @@ case "${1:-}" in
         exec colcon --log-base "${workspace}/log" build --executor sequential \
             --build-base "${workspace}/build" --install-base "${workspace}/install" \
             --symlink-install --base-paths "${base_paths[@]}" \
-            --packages-up-to sentry_autoaim_sim ultraviolet_odin1_nav ultraviolet_mission_manager \
+            --packages-up-to sentry_autoaim_sim ultraviolet_odin1_nav ultraviolet_mission_manager ultraviolet_referee_sim \
             --cmake-args -DBUILD_TESTING=OFF -DARC_BUILD_SHOOTER="${shooter}" -DYOLO_CPP_ENABLE_NATIVE_TENSORRT=OFF
         ;;
     build-controls)
@@ -71,7 +72,7 @@ case "${1:-}" in
         source "${workspace}/install/setup.bash"
         for package in "$@"; do
             case "$package" in
-                ultraviolet_odin1_nav|ultraviolet_mission_manager|rm_decision_interfaces) ;;
+                ultraviolet_odin1_nav|ultraviolet_mission_manager|ultraviolet_referee_sim|rm_decision_interfaces) ;;
                 *) echo "Invalid Controls package: $package" >&2; exit 1 ;;
             esac
         done

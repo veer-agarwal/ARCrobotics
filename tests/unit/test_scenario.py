@@ -5,6 +5,47 @@ import os
 import tempfile
 import unittest
 
+
+class ControlModes(unittest.TestCase):
+    def test_reference_nav_is_unchanged(self):
+        from arc_sim import scenario, paths
+        import os
+        path = os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml')
+        original = scenario.load(path)
+        selected = scenario.load(path, 'nav')
+        selected.pop('control_mode')
+        self.assertEqual(selected, original)
+
+    def test_manual_keeps_sensors_and_production_chassis(self):
+        from arc_sim import scenario, paths
+        import os
+        path = os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml')
+        original = scenario.load(path)
+        selected = scenario.load(path, 'manual')
+        robot = selected['robots'][0]
+        self.assertEqual(robot['sensors'], original['robots'][0]['sensors'])
+        self.assertEqual(robot['spawn'], original['robots'][0]['spawn'])
+        self.assertEqual(robot['chassis'], 'mcu')
+        self.assertFalse(robot['stack']['nav'])
+
+    def test_unqualified_navigation_and_gamepad_are_rejected(self):
+        from arc_sim import scenario, paths
+        import os
+        for file, mode in [('sentry_solo.yaml', 'nav'), ('opponent_spin.yaml', 'nav'),
+                           ('jetson_autonomy.yaml', 'gamepad')]:
+            with self.subTest(file=file, mode=mode), self.assertRaises(scenario.ScenarioError):
+                scenario.load(os.path.join(paths.SCENARIOS_DIR, file), mode)
+
+    def test_behavior_mode_keeps_production_navigation(self):
+        from arc_sim import scenario, paths
+        import os
+        selected = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'), 'full')
+        robot = selected['robots'][0]
+        self.assertEqual(selected['control_mode'], 'full')
+        self.assertTrue(robot['stack']['nav'])
+        self.assertEqual(robot['stack']['localization'], 'odin_emulated')
+        self.assertEqual((robot['input'], robot['chassis']), ('nav', 'mcu'))
+
 import yaml
 
 from arc_sim import minischema, paths, scenario

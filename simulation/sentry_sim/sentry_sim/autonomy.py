@@ -45,7 +45,7 @@ def simulation_nav_overlay(profile):
     return overlay
 
 
-def actions(profile='validation'):
+def actions(profile='validation', mapping_only=False, behavior=False):
     from ament_index_python.packages import get_package_share_directory
     from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
     from launch_ros.actions import Node
@@ -54,7 +54,7 @@ def actions(profile='validation'):
     source = root / 'ros_ws/src/ultraviolet_odin1_nav'
     sys.path.insert(0, str(source / 'scripts'))
     from deployment_profile import load_deployment_profile
-    profile = load_deployment_profile(root / 'config/deployments/shanghai_sentry.yaml')
+    deployment = load_deployment_profile(root / 'config/deployments/shanghai_sentry.yaml')
     out = Path(tempfile.mkdtemp(prefix='arc-autonomy-'))
 
     def write(name, value):
@@ -62,8 +62,8 @@ def actions(profile='validation'):
         path.write_text(yaml.safe_dump(simulation_time(value)))
         return str(path)
 
-    mount = write('mount.yaml', profile.mount_overlay())
-    occupancy = profile.octomap_overlay()
+    mount = write('mount.yaml', deployment.mount_overlay())
+    occupancy = deployment.octomap_overlay()
     occupancy['octomap_server']['ros__parameters']['frame_id'] = 'map'
     # The grid bounds include the robot start even before every cell is observed.
     occupancy['octomap_server']['ros__parameters'].update(min_x_size=12.0, min_y_size=8.0)
@@ -72,7 +72,7 @@ def actions(profile='validation'):
     # Live mapping publishes incremental whole grids; retain the production planner
     # and its unknown-space policy. Only cleared cells are traversable.
     nav_file = write('nav2.yaml', nav)
-    nav_overlay = write('nav2-profile.yaml', simulation_nav_overlay(profile))
+    nav_overlay = write('nav2-profile.yaml', simulation_nav_overlay(deployment))
     config = dict(params_file=nav_file, profile_params=nav_overlay,
                   mount_config=mount, occupancy_config=occupancy_file,
                   enable_chassis='false', visualize='false', foxglove='false')
@@ -84,14 +84,15 @@ def actions(profile='validation'):
         # No source patching, private launch attributes, or copied node lists.
         def sim_node(**kwargs):
             name = kwargs.get('name')
-            if name in excluded:
+            if name in excluded or (mapping_only and filename == 'odin1_navigation.launch.py'
+                                    and name not in ('obstacle_cloud_filter', 'odin_cloud_restamper')):
                 return LogInfo(msg=f"ArcSim replaces production hardware action: {name}")
             kwargs['parameters'] = list(kwargs.get('parameters', [])) + [{'use_sim_time': True}]
             if name == 'behavior_server':
                 kwargs['remappings'] = [('cmd_vel', 'cmd_vel_nav')]
             if name == 'bt_navigator':
-                # The production validated goal relay already sends the action.
-                # Nav2 also listens to goal_pose by default: avoid double goals.
+                # The validated goal relay already sends the action. Avoid Nav2's
+                # default goal_pose subscription dispatching the same goal twice.
                 kwargs['remappings'] = list(kwargs.get('remappings', [])) + [
                     ('goal_pose', '/arc/nav/native_goal_pose')]
             if name == 'mapping_occupancy_relay':
@@ -105,28 +106,88 @@ def actions(profile='validation'):
 
     result += production_nodes('odin1_navigation.launch.py', {'mcu_velocity_adapter'})
     result += production_nodes('odin1_mapping.launch.py', {'map_cloud_recorder', 'odin1_mapping_rviz'})
+    def optional_node(**kwargs):
+        if mapping_only and kwargs.get('name') in ('nav_odometry_qos', 'foxglove_nav_goal'):
+            return LogInfo(msg='Profiling mapping only: omitted ' + kwargs['name'])
+        return Node(**kwargs)
+
     result += [
         # Production planar odometry is best-effort; Humble Nav2's
         # OdomSmoother requests middleware-default (reliable) delivery.
         # Standard serialized relay changes transport only, never pose/stamps.
-        Node(package='topic_tools', executable='relay', name='nav_odometry_qos',
+        optional_node(package='topic_tools', executable='relay', name='nav_odometry_qos',
              output='screen', parameters=[{'use_sim_time': True,
                  'input_topic': '/robot/odometry', 'output_topic': '/arc/nav/odometry',
                  'qos_overrides./arc/nav/odometry.publisher.reliability': 'reliable'}]),
-        Node(package='sentry_sim', executable='odin_output_emulator.py',
+        optional_node(package='sentry_sim', executable='odin_output_emulator.py',
              name='simulated_odin_localization_output', output='screen',
              on_exit=Shutdown(reason='Simulated Odin output exited; autonomy cannot continue'),
              parameters=[{'use_sim_time': True}]),
-        Node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
+        optional_node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
              name='planar_robot_frame', output='screen', parameters=[mount, {'use_sim_time': True}]),
+        # Practice has no mission-to-navigation dispatcher. Referee test inputs
+        # below do not authorize or select navigation goals.
         # Existing production operator goal interface. No mission goal dispatcher.
-        Node(package='ultraviolet_odin1_nav', executable='foxglove_nav_goal.py',
+        optional_node(package='ultraviolet_odin1_nav', executable='foxglove_nav_goal.py',
              name='foxglove_nav_goal', output='screen', parameters=[{'use_sim_time': True}],
              remappings=[('/foxglove/goal_pose', '/goal_pose')]),
     ]
-    if profile == 'validation':
+    if profile == 'validation' and not behavior and not mapping_only:
         result.append(Node(package='ultraviolet_mission_manager', executable='mission_manager',
-            name='mission_manager', output='screen',
-            parameters=[str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
-                            'config/mission_manager.yaml'), {'use_sim_time': True, 'enabled': True}]))
+            name='mission_manager', output='screen', parameters=[
+                str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
+                    'config/mission_manager.yaml'),
+                {'use_sim_time': True, 'enabled': True}]))
+    if behavior and not mapping_only:
+        # Reuse Controls' state-only test source. It rejects duplicate publishers.
+        result.append(Node(package='ultraviolet_referee_sim', executable='fake_referee',
+            name='fake_referee', output='screen', parameters=[
+                str(root / 'ros_ws/src/ultraviolet_referee_sim/config/idle.yaml'),
+                {'use_sim_time': True, 'robot_id': 7, 'current_hp': 400,
+                 'stage_remain_time': 180}]))
+    if behavior and not mapping_only:
+        sentry_share = Path(get_package_share_directory('sentry_sim'))
+        aim_share = Path(get_package_share_directory('sentry_autoaim_sim'))
+        mission_share = Path(get_package_share_directory('ultraviolet_mission_manager'))
+        typec = str(aim_share / 'config/typec_sentry.yaml')
+        behavior_config = sentry_share / 'config/sentry_behavior.yaml'
+        behavior_source = str(behavior_config) + ' (ArcSim fallback; production review required)'
+        goals = deployment.data['mission']['goals']
+        required = {'red_home', 'blue_home', 'objective'}
+        if required <= set(goals):
+            base = yaml.safe_load(behavior_config.read_text())
+            def pose(goal):
+                return {'x': goal['x_m'], 'y': goal['y_m'],
+                        'yaw': math.radians(goal['yaw_deg'])}
+            patrol_names = sorted(name for name in goals if name.startswith('patrol_'))
+            base['patrol'] = [pose(goals[name]) for name in patrol_names] or [pose(goals['objective'])]
+            base['homes'] = {'red': pose(goals['red_home']), 'blue': pose(goals['blue_home'])}
+            behavior_config = Path(write('behavior.yaml', base))
+            behavior_source = str(root / 'config/deployments/shanghai_sentry.yaml')
+        result += [
+            Node(package='ultraviolet_mission_manager', executable='mission_manager',
+                 name='mission_manager', output='screen', parameters=[
+                     str(mission_share / 'config/mission_manager.yaml'),
+                     {'enabled': True, 'use_sim_time': True}]),
+            Node(package='sentry_sim', executable='sentry_behavior.py',
+                 name='sentry_behavior', output='screen', parameters=[{
+                     'config_file': str(behavior_config),
+                     'config_source': behavior_source,
+                     'team': 'red', 'use_sim_time': True}],
+                 on_exit=Shutdown(reason='Sentry behavior stopped')),
+            # Real Jetson bridge -> virtual Type C -> Gazebo gimbal joints.
+            Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
+                 name='typec_gimbal_emulator', output='screen', parameters=[typec, {
+                     'mode': 'tracking', 'transport': 'serial',
+                     'serial_port': '/tmp/arc_typec', 'use_sim_time': True}]),
+            Node(package='yolo_cpp', executable='stm32_serial_bridge',
+                 name='stm32_serial_bridge_node', output='screen', parameters=[typec, {
+                     'serial_port': '/tmp/arc_typec', 'transmit_enable': True,
+                     'receive_enable': True, 'command_output_mode': 'absolute',
+                     'runtime_log_dir': '/tmp/arc-behavior-serial', 'use_sim_time': True}]),
+            Node(package='ros_gz_bridge', executable='parameter_bridge',
+                 name='behavior_gimbal_bridge', output='screen', parameters=[{
+                     'config_file': str(aim_share / 'config/autoaim_bridge.yaml'),
+                     'use_sim_time': True}]),
+        ]
     return [GroupAction(actions=result)]

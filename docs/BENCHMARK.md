@@ -84,3 +84,52 @@ python3 bench/run.py D --dry-run  # print what it would run
 - **F** needs multi-robot spawning.
 - A **driving trace**: until `arc` can play one, runs measure a standing robot,
   which understates the physics and LiDAR load of a moving one.
+
+## AGX slowdown investigation
+
+On 2026-10-26 the operator reported physical AGX startup and `check --autonomy`
+passing, but poor interaction: 75–95% total CPU, 10.7/30.7 GB RAM, no swap,
+4–55% GPU and about 55°C. The provided per-process percentages are lifetime,
+single-core averages; they cannot establish the largest current bottleneck.
+
+With ArcSim stopped, run **one operation** from the updated checkout on the
+AGX from its terminal (Docker authentication stays in that terminal):
+
+```bash
+./arc bootstrap && python3 bench/run.py --investigate --duration 60 --warmup 15
+```
+
+This uses the existing benchmark runner, Docker stack and launch files. It saves
+`runs/<timestamp>-performance/` and shuts down its runs, including on interruption.
+It refuses to interrupt an already running simulator. No power-mode, driver or
+host-package changes are made. Use the same command on both revisions for a
+controlled comparison; don't compare interval samples with lifetime `ps` averages.
+
+Stages: A idle; B base Gazebo/robot/ROS; C sensors; D production cloud processing
+and mapping; E full autonomy without dashboard bridge; F full autonomy with
+bridge and the dashboard's service calls at browser cadence. B deliberately keeps
+baseline motor/odometry/transport nodes, so it is **not pure physics cost**.
+The diagnostic-only `profile_mapping_only` launch argument isolates D; normal
+launch defaults and sensor rates are unchanged. C retains the solo sensor noise;
+D–F retain the existing noise-free autonomy baseline. E/F use the actual `./arc` path.
+
+Each stage retains host/individual-thread CPU deltas, process RSS, raw system/GPU
+samples, ROS serialized-payload bandwidth and wall-time rates, and `/clock`-based
+RTF. Thread CPU is percent of one core; process RSS repeats per thread and must
+not be summed across threads. ROS subscribers add measurement overhead, identical
+across comparable stages. Startup logs retain graph evidence. F records Start
+acknowledgement and map/camera/status **service** latency, without browser drawing
+or network latency; a visual browser check is still required. Renderer logs are
+captured when present. Missing GPU readings remain missing, not zero.
+
+The final step runs existing `./arc check --autonomy`, retaining its complete log
+and result. `report.json` identifies the hottest threads and per-stage resource
+and latency measurements. Share the whole performance directory; no manual log
+interpretation is required. The normal dashboard still provides numeric/map-click
+goals through the production goal interface.
+
+Source-level changes under investigation: remove per-frame Docker probes from
+map/POV/control HTTP paths, single background container-health probe, prevent
+overlapping status polls, retry missing scene geometry, skip hidden-tab map/POV
+polling, use native occupancy counting, and omit unused aim-evaluation logging in
+autonomy. No AGX performance improvement is claimed until measured.

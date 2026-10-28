@@ -137,9 +137,10 @@ baseline; adding real image inference requires separate JetPack/TensorRT qualifi
 Jetson uses the existing NVIDIA runtime/CDI overlays; software-only fallback is
 refused there. `check --autonomy` saves host and container environment evidence
 alongside navigation results and allows longer native ARM build time. JetPack 6 /
-L4T 36 is the qualification target. This is build-path hardening, **not a successful
-AGX deployment**: native compilation, GPU camera/LiDAR, plugin loading, GUI, memory,
-thermal behavior and real-time factor still require the physical device.
+L4T 36 is the qualification target. The operator reported physical AGX startup and autonomy acceptance passing on
+2026-10-26. Interactive performance remains poor; plugin/GUI qualification and
+post-optimization CPU/GPU/RTF measurements remain outstanding. See the existing
+[benchmark procedure](BENCHMARK.md#agx-slowdown-investigation).
 
 ## Folder and file inventory
 

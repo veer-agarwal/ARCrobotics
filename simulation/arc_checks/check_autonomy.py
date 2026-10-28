@@ -17,6 +17,8 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, Bool
+from cv_auto_aim_interfaces.msg import GimbalAttitude
+from rm_decision_interfaces.msg import GameStatus, RobotStatus
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 from lifecycle_msgs.srv import GetState
@@ -28,7 +30,9 @@ def main():
     parser.add_argument('--profile', choices=['practice', 'validation'], default='validation')
     parser.add_argument('--controls-sha')
     parser.add_argument('--max-linear-speed', type=float)
+    parser.add_argument('--behavior', action='store_true')
     args = parser.parse_args()
+    profile = 'validation' if args.behavior else args.profile
     rclpy.init()
     node = Node('arc_autonomy_acceptance', parameter_overrides=[
         rclpy.parameter.Parameter('use_sim_time', value=True)])
@@ -50,7 +54,7 @@ def main():
                 if old != t.header.frame_id:
                     conflicts.append((t.child_frame_id, old, t.header.frame_id))
     retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    topics = {'/robot/odometry': Odometry, '/arc/nav/odometry': Odometry, '/odin1/odometry_highfreq': Odometry,
+    topics = {'/game_status': GameStatus, '/robot_status': RobotStatus, '/robot/odometry': Odometry, '/arc/nav/odometry': Odometry, '/odin1/odometry_highfreq': Odometry,
               '/odin1/cloud_raw': PointCloud2, '/mapping/cloud_filtered': PointCloud2,
               '/odin1/cloud_obstacles': PointCloud2, '/odin1/cloud_clearing': PointCloud2,
               '/odin1/cloud_obstacles_host_time': PointCloud2, '/map': OccupancyGrid,
@@ -60,6 +64,7 @@ def main():
               '/odin1/localization_source': String, '/plan': Path,
               '/global_costmap/costmap': OccupancyGrid, '/local_costmap/costmap': OccupancyGrid,
               '/navigate_to_pose/_action/status': GoalStatusArray,
+              '/behavior/state': String, '/gimbal/attitude': GimbalAttitude,
               '/tf': TFMessage, '/tf_static': TFMessage}
     subs = [node.create_subscription(kind, topic, lambda m, t=topic: receive(t, m),
             retained if topic in ('/map', '/global_costmap/costmap', '/local_costmap/costmap',
@@ -142,30 +147,69 @@ def main():
         required = {'/robot/odometry', '/arc/nav/odometry', '/odin1/odometry_highfreq', '/odin1/cloud_raw',
                     '/mapping/cloud_filtered', '/map', '/odin1/cloud_obstacles',
                     '/odin1/cloud_clearing', '/odin1/cloud_obstacles_host_time',
-                    '/mission/state', '/odin1/localization_source', '/mcu/bridge_healthy'}
-        if args.profile == 'practice':
-            required.remove('/mission/state')
+                    '/odin1/localization_source', '/mcu/bridge_healthy'}
+        if profile == 'validation':
+            required.add('/mission/state')
         wait(lambda: required <= latest.keys(), 90, 'Missing streams: ' + str(required - latest.keys()))
         assert 'SIMULATED' in latest['/odin1/localization_source'].data
         with urllib.request.urlopen('http://127.0.0.1:8767/state', timeout=3) as response:
             dashboard = json.load(response)
         assert dashboard['autonomy']['enabled'] and dashboard['autonomy']['map_cells'] > 0
+        if profile == 'validation':
+            jpeg = b''
+            def camera_ready():
+                nonlocal jpeg
+                try:
+                    with urllib.request.urlopen('http://127.0.0.1:8767/camera.jpg', timeout=3) as response:
+                        jpeg = response.read()
+                    return jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000
+                except Exception:
+                    return False
+            wait(camera_ready, 5, 'No live robot POV')
+        def referee(command, topic, field, expected_value):
+            accepted = False
+            deadline = time.monotonic() + 5
+            while not accepted and time.monotonic() < deadline:
+                request = urllib.request.Request('http://127.0.0.1:8767/referee',
+                    data=json.dumps(command).encode(), headers={'Content-Type': 'application/json'})
+                try:
+                    with urllib.request.urlopen(request, timeout=3) as response:
+                        accepted = bool(json.load(response)['ok'])
+                except Exception:
+                    rclpy.spin_once(node, timeout_sec=0.1)
+            assert accepted, 'Dashboard rejected referee command: ' + str(command)
+            wait(lambda: getattr(latest[topic], field) == expected_value, 5,
+                 'Referee command not published: ' + field)
+        if args.behavior:
+            wait(lambda: '/game_status' in latest and '/robot_status' in latest, 10,
+                 'No referee test source')
+            for topic in ('/game_status', '/robot_status'):
+                sources = node.get_publishers_info_by_topic(topic)
+                assert len(sources) == 1 and sources[0].node_name == 'fake_referee', sources
         assert latest['/mcu/bridge_healthy'].data
-        if args.profile == 'validation':
-            with urllib.request.urlopen('http://127.0.0.1:8767/camera.jpg', timeout=3) as response:
-                jpeg = response.read()
-            assert jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000, 'No live robot POV'
-            assert latest['/mission/state'].data == 'WAITING_FOR_STATE'
         nodes = dict(node.get_node_names_and_namespaces())
         expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'mapping_cloud_filter',
                     'octomap_server', 'mapping_occupancy_relay', 'odin_cloud_restamper',
-                    'mission_manager', 'mcu_velocity_adapter', 'foxglove_nav_goal'}
-        if args.profile == 'practice':
-            expected.remove('mission_manager')
-            assert 'mission_manager' not in nodes
-            assert 'wheel_odometry' not in nodes
-            assert 'arc_clock_throttle' in nodes
+                    'mcu_velocity_adapter', 'foxglove_nav_goal'}
         assert expected <= nodes.keys(), expected - nodes.keys()
+        expected_behavior = {'mission_manager', 'sentry_behavior', 'fake_referee',
+                             'typec_gimbal_emulator', 'stm32_serial_bridge_node',
+                             'behavior_gimbal_bridge'}
+        if args.behavior:
+            assert expected_behavior <= nodes.keys(), expected_behavior - nodes.keys()
+        else:
+            behavior_only = expected_behavior - {'mission_manager'}
+            assert not behavior_only & nodes.keys(), 'Behavior nodes are running in Nav2-only mode'
+            if profile == 'validation':
+                assert 'mission_manager' in nodes, 'Validation mission manager is not running'
+            else:
+                assert 'mission_manager' not in nodes, 'Practice mission manager is running'
+        if profile == 'practice' or args.behavior:
+            assert 'wheel_odometry' not in nodes, 'Unused wheel odometry is running'
+        else:
+            assert 'wheel_odometry' in nodes, 'Validation wheel diagnostic is not running'
+        if profile == 'practice':
+            assert 'arc_clock_throttle' in nodes, 'Practice clock throttle is not running'
         for name in ('controller_server', 'planner_server', 'bt_navigator',
                      'velocity_smoother', 'collision_monitor'):
             lifecycle('/' + name)
@@ -223,18 +267,60 @@ def main():
         assert any(v == 0 for v in grid.data) and any(v > 50 for v in grid.data), 'No free/occupied sensor map'
         start = trajectory[-1]
         assert math.dist(start, (-1.8, -1.5)) < 0.5, ('Unexpected acceptance spawn', start)
-        goal = (1.2, -0.7)  # direct route intersects inflated box_low; Nav2 must go around it
         snapshot()
-        post_goal(*goal)
-        def completed():
-            status = latest.get('/navigate_to_pose/_action/status')
-            if not status or not status.status_list:
-                return False
-            code = status.status_list[-1].status
-            if code in (5, 6):
-                raise AssertionError('Production Nav2 canceled/aborted: ' + str(code))
-            return code == 4 and math.dist(trajectory[-1], goal) < 0.35
-        wait(completed, 240, 'Navigation did not reach the goal')
+        if args.behavior:
+            assert latest['/robot_status'].current_hp == 400
+            referee({'action': 'set', 'field': 'heat', 'value': 50},
+                    '/robot_status', 'shooter_heat', 50)
+            referee({'action': 'start'}, '/game_status', 'game_progress', 4)
+
+            def behavior():
+                try:
+                    return json.loads(latest['/behavior/state'].data)
+                except (KeyError, TypeError, ValueError):
+                    return {}
+            wait(lambda: behavior().get('mission') == 'APPROACH_OBJECTIVE', 10,
+                 'Behavior did not enter patrol')
+            wait(lambda: math.dist(start, trajectory[-1]) > 2.0, 180,
+                 'Behavior patrol did not move through production Nav2/chassis')
+            wait(lambda: behavior().get('mode') == 'spin', 90,
+                 'Behavior did not invoke production Nav2 Spin')
+            gimbal_samples = []
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                rclpy.spin_once(node, timeout_sec=0.1)
+                if '/gimbal/attitude' in latest:
+                    gimbal_samples.append(latest['/gimbal/attitude'].yaw)
+            assert gimbal_samples and max(gimbal_samples) - min(gimbal_samples) > math.radians(10), \
+                'Gimbal did not sweep through production serial bridge'
+            referee({'action': 'set', 'field': 'hp', 'value': 100},
+                    '/robot_status', 'current_hp', 100)
+            wait(lambda: behavior().get('mission') == 'RECOVER_HOME', 10,
+                 'Low HP did not select retreat')
+            wait(lambda: math.dist(trajectory[-1], (-1.8, -1.5)) < .35, 180,
+                 'Retreat did not reach red home')
+            referee({'action': 'end'}, '/game_status', 'game_progress', 5)
+            wait(lambda: behavior().get('mode') == 'stopped', 10,
+                 'Ended match did not stop behavior')
+            wait(lambda: abs(latest['/robot/odometry'].twist.twist.linear.x) < .02 and
+                         abs(latest['/robot/odometry'].twist.twist.linear.y) < .02 and
+                         abs(latest['/robot/odometry'].twist.twist.angular.z) < .03,
+                 10, 'Robot did not stop after match ended')
+            report.update(behavior=True, behavior_state=behavior(),
+                          referee_transport='Controls ROS state; ammo is an ArcSim-only adapter',
+                          gimbal_sweep_rad=max(gimbal_samples) - min(gimbal_samples))
+        else:
+            goal = (1.2, -0.7)  # direct route intersects inflated box_low; Nav2 must go around it
+            post_goal(*goal)
+            def completed():
+                status = latest.get('/navigate_to_pose/_action/status')
+                if not status or not status.status_list:
+                    return False
+                code = status.status_list[-1].status
+                if code in (5, 6):
+                    raise AssertionError('Production Nav2 canceled/aborted: ' + str(code))
+                return code == 4 and math.dist(trajectory[-1], goal) < 0.35
+            wait(completed, 240, 'Navigation did not reach the goal')
         moving = {'/cmd_vel_nav', '/cmd_vel_smoothed', '/cmd_vel', '/arc/vmcu/cmd_vel', '/mcu/cmd_vel_echo'}
         assert moving <= latest.keys(), moving - latest.keys()
         assert all(peak_commands.get(t, 0) > .01 for t in moving), peak_commands
@@ -242,7 +328,7 @@ def main():
             assert peak_commands['/cmd_vel'] > args.max_linear_speed + .02, peak_commands
             assert .01 < peak_commands['/arc/vmcu/cmd_vel'] <= args.max_linear_speed + .002, peak_commands
             assert .01 < peak_commands['/mcu/cmd_vel_echo'] <= args.max_linear_speed + .002, peak_commands
-        assert math.dist(start, trajectory[-1]) > 2.0
+        assert math.dist(start, trajectory[-1]) > 2.0 or args.behavior
         # Distance from robot center to the real 0.6 x 0.6 box at (0,-1.5).
         clearance = min(math.hypot(max(abs(x)-0.3, 0), max(abs(y+1.5)-0.3, 0)) for x,y in trajectory)
         assert clearance > 0.39, ('Insufficient actual box clearance', clearance)
@@ -251,8 +337,7 @@ def main():
                      abs(latest['/robot/odometry'].twist.twist.linear.y) < .02, 10, 'Robot did not stop')
         report.update(passed=True, start=start, finish=trajectory[-1], minimum_box_clearance=clearance,
                       samples=len(trajectory), stream_counts=counts, tf_parents=parents,
-                      peak_commands=peak_commands,
-                      mission=latest['/mission/state'].data if '/mission/state' in latest else 'omitted in practice')
+                      peak_commands=peak_commands)
     except Exception as error:
         report['error'] = str(error)
         raise

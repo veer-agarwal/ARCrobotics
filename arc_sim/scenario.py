@@ -9,6 +9,7 @@ Validation has two layers:
 What a particular backend can run is a third check, in the backend itself.
 """
 import json
+import copy
 import math
 import os
 
@@ -123,7 +124,7 @@ def _type_errors(robot):
     return errors
 
 
-def load(path=None):
+def load(path=None, control_mode=None):
     """The validated scenario, with defaults filled in and spawns resolved."""
     path = path or DEFAULT_SCENARIO
     with open(path, encoding='utf-8') as handle:
@@ -139,7 +140,52 @@ def load(path=None):
     problems = semantic_errors(data)
     if problems:
         raise ScenarioError(path, problems)
-    return resolve(data, path)
+    resolved = resolve(data, path)
+    return select_control_mode(resolved, control_mode) if control_mode else resolved
+
+
+def control_modes(scenario):
+    """Supported operator workflows, without multiplying scenario files."""
+    robots = scenario['robots']
+    robot = next((r for r in robots if r['type'] == 'sentry'), None)
+    test = scenario['category'] == 'test'
+    single = len(robots) == 1 and robot is not None
+    aim = bool(robot and robot['stack']['autoaim'])
+    p = robot['spawn'] if robot else {}
+    nav = (single and scenario['world'] == 'test_arena' and not aim
+           and all(abs(p.get(k, 999) - v) < 1e-6 for k, v in dict(x=-1.8, y=-1.5, yaw=0).items())
+           and robot['sensors']['odin1_lidar'] and robot['sensors']['imu'])
+    choices = [
+        ('manual', 'Manual — Keyboard', single and not aim,
+         'Manual-only opponent/aim launch is not supported.'),
+        ('nav', 'Autonomous — Production Nav2', nav,
+         'Requires the validated single-Sentry obstacle-course spawn, Odin sensors, and no aim stack.'),
+        ('aim', 'Manual driving + aim stack', aim and not robot['stack']['nav'],
+         'Requires an existing aim scenario; combined Nav2 and aim is unsupported.'),
+        ('gamepad', 'Manual — Gamepad', False, 'Gamepad input is not implemented.'),
+        ('full', 'Sentry Behavior', nav,
+         'Requires the validated single-Sentry obstacle-course spawn and Odin sensors.'),
+    ]
+    if test:
+        return [dict(id='configured', label='Engineering test configuration', supported=True, reason='')]
+    return [dict(id=k, label=label, supported=ok, reason='' if ok else reason)
+            for k, label, ok, reason in choices]
+
+
+def select_control_mode(scenario, mode):
+    choice = next((c for c in control_modes(scenario) if c['id'] == mode), None)
+    if not choice or not choice['supported']:
+        raise ScenarioError(scenario['path'], [choice['reason'] if choice else f'Unknown control mode: {mode}'])
+    result = copy.deepcopy(scenario)
+    result['control_mode'] = mode
+    if mode == 'configured':
+        return result
+    robot = next(r for r in result['robots'] if r['type'] == 'sentry')
+    robot['chassis'] = 'mcu'
+    robot['input'] = 'nav' if mode in ('nav', 'full') else 'keyboard'
+    robot['stack']['nav'] = mode in ('nav', 'full')
+    robot['stack']['localization'] = 'odin_emulated' if mode in ('nav', 'full') else 'truth'
+    return result
 
 
 def active_faults(faults):

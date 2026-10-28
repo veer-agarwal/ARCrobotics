@@ -3,9 +3,9 @@
 runs/current points at the run `./arc down` and `./arc status` act on.
 """
 import json
+import fcntl
 import os
 import time
-import tempfile
 
 import yaml
 
@@ -39,20 +39,26 @@ def read(path=None):
         return None
     try:
         with open(os.path.join(path, 'run.json'), encoding='utf-8') as handle:
-            return json.load(handle)
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            content = handle.read()
+            return json.loads(content) if content else None
     except FileNotFoundError:
         return None
 
 
 def write(path, **fields):
-    state = read(path) or {}
-    state.update(fields)
-    # Dashboard readers must never see a partially written readiness record.
-    with tempfile.NamedTemporaryFile(mode='w', dir=path, prefix='.run-',
-                                     encoding='utf-8', delete=False) as handle:
+    # Readers (including dashboard polling) must not see a truncated JSON file.
+    # Lock the existing file; no lock file or replacement state file is needed.
+    with open(os.path.join(path, 'run.json'), 'a+', encoding='utf-8') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        handle.seek(0)
+        content = handle.read()
+        state = json.loads(content) if content else {}
+        state.update(fields)
+        handle.seek(0)
+        handle.truncate()
         json.dump(state, handle, indent=2, sort_keys=True)
         handle.write('\n')
-    os.replace(handle.name, os.path.join(path, 'run.json'))
     return state
 
 

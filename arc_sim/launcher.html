@@ -111,15 +111,12 @@
   .fault-banner { display: none; background: #7a3a00; color: #fff; border-radius: 10px; padding: 10px 16px;
                   margin-bottom: 14px; font-weight: 600; }
   .modes-line { font-size: 13px; color: var(--muted); margin-top: 6px; }
-  .verdict { font-weight: 700; font-size: 12px; padding: 1px 7px; border-radius: 999px; }
-  .v-PASS, .v-MATCHED { background: var(--ok); color: #fff; }
-  .v-PARTIAL { background: var(--pending); color: #fff; }
-  .v-WRONG, .v-FAIL { background: var(--danger); color: #fff; }
-  .v-MISSING { background: var(--off); color: var(--text); }
-  .v-SIM_ONLY { background: var(--tile); color: var(--muted); }
-  table.parity { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.parity td { padding: 4px 6px; border-top: 1px solid var(--line); cursor: pointer; }
-  table.parity tr:hover td { background: var(--tile); }
+  details.card.compact { padding: 0; }
+  details.card.compact > summary { cursor: pointer; padding: 10px 14px; color: var(--muted);
+                                  font-size: 13px; font-weight: 700; text-transform: uppercase;
+                                  letter-spacing: .06em; }
+  details.card.compact[open] > summary { border-bottom: 1px solid var(--line); }
+  details.card.compact > .compact-body { padding: 12px 14px 14px; }
 </style>
 </head>
 <body class="mode-operator">
@@ -173,7 +170,7 @@
         <small>Practice firing · no ammo or heat limits</small>
       </section>
       <section class="card">
-        <h2>Match <small>manual values · no referee</small></h2>
+        <h2>Match <small id="match-source">manual values · no referee</small></h2>
         <div class="row" style="justify-content:space-between">
           <span><span class="badge" id="match-state">idle</span></span>
           <span class="timer" id="match-timer">0:00</span>
@@ -182,6 +179,7 @@
         <div class="row" style="margin-top:8px">
           <button id="match-start">Start Match</button>
           <button id="match-pause">Pause Match</button>
+          <button id="match-end" hidden>End Match</button>
           <button id="match-reset">Reset Match</button>
         </div>
         <table class="game" id="match-robots"></table>
@@ -192,6 +190,7 @@
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
+        <div class="muted" id="behavior-state"></div>
       </section>
     </div>
   </div>
@@ -209,11 +208,12 @@
         </div>
         <small class="dev" id="controls-source-note"></small>
         <select id="scenario" aria-label="Scenario"></select>
-        <div class="desc" id="desc"></div>
+        <label>Control Mode <select id="control-mode" aria-label="Control Mode"></select></label>
         <label>Autonomy runtime <select id="autonomy-profile">
-          <option value="practice">Autonomy Practice — no POV camera, mission decisions or wheel diagnostics</option>
-          <option value="validation">Engineering validation — full camera, mission manager and clock</option>
+          <option value="practice">Practice — lean runtime</option>
+          <option value="validation">Validation — camera and full diagnostics</option>
         </select></label>
+        <div class="desc" id="desc"></div>
         <div class="views-choice" role="radiogroup" aria-label="How to run it">
           <label><input type="radio" name="view" value="visual" checked>
             <div><b>Visual / Interactive</b><span>Gazebo and RViz available</span></div></label>
@@ -236,22 +236,24 @@
         <div class="hint dev" id="controller-hint"></div>
       </section>
 
-      <section class="card">
-        <h2>Reset & record</h2>
-        <div class="row">
-          <button id="reset-target" title="The opponent back to its spawn and the start of its motion">Reset Target</button>
-          <button id="reset-robots" title="Stop the Sentry, put it back at its spawn; the opponent too">Reset Robot Poses</button>
-          <button id="reset-scenario" title="Stop and start the scenario again in a fresh world">Reset Scenario</button>
-          <button id="reset-match" title="The placeholder game state back to idle">Reset Match</button>
-          <button class="dev" id="reset-metrics" title="Aim figures count from now">Reset Metrics</button>
+      <details class="card compact">
+        <summary>Reset & record</summary>
+        <div class="compact-body">
+          <div class="row">
+            <button id="reset-target" title="The opponent back to its spawn and the start of its motion">Reset Target</button>
+            <button id="reset-robots" title="Stop the Sentry, put it back at its spawn; the opponent too">Reset Robot Poses</button>
+            <button id="reset-scenario" title="Stop and start the scenario again in a fresh world">Reset Scenario</button>
+            <button id="reset-match" title="The placeholder game state back to idle">Reset Match</button>
+            <button class="dev" id="reset-metrics" title="Aim figures count from now">Reset Metrics</button>
+          </div>
+          <div class="row">
+            <button class="rec" id="record">Start Recording</button>
+            <input type="text" id="mark-text" placeholder="Bookmark note" style="flex:1;min-width:160px" maxlength="200">
+            <button id="mark">Bookmark</button>
+          </div>
+          <div class="notice" id="practice-note"></div>
         </div>
-        <div class="row">
-          <button class="rec" id="record">Start Recording</button>
-          <input type="text" id="mark-text" placeholder="Bookmark note" style="flex:1;min-width:160px" maxlength="200">
-          <button id="mark">Bookmark</button>
-        </div>
-        <div class="notice" id="practice-note"></div>
-      </section>
+      </details>
 
       <section class="card">
         <h2>Views</h2>
@@ -299,32 +301,15 @@
     <pre class="scroll" id="run-log" style="margin-top:12px"></pre>
   </section>
 
-  <section class="card wide dev">
-    <h2>Interface parity <small id="parity-note">real Sentry vs ArcSim, interface by interface</small></h2>
-    <div class="row" style="margin-bottom:8px">
-      <button id="parity-run">Run parity checks</button>
-      <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="parity-drive"> include chassis checks (moves the robot ~30 s)</label>
-    </div>
-    <div class="columns">
-      <div><table class="parity" id="parity-table"></table></div>
-      <div><table class="kv" id="parity-detail"><tr><td>Select an interface</td><td></td></tr></table></div>
-    </div>
-  </section>
-
-  <section class="card wide dev">
-    <h2>Truth vs estimate <small>simulator truth against what the CV stack believes</small></h2>
-    <table class="kv" id="truth-estimate"></table>
-  </section>
-
   <div class="columns wide dev">
-    <section class="card">
-      <h2>Debug</h2>
-      <table class="kv" id="debug"></table>
-    </section>
-    <section class="card">
-      <h2>Log</h2>
-      <pre class="scroll" id="log"></pre>
-    </section>
+    <details class="card compact">
+      <summary>Debug</summary>
+      <div class="compact-body"><table class="kv" id="debug"></table></div>
+    </details>
+    <details class="card compact">
+      <summary>Log</summary>
+      <div class="compact-body"><pre class="scroll" id="log"></pre></div>
+    </details>
   </div>
 </main>
 <script>
@@ -332,7 +317,6 @@
 const token = new URLSearchParams(location.hash.slice(1)).get("t") || sessionStorage.getItem("arcToken") || "";
 if (token) sessionStorage.setItem("arcToken", token);
 const $ = (id) => document.getElementById(id);
-let pollBusy = false;
 let scenarios = [], status = null, metrics = null, logNext = 0, actionError = null, notice = "";
 let keysFor = null, runsList = [], runDetail = null, playing = null, lastRunShown = null;
 
@@ -436,15 +420,26 @@ function renderScenarioOptions() {
 
 function describe() {
   const s = scenarios.find((x) => x.file === $("scenario").value);
+  const modes = $("control-mode");
+  const remembered = storageGet("arcControlMode:" + (s && s.file));
+  modes.textContent = "";
+  for (const mode of (s && s.control_modes) || []) {
+    const option = document.createElement("option");
+    option.value = mode.id;
+    option.textContent = mode.label + (mode.supported ? "" : " — " + mode.reason);
+    option.disabled = !mode.supported;
+    modes.append(option);
+  }
+  if (s) modes.value = s.control_modes.some(m => m.id === remembered && m.supported) ? remembered : s.default_control_mode;
   $("desc").textContent = !s ? "" : s.runnable ? s.description : s.problems.join("; ");
 }
 
 async function loadKeys() {
-  const want = status && status.active ? "active:" + status.run.id : "file:" + $("scenario").value;
+  const want = status && status.active ? "active:" + status.run.id : "file:" + $("scenario").value + ":" + $("control-mode").value;
   if (want === keysFor) return;
   keysFor = want;
   try {
-    const query = status && status.active ? "" : `?scenario=${encodeURIComponent($("scenario").value)}`;
+    const query = status && status.active ? "" : `?scenario=${encodeURIComponent($("scenario").value)}&control_mode=${encodeURIComponent($("control-mode").value)}`;
     $("keys").textContent = (await api("/api/keys" + query)).keys || "No controller for this scenario.";
   } catch (error) { $("keys").textContent = error.message; }
 }
@@ -456,10 +451,18 @@ function renderStatus() {
 
   const job = status.job, busy = job && job.running;
   const ready = status.run && status.run.state === "ready";
+  const activeScenario = status.active && scenarios.find(s => s.file === (status.run.scenario || "").split("/").pop());
+  if (activeScenario) {
+    if ($("scenario").value !== activeScenario.file) { $("scenario").value = activeScenario.file; describe(); }
+    $("control-mode").value = status.run.control_mode || activeScenario.default_control_mode;
+    $("autonomy-profile").value = status.run.autonomy_profile || "validation";
+  }
   const selected = scenarios.find((x) => x.file === $("scenario").value);
+  $("scenario").disabled = busy || status.active;
   $("autonomy-profile").parentElement.hidden = selected?.file !== "jetson_autonomy.yaml";
-  $("autonomy-profile").disabled = busy || status.active;
+  $("autonomy-profile").disabled = busy || status.active || $("control-mode").value === "full";
   $("start").disabled = busy || status.active || !selected || !selected.runnable;
+  $("control-mode").disabled = busy || status.active;
   $("stop").disabled = !(status.active || (busy && ["start", "reset"].includes(job.kind)));
   $("check").disabled = busy || !ready;
   $("start").textContent = busy && job.kind === "start" ? "Starting…" : "Start Simulation";
@@ -480,9 +483,9 @@ function renderStatus() {
   }
 
   if (status.active) {
-    $("active").textContent = status.scenario_title || status.scenario_name || status.run.id;
+    $("active").textContent = (activeScenario && activeScenario.title) || status.scenario_title || status.scenario_name || status.run.id;
     const viewLabel = { visual: "Visual / Interactive", headless: "Headless / Testing", gui: "windows open (--debug-gui)" }[status.view] || "";
-    $("active-detail").textContent = `${status.run.state} · ${status.run.autonomy_profile === "practice" ? "Autonomy Practice · " : ""}${viewLabel} · ${status.summary || ""}`;
+    $("active-detail").textContent = `${status.run.state} · ${viewLabel} · ${status.summary || ""}`;
   } else {
     $("active").textContent = "None";
     $("active-detail").textContent = status.run ? `last run: ${status.run.id} (${status.run.state})` : "";
@@ -806,34 +809,11 @@ function renderLive() {
   note.textContent = `sim ${fmt(live.sim_time, 1, " s")} · armor ${det.plate_visible ? `visible (${det.armors || 0} in view)` : "not visible"} · ` +
     (est && !est.unsupported_frame ? `tracking (${est.robot_center ? "robot model" : "plate"})` : "no target tracked");
   drawMap();
-  renderTruthEstimate();
-}
-
-function renderTruthEstimate() {
-  if (!live || !live.available) { kv($("truth-estimate"), [["live data", live ? live.reason : "none"]]); return; }
-  const t = live.truth || {}, s = t.sentry || {}, o = t.opponent || {};
-  const deg = (r) => typeof r === "number" ? fmt(r * 180 / Math.PI, 1, "°") : "—";
-  const xy = (p) => p ? `(${fmt(p.x, 2)}, ${fmt(p.y, 2)})` : "—";
-  const p = (live.estimate || {}).processor || {}, tr = (live.estimate || {}).tracker || {};
-  const centre = p.robot_center, err = centre && o.x !== undefined ? Math.hypot(centre.x - o.x, centre.y - o.y) : null;
-  const aim = live.aim || {};
-  kv($("truth-estimate"), [
-    ["simulation time", fmt(live.sim_time, 2, " s")],
-    ["Sentry (truth)", `${xy(s)} m, heading ${deg(s.yaw)}, ${fmt(s.speed, 2, " m/s")}`],
-    ["gimbal (truth, TF)", `world yaw ${deg(s.gimbal_yaw)}`],
-    ["opponent (truth)", `${xy(o)} m, heading ${deg(o.yaw)}`],
-    ["opponent centre (CV estimate)", `${xy(centre)} m${err !== null ? `, ${fmt(err * 100, 1, " cm")} from truth` : ""}`],
-    ["target plate (CV estimate)", xy(p.position)],
-    ["tracker", tr.unsupported_frame ? `frame ${tr.unsupported_frame} not shown` : tr.position ? `${xy(tr.position)} state ${tr.state}` : "no target"],
-    ["detections", `${live.detection.armors ?? "—"} armors; plate visible ${live.detection.plate_visible ?? "—"}`],
-    ["aim solution", aim.has_solution ? `yaw ${deg(aim.yaw)}, pitch ${deg(aim.pitch)}, ${aim.status || ""}${aim.suggest_fire ? ", suggests fire" : ""}` : "none"],
-    ["gimbal attitude (emulated board)", live.gimbal ? `yaw ${deg(live.gimbal.yaw)}, pitch ${deg(live.gimbal.pitch)}` : "—"],
-    ["camera frames received", live.camera_frames],
-  ]);
 }
 
 async function pollLive() {
-  if (document.hidden || liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
+  if (document.hidden) return;
+  if (liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
   liveBusy = true;
   try { live = await api("/api/live/state"); } catch (error) { live = { available: false, reason: error.message }; }
   liveBusy = false;
@@ -842,6 +822,7 @@ async function pollLive() {
 
 // ---- robot POV ------------------------------------------------------------------
 async function pollCamera() {
+  if (document.hidden) return;
   const img = $("pov"), msg = $("pov-msg");
   const show = (text) => { img.style.display = "none"; msg.style.display = "block"; msg.textContent = text; };
   if (!status || !status.active) { show("Start a simulation."); $("pov-note").textContent = ""; return; }
@@ -894,12 +875,22 @@ function renderPractice() {
 function renderMatch() {
   const m = matchData;
   const active = !!(m && m.active);
-  for (const id of ["match-start", "match-pause", "match-reset", "reset-match", "set-apply"]) $(id).disabled = !active;
+  for (const id of ["match-start", "match-pause", "match-end", "match-reset", "reset-match", "set-apply"]) $(id).disabled = !active;
   if (!m) return;
+  const referee = !!m.referee_ros;
+  $("match-source").textContent = referee ? "ROS test inputs · not Type C" : "manual values · no referee";
+  $("match-start").textContent = referee ? "Set Running" : "Start Match";
+  $("match-reset").textContent = referee ? "Set Idle" : "Reset Match";
+  $("match-pause").hidden = referee;
+  $("match-end").hidden = !referee;
+  $("reset-match").textContent = referee ? "Set Idle" : "Reset Match";
+  $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
+  for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
+  if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
-  $("match-timer-note").textContent = m.remaining_s !== null ? "remaining" :
+  $("match-timer-note").textContent = referee ? "remaining (injected, no countdown)" : m.remaining_s !== null ? "remaining" :
     "elapsed";
   $("match-start").disabled = !active || m.state === "running" || m.state === "ended";
   $("match-pause").disabled = !active || m.state !== "running";
@@ -930,7 +921,10 @@ function renderMatch() {
     const option = document.createElement("option"); option.value = r.id; option.textContent = r.id; select.append(option);
   }
   if (keep) select.value = keep;
-  $("match-note").textContent = active ? "Pause affects the match timer only." : "";
+  $("match-note").textContent = referee ? m.note : active ? "Pause affects the match timer only." : "";
+  const b = m.behavior;
+  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}` : "";
+  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
 }
 
 async function pollMatch() {
@@ -939,8 +933,7 @@ async function pollMatch() {
   renderPractice();
 }
 
-// ---- P2: parity, modes, faults ---------------------------------------------------
-let parityData = null, paritySelected = null, parityPolledFor = null;
+// ---- modes and faults ------------------------------------------------------------
 
 function describeFaults(faults) {
   const parts = [];
@@ -969,51 +962,17 @@ function renderModes() {
     (status.camera ? " · camera ON (GPU cost: 640×480 @ 30 Hz render)" : "");
 }
 
-async function loadParity() {
-  try { parityData = await api("/api/parity"); } catch { parityData = null; }
-  renderParity();
-}
-
-function renderParity() {
-  const table = $("parity-table");
-  table.textContent = "";
-  if (!parityData) return;
-  $("parity-note").textContent = parityData.saved ?
-    `report saved with run ${parityData.run}` : "static matrix (run the checks for live results)";
-  for (const row of parityData.rows) {
-    const tr = document.createElement("tr");
-    const name = document.createElement("td"); name.textContent = row.name;
-    const group = document.createElement("td"); group.textContent = row.group; group.className = "muted";
-    const v = document.createElement("td");
-    const badge = document.createElement("span"); badge.className = `verdict v-${row.verdict}`; badge.textContent = row.verdict.replace("_", "-");
-    v.append(badge);
-    tr.append(name, group, v);
-    tr.addEventListener("click", () => { paritySelected = row.id; renderParityDetail(); });
-    table.append(tr);
-  }
-  renderParityDetail();
-}
-
-function renderParityDetail() {
-  const row = parityData && parityData.rows.find((r) => r.id === paritySelected);
-  if (!row) return;
-  const live = row.live ? (row.live.pass ? "pass" : "FAIL") + (row.live.detail && typeof row.live.detail === "string" ? `: ${row.live.detail}` : "") : "not checked live";
-  kv($("parity-detail"), [
-    ["interface", row.interface], ["verdict", `${row.verdict} (static ${row.static})`],
-    ["real robot", row.real], ["ArcSim", row.sim], ["latest live result", live],
-    ["differences", (row.differences || []).join(" · ") || "none recorded"], ["evidence", row.evidence],
-  ]);
-}
-
 // ---- polling and actions ------------------------------------------------------
+let statusBusy = false;
 async function poll() {
-  if (pollBusy || document.hidden) return;
-  pollBusy = true;
+  if (statusBusy || document.hidden) return;
+  statusBusy = true;
   try {
     const previousRun = status && status.run && status.run.id;
     status = await api("/api/status");
-    if ((status.run && status.run.id) !== previousRun) loadScene();
-    metrics = await api("/api/metrics");
+    if ((status.run && status.run.id) !== previousRun || !sceneData) await loadScene();
+    renderStatus();
+    if (!document.body.classList.contains("mode-operator")) metrics = await api("/api/metrics");
     const log = await api(`/api/log?since=${logNext}`);
     if (log.lines.length) {
       const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
@@ -1027,11 +986,9 @@ async function poll() {
     loadKeys();
     pollMatch();
     renderModes();
-    const parityKey = `${status.run ? status.run.id : ""}:${status.job ? status.job.kind + status.job.running : ""}`;
-    if (parityKey !== parityPolledFor) { parityPolledFor = parityKey; loadParity(); }
   } catch (error) {
     showError("Lost contact with ArcSim", "Is ./arc still running in its terminal? " + error.message);
-  } finally { pollBusy = false; }
+  } finally { statusBusy = false; }
 }
 
 async function act(path, body, message) {
@@ -1155,6 +1112,7 @@ setInterval(async () => {
 
 $("mode-developer").addEventListener("click", () => setMode("developer"));
 $("scenario").addEventListener("change", () => { storageSet("arcScenario", $("scenario").value); describe(); renderStatus(); loadKeys(); });
+$("control-mode").addEventListener("change", () => { storageSet("arcControlMode:" + $("scenario").value, $("control-mode").value); loadKeys(); });
 function chosenView() { return (document.querySelector('input[name="view"]:checked') || {}).value || "visual"; }
 for (const radio of document.querySelectorAll('input[name="view"]')) {
   radio.addEventListener("change", () => storageSet("arcView", chosenView()));
@@ -1162,7 +1120,9 @@ for (const radio of document.querySelectorAll('input[name="view"]')) {
 { const saved = storageGet("arcView"); const radio = document.querySelector(`input[name="view"][value="${saved}"]`); if (radio) radio.checked = true; }
 function sourceSelection() {
   return {scenario: $("scenario").value, view: chosenView(), source_mode: $("controls-mode").value,
-    autonomy_profile: $("autonomy-profile").value, controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
+    control_mode: $("control-mode").value,
+    autonomy_profile: $("control-mode").value === "full" ? "validation" : $("autonomy-profile").value,
+    controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
 }
 $("controls-mode").addEventListener("change", () => {
   $("controls-local").hidden = $("controls-mode").value !== "local";
@@ -1181,6 +1141,7 @@ for (const what of ["target", "robots", "scenario", "metrics"]) {
 const matchAct = async (body) => { await act("/api/match", body, () => ""); pollMatch(); };
 $("match-start").addEventListener("click", () => matchAct({ action: "start" }));
 $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
+$("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
 $("set-apply").addEventListener("click", () => {
@@ -1188,8 +1149,6 @@ $("set-apply").addEventListener("click", () => {
   $("set-value").value = "";
 });
 window.addEventListener("resize", drawMap);
-$("parity-run").addEventListener("click", () => act("/api/parity", { drive: $("parity-drive").checked },
-  () => "Parity checks running; results appear here when they finish."));
 $("record").addEventListener("click", () => act("/api/record", { action: status && status.recording ? "stop" : "start" }, (r) => r.result));
 $("mark").addEventListener("click", () => {
   const text = $("mark-text").value.trim() || "bookmark";

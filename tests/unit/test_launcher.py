@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import time
+import unittest
 
 import yaml
 
@@ -152,6 +153,28 @@ class Launcher(StandIns):
         return '\n'.join(self.call('GET', '/api/log?since=0')[1]['lines'])
 
     # ---- tests ------------------------------------------------------------
+    def test_control_mode_survives_reset_and_rejects_unsupported_navigation(self):
+        self.launch()
+        code, body = self.call('POST', '/api/start', {'scenario': 'opponent_spin.yaml', 'control_mode': 'nav'})
+        self.assertEqual(code, 409)
+        self.assertIn('Requires', body['error'])
+        code, _ = self.call('POST', '/api/start', {'scenario': 'jetson_autonomy.yaml',
+                                                'control_mode': 'manual', 'view': 'headless'})
+        self.assertEqual(code, 202)
+        state = self.wait_job('start')
+        self.assertEqual(state['job']['rc'], 0, self.log())
+        self.assertEqual(state['run']['control_mode'], 'manual')
+        self.assertEqual(state['modes']['chassis'], 'mcu')
+        self.assertEqual(state['modes']['input'], 'keyboard')
+        with open(os.path.join(self.state, 'args')) as handle:
+            self.assertNotIn('autonomy:=true', handle.read())
+        time.sleep(1.1)
+        self.call('POST', '/api/reset', {'what': 'scenario'})
+        state = self.wait_job('reset')
+        self.assertEqual(state['job']['rc'], 0, self.log())
+        self.assertEqual(state['run']['control_mode'], 'manual')
+        self.assertEqual(state['modes']['input'], 'keyboard')
+
     def test_api_needs_the_token_and_a_local_host(self):
         self.launch()
         self.assertEqual(self.call('GET', '/api/status', token='')[0], 403)
@@ -219,6 +242,10 @@ class Launcher(StandIns):
         self.assertFalse(s['active'])
         self.assertFalse(os.path.exists(os.path.join(self.state, 'running')))
         self.assertEqual(self.run_json()['state'], 'stopped')
+        # Ordinary page reads after Stop must never launch a new container.
+        for endpoint in ('/', '/api/status', '/api/scene', '/api/telemetry', '/api/camera'):
+            self.call('GET', endpoint)
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'running')))
 
     def test_metrics_come_from_the_runs_own_files(self):
         self.launch()
@@ -548,7 +575,11 @@ class Launcher(StandIns):
         for element in ('map', 'pov', 'match-start', 'match-pause', 'match-reset'):
             self.assertIn(f'id="{element}"', page)
             self.assertNotIn(element, dev_only)                 # operator mode shows them
-        self.assertIn('truth-estimate', dev_only)                # developer detail
+        self.assertNotIn('truth-estimate', page)
+        self.assertNotIn('parity-table', page)
+        self.assertIn('<summary>Reset & record</summary>', page)
+        self.assertIn('<summary>Debug</summary>', page)
+        self.assertIn('<summary>Log</summary>', page)
         self.assertIn('manual values · no referee', page)
 
     def test_a_failed_start_is_explained(self):
@@ -663,3 +694,80 @@ class Launcher(StandIns):
 if __name__ == '__main__':
     import unittest
     unittest.main()
+
+
+class TelemetryHotPath(unittest.TestCase):
+    def test_job_finishes_after_ownership_callback(self):
+        import threading
+        from arc_sim.launcher import Job
+        entered, release = threading.Event(), threading.Event()
+        def after(job):
+            entered.set()
+            release.wait(5)
+        job = Job('test', ['/bin/true'], lambda line: None, after)
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertTrue(job.running())
+        finally:
+            release.set()
+            job.thread.join(5)
+        self.assertFalse(job.running())
+
+    def test_state_read_waits_for_writer(self):
+        import fcntl
+        import tempfile
+        import threading
+        from arc_sim import runs
+        with tempfile.TemporaryDirectory() as directory:
+            runs.write(directory, state='ready')
+            with open(os.path.join(directory, 'run.json'), 'r+') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                handle.truncate(0)
+                result = []
+                reader = threading.Thread(target=lambda: result.append(runs.read(directory)))
+                reader.start()
+                reader.join(.05)
+                self.assertTrue(reader.is_alive())
+                handle.write('{"state":"stopped"}')
+                handle.flush()
+            reader.join(5)
+            self.assertEqual(result, [{'state': 'stopped'}])
+
+    def test_stopped_dashboard_does_not_poll_docker(self):
+        from unittest.mock import patch
+        from arc_sim.launcher import Launcher
+        state = {'backend': 'gazebo', 'state': 'stopped'}
+        with patch('arc_sim.cli.runs.current', return_value='/tmp/test-run'), \
+             patch('arc_sim.cli.runs.read', return_value=state), \
+             patch('arc_sim.launcher.threading.Thread', side_effect=AssertionError('Background probe')):
+            launcher = Launcher()
+            self.assertFalse(launcher.status()['active'])
+            self.assertFalse(launcher.status()['active'])
+
+    def test_failed_stop_never_marks_run_stopped(self):
+        from unittest.mock import patch
+        from arc_sim import cli
+        from arc_sim.backends import gazebo
+        for running in (True, None):
+            with self.subTest(running=running), \
+                 patch.object(cli.docker, 'refresh_access'), \
+                 patch.object(cli.docker, 'command', return_value=['docker']), \
+                 patch.object(cli, '_running', return_value=running), \
+                 patch.object(cli.runs, 'read', return_value={}), \
+                 patch.object(cli.runs, 'write') as write, \
+                 patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                     [], 1, '', 'stop failed')):
+                with self.assertRaisesRegex(cli.Abort, 'shutdown is not confirmed'):
+                    cli._stop(gazebo, '/unused')
+                write.assert_not_called()
+
+    def test_bridge_proxy_does_not_probe_docker(self):
+        from unittest.mock import patch
+        from arc_sim.launcher import Launcher
+        state = {'backend': 'gazebo', 'state': 'ready', 'bridge': {'ok': False}}
+        with patch('arc_sim.cli.runs.current', return_value='/tmp/test-run'), \
+             patch('arc_sim.cli.runs.read', return_value=state), \
+             patch('arc_sim.cli.docker.needs_sudo', side_effect=AssertionError('Docker probe')):
+            response, reason = Launcher()._bridge('/state')
+            self.assertIsNone(response)
+            self.assertIn('bridge is not running', reason)

@@ -207,7 +207,7 @@ def controls_snapshot(root):
     if not head(str(root)):
         raise RuntimeError(f'Controls checkout is not a Git working tree: {root}')
     packages = {}
-    for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager'):
+    for name in ('rm_decision_interfaces', 'ultraviolet_odin1_nav', 'ultraviolet_mission_manager', 'ultraviolet_referee_sim'):
         folder = root / 'ros_ws/src' / name
         if not (folder / 'package.xml').is_file():
             raise RuntimeError(f'Missing production package: {folder}')
@@ -217,12 +217,15 @@ def controls_snapshot(root):
                 digest.update(str(path.relative_to(folder)).encode() + b'\0' + path.read_bytes())
         packages[name] = digest.hexdigest()
     script = root / 'ros_ws/src/ultraviolet_odin1_nav/scripts/mcu_velocity_adapter.py'
+    deployment = root / 'config/deployments/shanghai_sentry.yaml'
     return dict(path=str(root), head=head(str(root)), dirty=is_dirty(str(root)), packages=packages,
-                adapter_sha256=hashlib.sha256(script.read_bytes()).hexdigest())
+                adapter_sha256=hashlib.sha256(script.read_bytes()).hexdigest(),
+                deployment_sha256=(hashlib.sha256(deployment.read_bytes()).hexdigest()
+                                   if deployment.is_file() else None))
 
 
 def controls_build_plan(current, previous):
-    """Conservative downstream closure for the three production Controls packages."""
+    """Conservative downstream closure for the selected production Controls packages."""
     if not previous:
         return None  # first build includes ArcSim/CV dependencies too
     changed = {p for p, digest in current['packages'].items()

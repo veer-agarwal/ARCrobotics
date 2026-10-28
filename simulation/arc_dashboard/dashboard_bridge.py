@@ -44,26 +44,42 @@ class Bridge(Node):
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.state, self.lock = state, threading.Lock()
         self.jpeg, self.jpeg_stamp = None, 0.0
+        self.camera_requested_until = 0.0
         self.clock_wall = 0.0
         self.control_file, self.control_pub, self.control_owner = None, None, None
         self.control_at, self.fire_at = 0.0, 0.0
+        self.referee_messages = {}
+        self.referee_pending = None
+        self.referee_ammo = 0
+        self.behavior = None
         self.autonomy = autonomy
         self.state.autonomy['enabled'] = autonomy
         self.state.shooting['enabled'] = shooter
         from std_msgs.msg import Int32, String
         self.fire_pub = self.create_publisher(Int32, '/shooter/fire', 10) if shooter else None
         if autonomy:
-            from geometry_msgs.msg import PoseStamped
-            from nav_msgs.msg import OccupancyGrid
+            from rm_decision_interfaces.msg import GameStatus, RobotStatus
+            from std_msgs.msg import UInt16
             from rclpy.qos import QoSProfile, DurabilityPolicy
             retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.referee_game_pub = self.create_publisher(
+                GameStatus, '/referee_sim/set_game_status', 1)
+            self.referee_robot_pub = self.create_publisher(
+                RobotStatus, '/referee_sim/set_robot_status', 1)
+            self.referee_ammo_pub = self.create_publisher(
+                UInt16, '/arc/referee/ammo', retained)
+            self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
+            for topic, message in (('/game_status', GameStatus), ('/robot_status', RobotStatus)):
+                self.create_subscription(message, topic,
+                    lambda msg, key=topic: self.on_referee(key, msg), 1)
+            from geometry_msgs.msg import PoseStamped
+            from nav_msgs.msg import OccupancyGrid
             self.goal_pub = self.create_publisher(PoseStamped, '/goal_pose', 10)
+            self.create_subscription(String, '/behavior/state', self.on_behavior, retained)
             self.create_subscription(String, '/odin1/localization_source',
                 lambda m: self.state.autonomy.update(localization=m.data), retained)
-            self.create_subscription(String, '/mission/state',
-                lambda m: self.state.autonomy.update(mission=m.data), retained)
             self.create_subscription(OccupancyGrid, '/map',
-                lambda m: self.state.autonomy.update(map_cells=sum(v >= 0 for v in m.data)), retained)
+                lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
         from rclpy.clock import Clock, ClockType
@@ -82,7 +98,7 @@ class Bridge(Node):
         for index, topic in enumerate(PLATE_TOPICS):
             self.create_subscription(Odometry, topic, lambda m, i=index: self.on_plate(m, i), 10)
         self.create_subscription(Bool, '/aim/plate_visible', self.on_visible, 10)
-        self.create_subscription(Image, '/camera/image', self.on_image, qos_profile_sensor_data)
+        self.create_subscription(Image, '/camera/image', self.on_image_raw, qos_profile_sensor_data, raw=True)
         try:
             from cv_auto_aim_interfaces.msg import AimSolution, Armors, GimbalAttitude, Target
         except ImportError:
@@ -96,6 +112,76 @@ class Bridge(Node):
             self.create_subscription(AimSolution, '/aim_solution', self.on_aim, 10)
             self.create_subscription(GimbalAttitude, '/gimbal/attitude', self.on_gimbal, 10)
         self.create_timer(0.05, self.on_tf)
+
+    def on_referee(self, topic, msg):
+        with self.lock:
+            self.referee_messages[topic] = (msg, time.monotonic())
+            pending = self.referee_pending
+            if pending and topic == pending[0] and getattr(msg, pending[1]) == pending[2]:
+                self.referee_pending = None
+
+    def on_behavior(self, msg):
+        try:
+            value = json.loads(msg.data)
+        except (TypeError, ValueError):
+            return
+        if isinstance(value, dict):
+            with self.lock:
+                self.behavior = value
+
+    def referee_status(self):
+        # Caller holds self.lock. Display received state, never optimistic commands.
+        now = time.monotonic()
+        available = self.autonomy and now - self.clock_wall < 0.5
+        for topic in ('/game_status', '/robot_status'):
+            sources = self.get_publishers_info_by_topic(topic) if self.autonomy else []
+            sample = self.referee_messages.get(topic)
+            available = available and (len(sources) == 1 and sources[0].node_name == 'fake_referee'
+                and sources[0].node_namespace == '/' and sample is not None and now - sample[1] < 1.5)
+        data = {'available': bool(available), 'transport': 'ROS test input (not Type C)',
+                'reason': '' if available else 'Waiting for one live production fake_referee source',
+                'ammo': self.referee_ammo, 'behavior': self.behavior}
+        for topic, key, fields in (
+            ('/game_status', 'game', ('game_progress', 'stage_remain_time')),
+            ('/robot_status', 'robot', ('robot_id', 'current_hp', 'shooter_heat', 'team_color', 'is_attacked'))):
+            sample = self.referee_messages.get(topic)
+            data[key] = {name: getattr(sample[0], name) for name in fields} if sample else None
+        return data
+
+    def referee_action(self, body):
+        # Use the production test source's command topics; it alone owns state.
+        import copy
+        with self.lock:
+            if not self.referee_status()['available']:
+                raise ValueError('Referee input unavailable, stale, or has duplicate publishers')
+            if self.referee_pending and time.monotonic() - self.referee_pending[3] < 1.5:
+                raise ValueError('Waiting for the referee to publish the previous change')
+            action = body.get('action')
+            if action in ('start', 'reset', 'end'):
+                msg = copy.deepcopy(self.referee_messages['/game_status'][0])
+                # Confirmed production idle/running fixture values, not a rule engine.
+                msg.game_progress = {'start': 4, 'reset': 0, 'end': 5}[action]
+                self.referee_game_pub.publish(msg)
+                self.referee_pending = ('/game_status', 'game_progress', msg.game_progress, time.monotonic())
+            elif action == 'set' and body.get('field') == 'ammo':
+                from std_msgs.msg import UInt16
+                value = body.get('value')
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
+                    raise ValueError('Ammo must be a whole number from 0 to 65535')
+                self.referee_ammo = int(value)
+                self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
+            elif action == 'set' and body.get('field') in ('hp', 'heat'):
+                value = body.get('value')
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
+                    raise ValueError('HP and heat must be whole numbers from 0 to 65535')
+                msg = copy.deepcopy(self.referee_messages['/robot_status'][0])
+                setattr(msg, 'current_hp' if body['field'] == 'hp' else 'shooter_heat', int(value))
+                self.referee_robot_pub.publish(msg)
+                field = 'current_hp' if body['field'] == 'hp' else 'shooter_heat'
+                self.referee_pending = ('/robot_status', field, int(value), time.monotonic())
+            else:
+                raise ValueError('Supported test inputs: Running, idle, ended, HP, heat and simulated ammo')
+        return {'ok': True, 'message': 'Test input submitted; displayed state comes from the referee publisher'}
 
     def on_clock(self, msg):
         with self.lock:
@@ -264,13 +350,23 @@ class Bridge(Node):
         with self.lock:
             self.state.link = (tr.x, tr.y, tr.z, q.x, q.y, q.z, q.w)
 
-    def on_image(self, msg):
+    def on_image_raw(self, data):
+        # Keep the sensor untouched; deserialize only frames the POV will encode.
         now = time.monotonic()
         with self.lock:
             self.state.camera_frames += 1
+        # Sensor production is unchanged. JPEG conversion is dashboard-only
+        # work, so keep it dormant until a POV client asks for frames.
+        if now > self.camera_requested_until:
+            return
         if now - self._last_encode < self.camera_period:
             return
         self._last_encode = now
+        from rclpy.serialization import deserialize_message
+        from sensor_msgs.msg import Image
+        self.on_image(deserialize_message(data, Image))
+
+    def on_image(self, msg):
         try:
             import cv2
             import numpy as np
@@ -344,7 +440,7 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal'):
+            if self.path not in ('/fire', '/control', '/goal', '/referee'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -353,7 +449,8 @@ def serve(bridge, port):
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise ValueError('Expected a JSON object')
-                result = bridge.operator_action(self.path, body)
+                result = (bridge.referee_action(body) if self.path == '/referee'
+                          else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')
             except (ValueError, OSError) as error:
                 bridge.get_logger().warning(f'Operator request {self.path} rejected: {error}')
@@ -372,6 +469,10 @@ def serve(bridge, port):
             if self.path == '/health':
                 return self._send(200, json.dumps({'ok': True, 'pid': os.getpid()}).encode(),
                                   'application/json')
+            if self.path == '/referee':
+                with bridge.lock:
+                    data = bridge.referee_status()
+                return self._send(200, json.dumps(data).encode(), 'application/json')
             if self.path == '/state':
                 with bridge.lock:
                     data = bridge.state.snapshot()
@@ -380,6 +481,7 @@ def serve(bridge, port):
                 return self._send(200, json.dumps(data).encode(), 'application/json')
             if self.path == '/camera.jpg':
                 with bridge.lock:
+                    bridge.camera_requested_until = time.monotonic() + 1.0
                     jpeg = bridge.jpeg
                 if jpeg is None:
                     return self._send(404, b'{"error": "no camera frame"}', 'application/json')
@@ -404,7 +506,7 @@ def main():
     args, _ = parser.parse_known_args()
     rclpy.init()
     bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy)
-    if args.eval_csv:
+    if args.eval_csv and not args.autonomy:
         EvaluationLog(bridge, args.eval_csv)
     server = serve(bridge, args.port)
     bridge.get_logger().info(f'dashboard bridge on 127.0.0.1:{args.port}')

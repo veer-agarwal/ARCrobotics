@@ -225,7 +225,7 @@ class StandIns(unittest.TestCase):
             shutil.copy(real_adapter, scripts_dir)
         # Stable source selection requires clean, pinned package inputs.
         controls_repo = os.path.join(deps, 'controls_odin1_nav')
-        for package in ('ultraviolet_odin1_nav', 'ultraviolet_mission_manager', 'rm_decision_interfaces'):
+        for package in ('ultraviolet_odin1_nav', 'ultraviolet_mission_manager', 'ultraviolet_referee_sim', 'rm_decision_interfaces'):
             folder = os.path.join(controls_repo, 'ros_ws', 'src', package)
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, 'package.xml'), 'w') as f:
