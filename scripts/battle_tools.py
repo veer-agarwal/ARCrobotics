@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collectors and summary for scripts/profile_battle.sh (Battle Practice, Match Autonomy).
+"""Collectors, summary and checks for scripts/profile_battle.sh and scripts/check_battle.sh.
 
 Every collector waits until --start-at (epoch seconds) and records for --duration,
 so all of them cover the same window. The ArcSim container and WSL share one
@@ -12,6 +12,8 @@ kernel, so their clocks agree.
   dashboard  on WSL: polls the launcher like the dashboard page does (operator
              mode), recording each request's latency. CSV.
   summarize  OUT_DIR: summary.json and summary.md from what the others saved.
+  check      in the container: one phase of scripts/check_battle.sh (running,
+             recover, resume), PASS/FAIL lines, exit status 1 on any FAIL.
 """
 import argparse
 import csv
@@ -259,6 +261,153 @@ def cmd_dashboard(a):
     sys.stdout.flush()
 
 
+# ---------------------------------------------------------------- check (container)
+
+def processes_running(*patterns):
+    """{pattern: running} for script names, from /proc (this container only)."""
+    found = dict.fromkeys(patterns, False)
+    for entry in os.scandir('/proc'):
+        if entry.name.isdigit():
+            try:
+                args = Path(entry.path, 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+            except OSError:
+                continue
+            for pattern in patterns:
+                found[pattern] |= pattern in args
+    return found
+
+
+def cmd_check(a):
+    """One phase of scripts/check_battle.sh. PASS/FAIL lines; exit 1 on any FAIL."""
+    import math
+    import rclpy
+    from action_msgs.msg import GoalStatusArray
+    from cv_auto_aim_interfaces.msg import AimSolution, GimbalAttitude
+    from lifecycle_msgs.srv import GetState
+    from nav_msgs.msg import Odometry
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+    from std_msgs.msg import Bool, String
+
+    rclpy.init()
+    node = rclpy.create_node('arc_check_battle')
+    latched = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE,
+                         durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    seen = dict(mission=None, behavior={}, healthy=[], solutions=[], attitude=None, poses=[], goals={}, hits=[])
+    started = time.time()
+
+    def on_behavior(m):
+        try:
+            seen['behavior'] = json.loads(m.data)
+        except ValueError:
+            pass
+
+    def on_status(m):
+        for s in m.status_list:
+            goal = seen['goals'].setdefault(bytes(s.goal_info.goal_id.uuid).hex(), dict(first=time.time()))
+            goal['status'] = s.status
+
+    def on_solution(m):
+        attitude = seen['attitude']
+        error = (math.degrees(abs(math.atan2(math.sin(m.yaw - attitude.yaw), math.cos(m.yaw - attitude.yaw))))
+                 if (attitude is not None and m.has_solution) else None)
+        seen['solutions'].append((time.time(), m.has_solution, error))
+
+    node.create_subscription(String, '/mission/state', lambda m: seen.update(mission=m.data.strip()), latched)
+    node.create_subscription(String, '/behavior/state', on_behavior, latched)
+    node.create_subscription(GoalStatusArray, '/navigate_to_pose/_action/status', on_status, latched)
+    node.create_subscription(Bool, '/mcu/bridge_healthy', lambda m: seen['healthy'].append((time.time(), m.data)), 10)
+    node.create_subscription(AimSolution, '/aim_solution', on_solution, 50)
+    node.create_subscription(GimbalAttitude, '/gimbal/attitude', lambda m: seen.update(attitude=m), 50)
+    # Movement from the pose. Production publishes /robot/odometry best-effort.
+    node.create_subscription(Odometry, '/robot/odometry', lambda m: seen['poses'].append(
+        (m.pose.pose.position.x, m.pose.pose.position.y)), qos_profile_sensor_data)
+    node.create_subscription(Bool, '/aim/hit', lambda m: seen['hits'].append(m.data), 50)
+
+    def travelled():
+        poses = seen['poses']
+        return max((math.dist(poses[0], p) for p in poses), default=0.0)
+    failures = []
+
+    def report(name, passed, detail):
+        print(f"{'PASS' if passed else 'FAIL'}  {name:<16} {detail}", flush=True)
+        if not passed:
+            failures.append(name)
+
+    def spin_until(predicate, timeout):
+        end = time.time() + timeout
+        while time.time() < end and not predicate():
+            rclpy.spin_once(node, timeout_sec=0.05)
+        return predicate()
+
+    def spin_for(seconds):
+        spin_until(lambda: False, seconds)
+
+    def new_goal(status_ok):
+        return any(g['first'] >= started - 1.0 and g.get('status') in status_ok for g in seen['goals'].values())
+
+    def mcu(window):
+        # Each phase is a new node: it may not have discovered the topic yet.
+        if spin_until(lambda: bool(seen['healthy']), 15.0):
+            spin_until(lambda: seen['healthy'][-1][0] - seen['healthy'][0][0] >= window, window + 5.0)
+        recent = [ok for t, ok in seen['healthy'] if t >= time.time() - window]
+        alive = processes_running('virtual_mcu.py', 'mcu_velocity_adapter.py')
+        report('mcu', bool(recent) and sum(recent) / len(recent) >= 0.9 and recent[-1] and all(alive.values()),
+               f'/mcu/bridge_healthy {sum(recent)}/{len(recent)} true in {window:.0f} s; processes {alive}')
+
+    if a.phase == 'running':
+        ok = spin_until(lambda: seen['mission'] == 'APPROACH_OBJECTIVE', a.timeout)
+        report('match', ok, f'mission {seen["mission"]} (want APPROACH_OBJECTIVE)')
+        states = {}
+        for server in ('controller_server', 'planner_server', 'behavior_server', 'bt_navigator'):
+            client = node.create_client(GetState, f'/{server}/get_state')
+            label_ = 'unreachable'
+            if client.wait_for_service(timeout_sec=10.0):
+                future = client.call_async(GetState.Request())
+                rclpy.spin_until_future_complete(node, future, timeout_sec=5.0)
+                label_ = future.result().current_state.label if future.result() else 'no answer'
+            states[server] = label_
+        report('nav2', all(v == 'active' for v in states.values()), str(states))
+        ok = spin_until(lambda: any(g.get('status') in (2, 4) for g in seen['goals'].values()), a.timeout)
+        report('nav2 goal', ok, f'{len(seen["goals"])} NavigateToPose goal(s); behavior {seen["behavior"].get("mode")} '
+                                f'{seen["behavior"].get("goal")}')
+        seen['solutions'].clear()
+        seen['poses'].clear()
+        seen['hits'].clear()
+        spin_for(a.window)
+        mcu(a.window)
+        report('moving', travelled() > 0.10, f'the patrolling Sentry moved {travelled():.2f} m in {a.window:.0f} s')
+        total = len(seen['solutions'])
+        good = [e for _, has, e in seen['solutions'] if has and e is not None]
+        median = statistics.median(good) if good else None
+        hits = f'{sum(seen["hits"]) / len(seen["hits"]):.0%}' if seen['hits'] else 'n/a'
+        # 10 deg: the gimbal follows the commands. Firmware filtering lags a command that
+        # moves with the chassis, so the error is several degrees while the Sentry drives.
+        report('auto-aim', total >= 10 * a.window and len(good) >= 0.5 * total and median is not None
+               and median <= 10.0,
+               f'{total / a.window:.0f} Hz aim_solution, {len(good) / max(1, total):.0%} with a solution, '
+               f'gimbal vs command median {median if median is None else round(median, 2)} deg, '
+               f'/aim/hit {hits}')
+    else:
+        want = dict(recover=('RECOVER_HOME', 'home_'), resume=('APPROACH_OBJECTIVE', 'patrol_'))[a.phase]
+        ok = spin_until(lambda: seen['mission'] == want[0] and str(seen['behavior'].get('goal', '')).startswith(want[1]),
+                        a.timeout)
+        report('behavior', ok, f'mission {seen["mission"]}, behavior {seen["behavior"].get("mode")} '
+                               f'{seen["behavior"].get("goal")} (want {want[0]}, {want[1]}*)')
+        ok = spin_until(lambda: new_goal((2, 4)), a.timeout)
+        report('nav2 goal', ok, 'a goal sent after the HP change is ' + (
+            'executing or reached' if ok else 'missing, rejected or aborted: ' + str(
+                [g.get('status') for g in seen['goals'].values() if g['first'] >= started - 1.0])))
+        # Information only: whether the Sentry can reach the new goal depends on what live
+        # mapping has observed (the production planner only plans through cleared cells).
+        seen['poses'].clear()
+        spin_until(lambda: travelled() > 0.10 or new_goal((4,)), a.window)
+        print(f'INFO  {"moving":<16} moved {travelled():.2f} m in up to {a.window:.0f} s'
+              + (', goal reached' if new_goal((4,)) else ''), flush=True)
+        mcu(a.window)
+    rclpy.try_shutdown()
+    return 1 if failures else 0
+
+
 # ---------------------------------------------------------------- summarize
 
 def percentile(values, p):
@@ -441,8 +590,13 @@ def main():
             p.add_argument('--bridge', action='store_true',
                            help="poll the dashboard bridge's endpoints (in the container) instead")
     sub.add_parser('summarize').add_argument('out_dir')
+    p = sub.add_parser('check')
+    p.add_argument('--phase', choices=['running', 'recover', 'resume'], required=True)
+    p.add_argument('--timeout', type=float, default=60.0, help='s to wait for each condition')
+    p.add_argument('--window', type=float, default=5.0, help='s of samples for rates and health')
     a = parser.parse_args()
-    commands = dict(sample=cmd_sample, host=cmd_host, dashboard=cmd_dashboard, summarize=cmd_summarize)
+    commands = dict(sample=cmd_sample, host=cmd_host, dashboard=cmd_dashboard, summarize=cmd_summarize,
+                    check=cmd_check)
     sys.exit(commands[a.command](a) or 0)
 
 
