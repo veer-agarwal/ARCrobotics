@@ -359,14 +359,14 @@ def cmd_summarize(a):
 
     window = next((r for r in records if r.get('event') == 'window'), None)
     goal_events = [r for r in records if r.get('event') == 'goal']
-    final, cancel_requested = {}, set()
+    final = {}
     for e in goal_events:
         final[e['goal']] = e
-        if e['status'] == 'canceling':
-            cancel_requested.add(e['goal'])
-    # A goal the behavior node replaces (an HP change) is cancelled, and Nav2 then reports
-    # it aborted ("Received goal preemption request"): that is a preemption, not a failure.
-    outcome = {g: ('preempted' if e['status'] in ('aborted', 'canceled') and g in cancel_requested
+    accepted = sorted(e['accepted_at'] for e in final.values())
+    # A goal the behavior node replaces (an HP change) ends aborted or canceled as Nav2
+    # accepts the next one: a preemption, not a failure.
+    outcome = {g: ('preempted' if e['status'] in ('aborted', 'canceled')
+                   and any(abs(t - e['t']) <= 1.0 for t in accepted if t != e['accepted_at'])
                    else e['status']) for g, e in final.items()}
     durations = [e['t'] - e['accepted_at'] for g, e in final.items() if outcome[g] == 'succeeded']
     nav = dict(goals_seen=len(final), succeeded=sum(o == 'succeeded' for o in outcome.values()),
@@ -442,7 +442,8 @@ def main():
                            help="poll the dashboard bridge's endpoints (in the container) instead")
     sub.add_parser('summarize').add_argument('out_dir')
     a = parser.parse_args()
-    dict(sample=cmd_sample, host=cmd_host, dashboard=cmd_dashboard, summarize=cmd_summarize)[a.command](a)
+    commands = dict(sample=cmd_sample, host=cmd_host, dashboard=cmd_dashboard, summarize=cmd_summarize)
+    sys.exit(commands[a.command](a) or 0)
 
 
 if __name__ == '__main__':
