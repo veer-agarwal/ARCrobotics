@@ -248,6 +248,7 @@ class Launcher:
         self._views = (0.0, None, {})     # (when, run id, {gazebo, rviz})
         self._health_lock = threading.Lock()
         self._health = (0.0, None, None)
+        self._relay = (None, None)        # (run id, bridge_relay.Relay) when direct is refused
 
     # ---- log ------------------------------------------------------------
     def log(self, line):
@@ -463,9 +464,11 @@ class Launcher:
 
     # ---- live view and game state ------------------------------------------
     def _bridge(self, path, timeout=1.0, body=None):
-        """(status, body, content type) from the dashboard bridge, or a reason."""
-        import urllib.error
-        import urllib.request
+        """(status, body, content type) from the dashboard bridge, or a reason.
+
+        Directly on 127.0.0.1 when that reaches the container (Linux). When it is refused
+        (Docker Desktop on WSL2), through bridge_relay for the rest of the run."""
+        from . import bridge_relay
         from .backends import gazebo
         run = cli.status_data(deps=False, probe=False)['run']
         if not run or run['state'] != 'ready':
@@ -475,15 +478,21 @@ class Launcher:
             return None, ('the dashboard bridge is not running in this run'
                           + (f': {bridge["error"]}' if bridge.get('error') else
                              ' (started with --no-bridge, or before the bridge existed)'))
+        relay_run, relay = self._relay
         try:
-            request = urllib.request.Request(f'http://127.0.0.1:{gazebo.BRIDGE_PORT}{path}',
-                data=None if body is None else json.dumps(body).encode(),
-                headers={} if body is None else {'Content-Type': 'application/json'})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return (response.status, response.read(),
-                        response.headers.get('Content-Type', 'application/json')), None
-        except urllib.error.HTTPError as error:
-            return (error.code, error.read(), 'application/json'), None
+            if relay_run != run['id']:
+                try:
+                    return bridge_relay.fetch(gazebo.BRIDGE_PORT, path, body, timeout), None
+                except OSError as error:
+                    if not bridge_relay.refused(error):
+                        raise
+                if relay is not None:
+                    relay.close()
+                relay = bridge_relay.Relay(docker.command() + [
+                    'exec', '-i', gazebo.CONTAINER, 'python3', '-u', bridge_relay.SCRIPT,
+                    '--port', str(gazebo.BRIDGE_PORT)])
+                self._relay = (run['id'], relay)
+            return relay.request(path, body, timeout), None
         except OSError as error:
             return None, f'the dashboard bridge does not answer: {error}'
 
@@ -814,6 +823,8 @@ class Launcher:
             return
         self.shutting_down = True
         self.stop_controller()
+        if self._relay[1] is not None:
+            self._relay[1].close()
         if self._busy():
             if self.job.kind in ('start', 'reset'):
                 _say('Interrupting the start in progress ...')
