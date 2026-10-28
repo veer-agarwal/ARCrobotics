@@ -1,8 +1,8 @@
 schema: arc-scenario/1
 name: jetson_autonomy
-title: Obstacle Course
+title: Autonomy Practice
 category: practice
-description: Single Sentry in the test arena with a central obstacle. Nav2 uses ideal Odin pose and the noise-free LiDAR baseline; noisy-sensor robustness is unverified.
+description: Test patrol, retreat, and click-to-navigate in the obstacle arena.
 backend: gazebo
 world: test_arena
 mode: free

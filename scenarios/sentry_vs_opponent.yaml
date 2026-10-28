@@ -9,9 +9,9 @@
 # Idealized: detections come from ground truth, not from a camera image.
 schema: arc-scenario/1
 name: sentry_vs_opponent
-title: Sentry vs opponent (free practice)
+title: Battle Practice
 category: practice
-description: Red Sentry with auto-aim against the four-plate opponent; one controller drives both.
+description: Drive, aim, and fire against the four-plate opponent.
 backend: gazebo
 world: arc_2026_3v3
 mode: free

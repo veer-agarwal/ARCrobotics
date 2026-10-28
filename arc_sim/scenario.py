@@ -163,7 +163,7 @@ def control_modes(scenario):
         ('aim', 'Manual driving + aim stack', aim and not robot['stack']['nav'],
          'Requires an existing aim scenario; combined Nav2 and aim is unsupported.'),
         ('gamepad', 'Manual — Gamepad', False, 'Gamepad input is not implemented.'),
-        ('full', 'Sentry Behavior', nav,
+        ('full', 'Match Autonomy', nav,
          'Requires the validated single-Sentry obstacle-course spawn and Odin sensors.'),
     ]
     if test:

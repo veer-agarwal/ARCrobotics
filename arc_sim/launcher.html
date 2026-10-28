@@ -186,7 +186,7 @@
         <div class="set-row dev">
           <select id="set-robot" aria-label="Robot"></select>
           <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="text" id="set-value" size="5" placeholder="value" aria-label="Manual value">
+          <input type="number" id="set-value" size="5" min="0" max="65535" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
@@ -199,8 +199,8 @@
     <div class="stack">
       <section class="card">
         <h2>Scenario</h2>
-        <label>Controls source <select id="controls-mode"><option value="stable">Stable</option><option value="local">Local Development</option></select></label>
-        <div id="controls-local" hidden>
+        <label class="dev">Controls source <select id="controls-mode"><option value="stable">Stable</option><option value="local">Local Development</option></select></label>
+        <div class="dev" id="controls-local" hidden>
           <label>Controls checkout <input id="controls-path" placeholder="/home/you/controls_odin1_nav" style="width:95%"></label>
           <label><input id="controls-demo" type="checkbox"> Test speed limit: 0.1 m/s</label>
           <small>Start rebuilds changes. Stop before editing.</small>
@@ -208,13 +208,13 @@
         </div>
         <small class="dev" id="controls-source-note"></small>
         <select id="scenario" aria-label="Scenario"></select>
-        <label>Control Mode <select id="control-mode" aria-label="Control Mode"></select></label>
-        <label>Autonomy runtime <select id="autonomy-profile">
+        <label>Robot control <select id="control-mode" aria-label="Robot control"></select></label>
+        <label class="dev">Autonomy runtime <select id="autonomy-profile">
           <option value="practice">Practice — lean runtime</option>
           <option value="validation">Validation — camera and full diagnostics</option>
         </select></label>
         <div class="desc" id="desc"></div>
-        <div class="views-choice" role="radiogroup" aria-label="How to run it">
+        <div class="views-choice dev" role="radiogroup" aria-label="How to run it">
           <label><input type="radio" name="view" value="visual" checked>
             <div><b>Visual / Interactive</b><span>Gazebo and RViz available</span></div></label>
           <label><input type="radio" name="view" value="headless">
@@ -387,6 +387,7 @@ function kv(table, rows) {
 
 // ---- scenarios and keys ---------------------------------------------------
 const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
+const OPERATOR_SCENARIOS = new Set(["jetson_autonomy.yaml", "sentry_vs_opponent.yaml"]);
 
 async function loadScenarios() {
   scenarios = (await api("/api/scenarios")).scenarios;
@@ -397,7 +398,7 @@ function renderScenarioOptions() {
   const select = $("scenario");
   const remembered = select.value || storageGet("arcScenario");
   const developer = !document.body.classList.contains("mode-operator");
-  const visible = scenarios.filter((s) => developer || (s.category === "practice" && s.runnable));
+  const visible = scenarios.filter((s) => developer || (OPERATOR_SCENARIOS.has(s.file) && s.runnable));
   select.textContent = "";
   for (const [category, label] of CATEGORIES) {
     const items = visible.filter((s) => s.category === category);
@@ -993,12 +994,15 @@ async function poll() {
 
 async function act(path, body, message) {
   actionError = null;
+  let ok = false;
   try {
     const result = await api(path, body);
     notice = message ? message(result) : "";
+    ok = true;
   } catch (error) { actionError = error.message; notice = ""; }
   poll();
   loadRuns();
+  return ok;
 }
 
 $("mode-operator").addEventListener("click", () => setMode("operator"));
@@ -1138,15 +1142,27 @@ $("view-rviz").addEventListener("click", () => act("/api/view", { which: "rviz" 
 for (const what of ["target", "robots", "scenario", "metrics"]) {
   $(`reset-${what}`).addEventListener("click", () => act("/api/reset", { what }, (r) => `Reset ${what}: ${r.result}`));
 }
-const matchAct = async (body) => { await act("/api/match", body, () => ""); pollMatch(); };
+const matchAct = async (body, message = () => "") => {
+  const ok = await act("/api/match", body, message);
+  await pollMatch();
+  return ok;
+};
 $("match-start").addEventListener("click", () => matchAct({ action: "start" }));
 $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
-$("set-apply").addEventListener("click", () => {
-  matchAct({ action: "set", robot: $("set-robot").value, field: $("set-field").value, value: $("set-value").value });
-  $("set-value").value = "";
+$("set-apply").addEventListener("click", async () => {
+  const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
+  if (!/^\d+$/.test(value) || Number(value) > 65535) {
+    actionError = "Enter a whole number from 0 to 65535.";
+    renderStatus();
+    return;
+  }
+  const ok = await matchAct(
+    { action: "set", robot: $("set-robot").value, field, value },
+    () => `${field.toUpperCase()} set to ${value}.`);
+  if (ok) input.value = "";
 });
 window.addEventListener("resize", drawMap);
 $("record").addEventListener("click", () => act("/api/record", { action: status && status.recording ? "stop" : "start" }, (r) => r.result));
