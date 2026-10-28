@@ -159,7 +159,7 @@ docker exec arc-sim /arc/docker/entry.sh bash -c '
     printenv | grep -E "^(RMW_|ROS_|FASTRTPS|FASTDDS|CYCLONE|GZ_|GALLIUM|MESA|LIBGL|__GLX|NVIDIA|QT_)" | sort
     echo "-- ros2 doctor (middleware)"; timeout 30 ros2 doctor --report 2>/dev/null | sed -n "/RMW MIDDLEWARE/,/^ *$/p"
     echo "-- GPU devices"; ls -l /dev/dxg /dev/dri 2>&1 | head -5
-    echo "-- Gazebo renderer (ogre2.log)"; grep -hiE "GL_RENDERER|GL_VENDOR|GL_VERSION|EGL" "$HOME/.gz/rendering/ogre2.log" 2>/dev/null | head -8
+    echo "-- Gazebo renderer (ogre2.log)"; grep -hE "GL_RENDERER|GL_VENDOR|GL_VERSION|EGL Device" "$HOME/.gz/rendering/ogre2.log" 2>/dev/null | sort -u -k2 | head -8
 ' > "$OUT/container_env.txt" 2>&1 || true
 WORLD=$(docker exec arc-sim /arc/docker/entry.sh bash -c 'gz topic -l' 2>/dev/null | grep -oE '^/world/[^/]+/stats$' | head -1 || true)
 [[ -n $WORLD ]] || fail "no Gazebo world statistics topic"
