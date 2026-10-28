@@ -131,3 +131,20 @@ default rate.
 | after (f3-bridge-clock, -2) | 0.664 / 0.664 (+3 %) | 0.655 / 0.656 | 10.4 | 64 % |
 
 The check passed: aim 91 % / 3.6 deg / 96 %.
+
+## Tried and not committed (no measurable effect at the default clock)
+
+| Change | RTF median | Container CPU | Notes |
+|---|---|---|---|
+| Optimised C++ build (`CMAKE_BUILD_TYPE=Release` in `docker/entry.sh`) | 0.650 | 10.5 | The CV nodes, OctoMap (12 to 10 %) and the shooter plugin barely changed. Their CPU is mostly the ROS client libraries handling `/clock`, which are already optimised. |
+| Ground-truth detector without its 1 ms delivery timer when `latency_s` is 0 | 0.646 | 10.4 | Detector CPU 56 to 48 %, total unchanged. |
+
+**Not tried.** Rendering the POV camera only while it is viewed: the dashboard page
+requests a POV frame every 160 ms whenever its tab is visible, so it would only help with
+the tab hidden. (POV off entirely: +3 %.)
+
+**What still limits the default.** About 50 sim-time nodes each take every Gazebo
+clock tick, one subscription each. The only duplicate was the bridge's, removed above.
+Removing a subscriber helped. Removing a timer of the same rate did not. That fits the
+cost sitting with the publisher (the parameter bridge, one thread at about 57 %),
+which sends every tick to every reader. Hence `ros_clock_hz`.
