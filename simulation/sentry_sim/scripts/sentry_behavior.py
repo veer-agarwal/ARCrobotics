@@ -131,23 +131,26 @@ class SentryBehavior(Node):
     def start_pose(self, name, values, mode):
         self.generation += 1
         generation = self.generation
-        if self.goal_handle is not None:
-            self.goal_handle.cancel_goal_async()
-            self.goal_handle = None
+        previous, self.goal_handle = self.goal_handle, None
         if self.spin_handle is not None:
             self.spin_handle.cancel_goal_async()
             self.spin_handle = None
         self.mode, self.goal_name = mode, name
         self.publish_state('waiting for production Nav2')
         if not self.nav.wait_for_server(timeout_sec=0.0):
+            if previous is not None:
+                previous.cancel_goal_async()
             if self.retry_timer is None:
                 self.retry_timer = self.create_timer(
                     0.25, lambda: self.retry_pose(generation, name, values, mode))
             return
         request = NavigateToPose.Goal()
         request.pose = self.pose(values)
+        # The previous NavigateToPose goal is not cancelled: Nav2 preempts it with this
+        # one. A cancel that Nav2 handles after this goal has arrived aborts both
+        # (bt_navigator "Aborting handle"), which left the Sentry idle in RECOVER_HOME.
         future = self.nav.send_goal_async(request)
-        future.add_done_callback(lambda f: self.goal_response(f, generation, name, mode))
+        future.add_done_callback(lambda f: self.goal_response(f, generation, name, mode, previous))
 
     def retry_pose(self, generation, name, values, mode):
         if generation != self.generation:
@@ -158,11 +161,15 @@ class SentryBehavior(Node):
             self.retry_timer = None
             self.start_pose(name, values, mode)
 
-    def goal_response(self, future, generation, name, mode):
-        if generation != self.generation:
-            return
+    def goal_response(self, future, generation, name, mode, previous=None):
         handle = future.result()
+        if generation != self.generation:
+            if handle.accepted and self.mode == 'stopped':
+                handle.cancel_goal_async()    # stopped while this goal was on its way
+            return
         if not handle.accepted:
+            if previous is not None:
+                previous.cancel_goal_async()  # nothing replaced it
             self.cancel_motion('Nav2 rejected goal')
             return
         self.goal_handle = handle
