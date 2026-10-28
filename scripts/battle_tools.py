@@ -536,7 +536,7 @@ def cmd_summarize(a):
                 pass
 
     env = (out / 'environment.txt').read_text() if (out / 'environment.txt').exists() else ''
-    clock = re.search(r'ros_clock_hz (\S+)', env)
+    clock = re.search(r'^scenario .* ros_clock_hz (\S+)$', env, re.M)  # the profile line, not git's
     summary = dict(
         out_dir=str(out), window_s=window['duration'] if window else None,
         ros_clock_hz=clock[1] if clock else 'default',
