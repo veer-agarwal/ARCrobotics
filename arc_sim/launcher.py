@@ -284,9 +284,11 @@ class Launcher:
             raise ActionError(f'unknown scenario {file!r}')
         if not known[file]['runnable']:
             raise ActionError(f'{file} cannot run yet: ' + '; '.join(known[file]['problems']))
+        selected = None
         if control_mode:
             try:
-                cli._load_scenario(os.path.join(paths.SCENARIOS_DIR, file), control_mode)
+                selected, _backend = cli._load_scenario(
+                    os.path.join(paths.SCENARIOS_DIR, file), control_mode)
             except cli.Abort as error:
                 raise ActionError(str(error))
         run = cli.status_data(deps=False, probe=False)['run']
@@ -303,9 +305,12 @@ class Launcher:
         argv = [ARC, 'up', os.path.join(paths.SCENARIOS_DIR, file), '--detach', '--source-mode', source_mode]
         if control_mode:
             argv += ['--control-mode', control_mode]
-        if file == 'jetson_autonomy.yaml':
+        selected_robot = (next((r for r in selected['robots'] if r['type'] == 'sentry'), None)
+                          if selected else None)
+        if selected_robot and selected_robot['stack']['nav']:
             argv += ['--autonomy-profile',
-                     'validation' if verify or control_mode == 'full' else autonomy_profile]
+                     'validation' if verify or control_mode == 'full'
+                     or file == 'sentry_vs_opponent.yaml' else autonomy_profile]
         if source_mode == 'local':
             if not isinstance(controls_checkout, str) or not os.path.isabs(os.path.expanduser(controls_checkout)):
                 raise ActionError('Choose an absolute Controls checkout path')
@@ -491,9 +496,10 @@ class Launcher:
         if kind in ('gamepad', 'browser_keyboard'):
             self.want_controller.clear()
             self.stop_controller()
-        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal'):
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent'):
             raise ActionError('Unknown operator action')
-        result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire' else '/control',
+        result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire'
+            else '/opponent' if kind == 'opponent' else '/control',
             body=dict(body, release=True) if kind == 'release' else body)
         if result is None:
             raise ActionError(reason)
@@ -532,7 +538,7 @@ class Launcher:
         active = bool(run and run['state'] in ('starting', 'ready'))
         data = dict(match.status(run['dir'] if active else None, loaded if active else None),
                     active=active)
-        if active and run.get('control_mode') == 'full':
+        if active and loaded and loaded['referee']['enabled']:
             result, reason = self._bridge('/referee')
             received = json.loads(result[1]) if result and result[0] == 200 else {}
             game, robot = received.get('game') or {}, received.get('robot') or {}

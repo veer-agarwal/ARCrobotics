@@ -50,6 +50,7 @@ class SentryBehavior(Node):
         self.declare_parameter('config_file', '')
         self.declare_parameter('config_source', '')
         self.declare_parameter('team', 'red')
+        self.declare_parameter('publish_aim', True)
         path = self.get_parameter('config_file').value
         self.config = load_behavior(path)
         self.team = self.get_parameter('team').value
@@ -59,7 +60,8 @@ class SentryBehavior(Node):
         retained = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.state_pub = self.create_publisher(String, '/behavior/state', retained)
-        self.aim_pub = self.create_publisher(AimSolution, '/aim_solution', 10)
+        self.aim_pub = (self.create_publisher(AimSolution, '/aim_solution', 10)
+                        if self.get_parameter('publish_aim').value else None)
         self.nav = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.spin = ActionClient(self, Spin, '/spin')
         self.create_subscription(String, '/mission/state', self.on_mission, retained)
@@ -219,7 +221,7 @@ class SentryBehavior(Node):
         self.start_patrol()
 
     def sweep_tick(self):
-        if self.mission != ACTIVE:
+        if self.mission != ACTIVE or self.aim_pub is None:
             return
         now = self.get_clock().now()
         period = float(self.config['sweep']['period_s'])

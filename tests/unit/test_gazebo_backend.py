@@ -426,10 +426,15 @@ class DashboardBridge(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(bridge, 'dashboard_bridge.py')))
         self.assertFalse(os.path.exists(os.path.join(bridge, 'package.xml')))
 
-    def test_bridge_never_commands_gimbal_or_changes_production_parameters(self):
+    def test_bridge_never_commands_gimbal_or_changes_production_aim_parameters(self):
         with open(os.path.join(paths.SIMULATION_DIR, 'arc_dashboard', 'dashboard_bridge.py')) as handle:
             text = handle.read()
-        for writer in ('create_client', 'set_parameters', 'call_async', "create_publisher(AimSolution", "create_publisher(GimbalAttitude"):
+        # The only parameter client selects the simulated opponent's existing
+        # trajectory. The dashboard never writes production CV or gimbal nodes.
+        self.assertIn("create_client(SetParameters, '/aim_target_driver/set_parameters')", text)
+        for writer in ('/armor_tracker_node/set_parameters', '/armor_processor_node/set_parameters',
+                       '/aim_solver_node/set_parameters', '/stm32_serial_bridge_node/set_parameters',
+                       "create_publisher(AimSolution", "create_publisher(GimbalAttitude"):
             self.assertNotIn(writer, text)
 
 

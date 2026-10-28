@@ -79,8 +79,6 @@ def capability_errors(scenario):
     if len(opponents) > 1:
         errors.append(f'{len(opponents)} opponents: the four-plate opponent\'s topics '
                       '(/aim_target/*) are global, so only one can exist today')
-    if scenario['referee']['enabled']:
-        errors.append('referee.enabled: the referee is not wired into arc yet')
     for r in sentries:
         if r['control'] != 'stack':
             errors.append(f'{r["id"]}: control {r["control"]} is not supported for a Sentry; '
@@ -93,10 +91,10 @@ def capability_errors(scenario):
                           'enable both or neither')
         if r['stack']['nav'] and (r['stack'].get('localization') != 'odin_emulated'
                 or r['chassis'] != 'mcu' or not r['sensors']['odin1_lidar']
-                or r['stack']['autoaim'] or r.get('input') != 'nav'):
-            errors.append('stack.nav requires odin_emulated, chassis mcu, Odin sensors, input nav, and no autoaim')
+                or r.get('input') != 'nav'):
+            errors.append('stack.nav requires odin_emulated, chassis mcu, Odin sensors, and input nav')
         if r.get('input') == 'nav' and not r['stack']['nav']:
-            errors.append('input nav requires stack.nav and odin_emulated; select jetson_autonomy')
+            errors.append('input nav requires stack.nav and odin_emulated; select a navigation control mode')
         if r['stack']['detector'] != 'ground_truth':
             errors.append(f'{r["id"]}: detector: real is blocked on CV_Detection changes: a ROS '
                           'image camera backend (MR CV-1) and inference on the x86 simulator image '
@@ -220,8 +218,13 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     if robot['stack']['nav']:
         args.append('autonomy:=true')
         args.append('autonomy_profile:=' + scenario.get('autonomy_profile', 'validation'))
+    if scenario['referee']['enabled']:
+        args.append('referee_sim:=true')
     if scenario.get('control_mode') == 'full':
         args += ['behavior:=true', 'aim_gimbal:=true']
+        if combined(scenario):
+            # The production auto-aim chain already owns Type C and the gimbal.
+            args.append('behavior_aim:=false')
     if robot.get('shooter'):
         args.append('shooter:=true')
     args.append(f'record:={_bool(scenario["metrics"]["bag"])}')
@@ -446,6 +449,8 @@ def required_topics(scenario):
         names += ['/camera/image']
     if combined(scenario):
         names += PLATE_TOPICS + ['/detector/armors', '/aim_solution', '/gimbal/attitude']
+    if scenario['referee']['enabled']:
+        names += ['/game_status', '/robot_status']
     return names
 
 
@@ -662,7 +667,7 @@ BRIDGE_PORT = int(os.environ.get('ARC_BRIDGE_PORT', '8767'))
 BRIDGE_PATTERN = '[d]ashboard_bridge[.]py'
 
 
-def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False):
+def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False, referee=False):
     """Start the dashboard bridge in the running container and wait until it
     answers. The script names the program through a variable so its own text
     never matches BRIDGE_PATTERN."""
@@ -674,7 +679,8 @@ def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False):
             'exit 0; fi; '
             f'b=dashboard_bridge; nohup python3 /arc/simulation/arc_dashboard/$b.py --port {port} '
             f'--eval-csv {shlex.quote(f"{RUNS_MOUNT}/{run_name}/eval.csv")} '
-            + ('--shooter ' if shooter else '') + ('--autonomy ' if autonomy else '') +
+            + ('--shooter ' if shooter else '') + ('--autonomy ' if autonomy else '')
+            + ('--referee ' if referee else '') +
             f'>{log} 2>&1 </dev/null & '
             f'for i in $(seq 60); do {probe} 2>/dev/null && {{ echo started; exit 0; }}; sleep 0.25; done; '
             f'echo "the dashboard bridge did not answer:"; tail -n 5 {log}; exit 1')

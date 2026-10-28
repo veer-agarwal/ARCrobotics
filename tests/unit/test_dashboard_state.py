@@ -292,7 +292,8 @@ class RefereeInputs(unittest.TestCase):
         ns = types.SimpleNamespace
         sent_game, sent_robot = [], []
         sources = [ns(node_name='fake_referee', node_namespace='/')]
-        node = ns(lock=threading.Lock(), autonomy=True, clock_wall=time.monotonic(),
+        node = ns(lock=threading.Lock(), autonomy=True, referee_enabled=True,
+                  clock_wall=time.monotonic(),
                   referee_messages={}, referee_pending=None, referee_ammo=0, behavior=None,
                   get_publishers_info_by_topic=lambda topic: sources,
                   referee_game_pub=ns(publish=sent_game.append),

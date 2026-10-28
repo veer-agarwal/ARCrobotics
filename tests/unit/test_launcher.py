@@ -380,10 +380,11 @@ class Launcher(StandIns):
         dev_only = _dev_only_ids(page)
         for element in ('check', 'reset-metrics', 'metrics', 'log', 'runs', 'open-folder', 'debug'):
             self.assertIn(element, dev_only)
-        for element in ('scenario', 'start', 'stop', 'lights', 'record', 'mark', 'reset-target',
+        for element in ('start', 'stop', 'lights', 'record', 'mark', 'reset-target',
                         'reset-robots', 'reset-scenario', 'keys', 'last-run', 'view-gazebo',
                         'view-rviz'):
             self.assertNotIn(element, dev_only)
+        self.assertIn('scenario', dev_only)  # Operator has one Battle Practice, not a scenario menu.
 
     def _ready(self, scenario_file='check_opponent_spin.yaml', env=None, view='headless'):
         self.launch(env=env)
@@ -543,7 +544,8 @@ class Launcher(StandIns):
         self.launch()
         self.assertFalse(self.call('GET', '/api/match')[1]['active'])
         self.assertEqual(self.call('POST', '/api/match', {'action': 'start'})[0], 409)
-        self.call('POST', '/api/start', {'scenario': 'sentry_vs_opponent.yaml', 'view': 'headless'})
+        # Engineering scenarios without a referee retain the explicit placeholder state.
+        self.call('POST', '/api/start', {'scenario': 'check_opponent_spin.yaml', 'view': 'headless'})
         self.wait_job('start')
         m = self.call('GET', '/api/match')[1]
         self.assertTrue(m['placeholder'] and m['active'])

@@ -8,9 +8,10 @@ Subscribes to the simulation's topics, keeps only the latest values
     GET /state        dashboard_state.State.snapshot() as JSON
     GET /camera.jpg   the latest /camera/image as JPEG (404 while there is none)
 
-POST /fire and /control provide bounded manual practice inputs on the existing
-/shooter/fire and /cmd_vel paths. Driving uses an exclusive, expiring lease.
-No referee rules or aim commands are generated here. ./arc up
+POST /fire, /control, /goal, /referee and /opponent expose the existing
+practice inputs. Driving uses an exclusive, expiring lease; opponent changes
+select the existing target driver's trajectory. No referee rules or aim
+commands are generated here. ./arc up
 starts it after the readiness gates (not for ./arc check --live or the
 benchmark); the ArcSim dashboard server proxies it, so the browser needs no ROS.
 
@@ -39,7 +40,7 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 
 
 class Bridge(Node):
-    def __init__(self, state, camera_fps, shooter=False, autonomy=False):
+    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False):
         super().__init__('arc_dashboard_bridge',
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.state, self.lock = state, threading.Lock()
@@ -53,11 +54,12 @@ class Bridge(Node):
         self.referee_ammo = 0
         self.behavior = None
         self.autonomy = autonomy
+        self.referee_enabled = referee
         self.state.autonomy['enabled'] = autonomy
         self.state.shooting['enabled'] = shooter
         from std_msgs.msg import Int32, String
         self.fire_pub = self.create_publisher(Int32, '/shooter/fire', 10) if shooter else None
-        if autonomy:
+        if referee:
             from rm_decision_interfaces.msg import GameStatus, RobotStatus
             from std_msgs.msg import UInt16
             from rclpy.qos import QoSProfile, DurabilityPolicy
@@ -72,16 +74,21 @@ class Bridge(Node):
             for topic, message in (('/game_status', GameStatus), ('/robot_status', RobotStatus)):
                 self.create_subscription(message, topic,
                     lambda msg, key=topic: self.on_referee(key, msg), 1)
+            self.create_subscription(String, '/behavior/state', self.on_behavior, retained)
+        if autonomy:
+            from rclpy.qos import QoSProfile, DurabilityPolicy
+            retained = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             from geometry_msgs.msg import PoseStamped
             from nav_msgs.msg import OccupancyGrid
             self.goal_pub = self.create_publisher(PoseStamped, '/goal_pose', 10)
-            self.create_subscription(String, '/behavior/state', self.on_behavior, retained)
             self.create_subscription(String, '/odin1/localization_source',
                 lambda m: self.state.autonomy.update(localization=m.data), retained)
             self.create_subscription(OccupancyGrid, '/map',
                 lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
+        from rcl_interfaces.srv import SetParameters
+        self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
         from rclpy.clock import Clock, ClockType
         self.create_timer(0.05, self.control_watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.camera_period = 1.0 / max(camera_fps, 0.1)
@@ -132,13 +139,13 @@ class Bridge(Node):
     def referee_status(self):
         # Caller holds self.lock. Display received state, never optimistic commands.
         now = time.monotonic()
-        available = self.autonomy and now - self.clock_wall < 0.5
+        available = self.referee_enabled and now - self.clock_wall < 0.5
         for topic in ('/game_status', '/robot_status'):
-            sources = self.get_publishers_info_by_topic(topic) if self.autonomy else []
+            sources = self.get_publishers_info_by_topic(topic) if self.referee_enabled else []
             sample = self.referee_messages.get(topic)
             available = available and (len(sources) == 1 and sources[0].node_name == 'fake_referee'
                 and sources[0].node_namespace == '/' and sample is not None and now - sample[1] < 1.5)
-        data = {'available': bool(available), 'transport': 'ROS test input (not Type C)',
+        data = {'available': bool(available), 'transport': 'Controls ROS match state',
                 'reason': '' if available else 'Waiting for one live production fake_referee source',
                 'ammo': self.referee_ammo, 'behavior': self.behavior}
         for topic, key, fields in (
@@ -182,6 +189,31 @@ class Bridge(Node):
             else:
                 raise ValueError('Supported test inputs: Running, idle, ended, HP, heat and simulated ammo')
         return {'ok': True, 'message': 'Test input submitted; displayed state comes from the referee publisher'}
+
+    def opponent_action(self, body):
+        """Select the existing target driver's motion; it remains the sole motion owner."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        motion = str(body.get('motion', '')).strip().lower()
+        allowed = ('static', 'constant', 'strafe', 'circle', 'spin', 'keyboard')
+        if motion not in allowed:
+            raise ValueError('Opponent motion must be one of: ' + ', '.join(allowed))
+        if not self.opponent_params.wait_for_service(timeout_sec=0.25):
+            raise ValueError('The scripted opponent is not running')
+        request = SetParameters.Request()
+        request.parameters = [Parameter(name='trajectory', value=ParameterValue(
+            type=ParameterType.PARAMETER_STRING, string_value=motion))]
+        future = self.opponent_params.call_async(request)
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(2.0):
+            raise ValueError('The scripted opponent did not answer')
+        response = future.result()
+        if response is None or not response.results or not response.results[0].successful:
+            reason = response.results[0].reason if response and response.results else 'no response'
+            raise ValueError('Opponent rejected the motion: ' + reason)
+        return {'ok': True, 'motion': motion,
+                'message': f'Opponent motion changed to {motion}'}
 
     def on_clock(self, msg):
         with self.lock:
@@ -231,7 +263,7 @@ class Bridge(Node):
                     raise ValueError('Autonomy is not running')
                 x, y, yaw = (float(body.get(k, 0)) for k in ('x', 'y', 'yaw'))
                 if not all(math.isfinite(v) for v in (x, y, yaw)) or abs(x) > 6 or abs(y) > 4:
-                    raise ValueError('Goal must be finite and inside the test arena')
+                    raise ValueError('Goal must be finite and inside the competition arena')
                 msg = PoseStamped()
                 msg.header.frame_id = 'map'
                 msg.header.stamp = self.get_clock().now().to_msg()
@@ -239,8 +271,6 @@ class Bridge(Node):
                 msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
                 self.goal_pub.publish(msg)
                 return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface'}
-            if self.autonomy:
-                raise ValueError('Nav2 owns control in autonomy mode. Use RViz goals; Stop ends the run.')
             if path == '/fire':
                 if not self.fire_pub:
                     raise ValueError('Shooting is disabled in this scenario')
@@ -251,6 +281,8 @@ class Bridge(Node):
                 self.fire_pub.publish(Int32(data=1))
                 self.fire_at = now
                 return {'ok': True, 'message': 'One manual practice shot requested'}
+            if self.autonomy:
+                raise ValueError('Nav2 owns driving in autonomy mode. Use the tactical-map goal control.')
             owner = body.get('owner')
             if not isinstance(owner, str) or not 1 <= len(owner) <= 80:
                 raise ValueError('Invalid controller identity')
@@ -440,7 +472,7 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal', '/referee'):
+            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -450,6 +482,7 @@ def serve(bridge, port):
                 if not isinstance(body, dict):
                     raise ValueError('Expected a JSON object')
                 result = (bridge.referee_action(body) if self.path == '/referee'
+                          else bridge.opponent_action(body) if self.path == '/opponent'
                           else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')
             except (ValueError, OSError) as error:
@@ -499,13 +532,14 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--shooter', action='store_true')
     parser.add_argument('--autonomy', action='store_true')
+    parser.add_argument('--referee', action='store_true')
     parser.add_argument('--port', type=int, default=8767)
     parser.add_argument('--camera-fps', type=float, default=8.0)
     parser.add_argument('--eval-csv', default='',
                         help='write the truth-vs-estimate evaluation here at 10 Hz (simulation time)')
     args, _ = parser.parse_known_args()
     rclpy.init()
-    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy)
+    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee)
     if args.eval_csv and not args.autonomy:
         EvaluationLog(bridge, args.eval_csv)
     server = serve(bridge, args.port)

@@ -11,7 +11,7 @@ schema: arc-scenario/1
 name: sentry_vs_opponent
 title: Battle Practice
 category: practice
-description: Drive, aim, and fire against the four-plate opponent.
+description: One arena for manual driving, click-to-navigate, Match Autonomy, aiming, firing, and referee inputs.
 backend: gazebo
 world: arc_2026_3v3
 mode: free
@@ -53,6 +53,6 @@ run:
   duration_s: 0          # 0: until you stop it
   target_visibility: always
 referee:
-  enabled: false
+  enabled: true
 metrics:
   bag: false

@@ -288,7 +288,8 @@ def _start_bridge(backend, run_dir, loaded=None):
     argv = backend.exec_command(docker.command(),
                                 backend.bridge_start_shell(os.path.basename(run_dir),
                                     shooter=bool(loaded and backend.sentry(loaded).get('shooter')),
-                                    autonomy=bool(loaded and backend.sentry(loaded)['stack']['nav'])))
+                                    autonomy=bool(loaded and backend.sentry(loaded)['stack']['nav']),
+                                    referee=bool(loaded and loaded['referee']['enabled'])))
     try:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=40)
         ok, text = result.returncode == 0, (result.stdout + result.stderr).strip()
@@ -1337,6 +1338,15 @@ def cmd_check(args):
         dock = docker.command() if not args.dry_run else ['docker']
         already = (not args.dry_run and docker.ensure_access(say)
                    and _running(backend))
+        if already:
+            # Check the active run as it was actually configured. Battle
+            # Practice may be manual, Nav2, or Match Autonomy without changing
+            # scenario files.
+            active = runs.read(runs.current()) or {}
+            if active.get('scenario'):
+                loaded, backend = _load_scenario(
+                    active['scenario'], active.get('control_mode'))
+                loaded['autonomy_profile'] = active.get('autonomy_profile', 'validation')
         process = run_dir = None
         try:
             if not already:

@@ -45,7 +45,19 @@ def simulation_nav_overlay(profile):
     return overlay
 
 
-def actions(profile='validation', mapping_only=False, behavior=False):
+def referee_actions(root=None):
+    """The Controls referee-state test source used by every Battle mode."""
+    from launch_ros.actions import Node
+    root = Path(root or os.environ.get('CONTROLS_ODIN1_DIR', '/deps/controls_odin1_nav'))
+    return [Node(package='ultraviolet_referee_sim', executable='fake_referee',
+        name='fake_referee', output='screen', parameters=[
+            str(root / 'ros_ws/src/ultraviolet_referee_sim/config/idle.yaml'),
+            {'use_sim_time': True, 'robot_id': 7, 'current_hp': 400,
+             'stage_remain_time': 180}])]
+
+
+def actions(profile='validation', mapping_only=False, behavior=False, behavior_aim=True,
+            referee=False):
     from ament_index_python.packages import get_package_share_directory
     from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
     from launch_ros.actions import Node
@@ -138,13 +150,9 @@ def actions(profile='validation', mapping_only=False, behavior=False):
                 str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
                     'config/mission_manager.yaml'),
                 {'use_sim_time': True, 'enabled': True}]))
-    if behavior and not mapping_only:
+    if (behavior or referee) and not mapping_only:
         # Reuse Controls' state-only test source. It rejects duplicate publishers.
-        result.append(Node(package='ultraviolet_referee_sim', executable='fake_referee',
-            name='fake_referee', output='screen', parameters=[
-                str(root / 'ros_ws/src/ultraviolet_referee_sim/config/idle.yaml'),
-                {'use_sim_time': True, 'robot_id': 7, 'current_hp': 400,
-                 'stage_remain_time': 180}]))
+        result += referee_actions(root)
     if behavior and not mapping_only:
         sentry_share = Path(get_package_share_directory('sentry_sim'))
         aim_share = Path(get_package_share_directory('sentry_autoaim_sim'))
@@ -173,9 +181,12 @@ def actions(profile='validation', mapping_only=False, behavior=False):
                  name='sentry_behavior', output='screen', parameters=[{
                      'config_file': str(behavior_config),
                      'config_source': behavior_source,
-                     'team': 'red', 'use_sim_time': True}],
+                     'team': 'red', 'publish_aim': behavior_aim, 'use_sim_time': True}],
                  on_exit=Shutdown(reason='Sentry behavior stopped')),
+        ]
+        if behavior_aim:
             # Real Jetson bridge -> virtual Type C -> Gazebo gimbal joints.
+            result += [
             Node(package='sentry_autoaim_sim', executable='typec_gimbal_emulator.py',
                  name='typec_gimbal_emulator', output='screen', parameters=[typec, {
                      'mode': 'tracking', 'transport': 'serial',
@@ -189,5 +200,5 @@ def actions(profile='validation', mapping_only=False, behavior=False):
                  name='behavior_gimbal_bridge', output='screen', parameters=[{
                      'config_file': str(aim_share / 'config/autoaim_bridge.yaml'),
                      'use_sim_time': True}]),
-        ]
+            ]
     return [GroupAction(actions=result)]

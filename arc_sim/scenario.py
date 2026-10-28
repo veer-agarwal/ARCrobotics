@@ -149,22 +149,24 @@ def control_modes(scenario):
     robots = scenario['robots']
     robot = next((r for r in robots if r['type'] == 'sentry'), None)
     test = scenario['category'] == 'test'
-    single = len(robots) == 1 and robot is not None
+    single = sum(r['type'] != 'opponent_4plate' for r in robots) == 1 and robot is not None
+    battle = any(r['type'] == 'opponent_4plate' for r in robots)
     aim = bool(robot and robot['stack']['autoaim'])
     p = robot['spawn'] if robot else {}
-    nav = (single and scenario['world'] == 'test_arena' and not aim
-           and all(abs(p.get(k, 999) - v) < 1e-6 for k, v in dict(x=-1.8, y=-1.5, yaw=0).items())
+    validated_nav = (scenario['world'] == 'test_arena' and not aim
+                     and all(abs(p.get(k, 999) - v) < 1e-6
+                             for k, v in dict(x=-1.8, y=-1.5, yaw=0).items()))
+    nav = (single and (validated_nav or battle) and robot['chassis'] == 'mcu'
            and robot['sensors']['odin1_lidar'] and robot['sensors']['imu'])
     choices = [
         ('manual', 'Manual — Keyboard', single and not aim,
          'Manual-only opponent/aim launch is not supported.'),
-        ('nav', 'Autonomous — Production Nav2', nav,
-         'Requires the validated single-Sentry obstacle-course spawn, Odin sensors, and no aim stack.'),
-        ('aim', 'Manual driving + aim stack', aim and not robot['stack']['nav'],
-         'Requires an existing aim scenario; combined Nav2 and aim is unsupported.'),
-        ('gamepad', 'Manual — Gamepad', False, 'Gamepad input is not implemented.'),
+        ('nav', 'Navigate — Click Tactical Map', nav,
+         'Requires one Sentry with the production chassis path and Odin sensors.'),
+        ('aim', 'Manual — WASD / Gamepad', aim and not robot['stack']['nav'],
+         'Requires an existing aim scenario.'),
         ('full', 'Match Autonomy', nav,
-         'Requires the validated single-Sentry obstacle-course spawn and Odin sensors.'),
+         'Requires one Sentry with production Nav2 and Odin sensors.'),
     ]
     if test:
         return [dict(id='configured', label='Engineering test configuration', supported=True, reason='')]

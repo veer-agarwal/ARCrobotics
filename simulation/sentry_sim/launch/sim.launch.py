@@ -440,7 +440,8 @@ def launch_setup(context, *args, **kwargs):
         'record', 'bag_dir', 'kill_stale', 'foxglove', 'chase', 'cad_visuals', 'physics_step',
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
-        'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'profile_mapping_only', 'behavior')}
+        'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'profile_mapping_only', 'behavior',
+        'behavior_aim', 'referee_sim')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -700,7 +701,12 @@ def launch_setup(context, *args, **kwargs):
                 on_exit=[EmitEvent(event=Shutdown(reason='Practice clock transport exited'))]))
         actions.extend(autonomy_actions(profile=lc['autonomy_profile'],
                                         mapping_only=_as_bool(lc['profile_mapping_only']),
-                                        behavior=_as_bool(lc['behavior'])))
+                                        behavior=_as_bool(lc['behavior']),
+                                        behavior_aim=_as_bool(lc['behavior_aim']),
+                                        referee=_as_bool(lc['referee_sim'])))
+    elif _as_bool(lc['referee_sim']):
+        from sentry_sim.autonomy import referee_actions
+        actions.extend(referee_actions())
     if not flags['bridge_clock']:
         bridge_config = _bridge_config_without_clock(bridge_config)
         actions.append(LogInfo(msg=f'bridge without /clock: {bridge_config}'))
@@ -831,6 +837,10 @@ def generate_launch_description():
                               description='Benchmark isolation only: omit navigation and mission nodes'),
         DeclareLaunchArgument('behavior', default_value='false',
                               description='run referee-driven production-review Sentry behavior'),
+        DeclareLaunchArgument('behavior_aim', default_value='true',
+                              description='let behavior own its gimbal sweep; false when auto-aim owns Type C'),
+        DeclareLaunchArgument('referee_sim', default_value='false',
+                              description='run the Controls referee-state test source'),
         DeclareLaunchArgument('autonomy', default_value='false',
                               description='Production Jetson nodes with explicitly emulated Odin pose output'),
         DeclareLaunchArgument('world',

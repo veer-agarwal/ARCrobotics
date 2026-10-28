@@ -159,6 +159,11 @@ SIM_PASSTHROUGH = {
     'with_camera': 'false', 'enable_camera': 'auto', 'enable_lidar': 'auto', 'foxglove': 'false',
     'record': 'false', 'bag_dir': '', 'physics_step': '', 'real_time_factor': '', 'control_rate': '',
     'kill_stale': 'true', 'chase': 'true',
+    # Production autonomy and the referee can share this launch's world and
+    # Sentry. behavior_aim is false in Battle Practice because auto-aim owns
+    # the existing Type C/gimbal path there.
+    'autonomy': 'false', 'autonomy_profile': 'validation',
+    'behavior': 'false', 'behavior_aim': 'true', 'referee_sim': 'false',
     # ArcSim hardware/fault layer (empty: sim.launch.py's defaults, unchanged).
     'chassis_cmd_topic': '', 'raw_sensor_topics': '',
 }
