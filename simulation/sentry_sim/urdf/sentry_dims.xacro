@@ -1,0 +1,119 @@
+<?xml version="1.0"?>
+<!--
+  Sentry dimensions, in meters, measured from the team Onshape model
+  "SH Sentry Fit Check - LIVE Odin1 Mount" (2026-09-25) via the Onshape API.
+
+  Robot frame: origin on the ground directly under the yaw axis.
+    +X forward (gimbal/optical forward), +Y left, +Z up.
+  Total envelope: 0.58 x 0.58 x 0.60 m. Nav footprint radius 0.41 m in
+  controls_odin1_nav is the diagonal of this 0.58 m square.
+
+  Edit numbers here, not in sentry.urdf.xacro.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== Chassis (modelled as one rigid block; its own yaw is not tracked) ===== -->
+  <xacro:property name="chassis_len"      value="0.52"/>   <!-- frame, X -->
+  <xacro:property name="chassis_wid"      value="0.52"/>   <!-- frame, Y -->
+  <xacro:property name="chassis_z_bot"    value="0.11"/>   <!-- underside of frame above ground -->
+  <xacro:property name="chassis_z_top"    value="0.28"/>   <!-- top of chassis frame -->
+  <xacro:property name="armor_len"        value="0.58"/>   <!-- outer extent incl. armor plates and bumpers -->
+  <xacro:property name="armor_wid"        value="0.58"/>
+  <xacro:property name="armor_z_bot"      value="0.11"/>
+  <xacro:property name="armor_z_top"      value="0.25"/>
+  <xacro:property name="wheel_radius"     value="0.065"/>
+  <xacro:property name="wheel_width"      value="0.05"/>   <!-- tyre only (module is ~0.10 incl. steer motor) -->
+  <xacro:property name="wheel_x"          value="0.18"/>   <!-- wheels at (+/-wheel_x, +/-wheel_y) -->
+  <xacro:property name="wheel_y"          value="0.18"/>
+  <xacro:property name="chassis_mass"     value="12.0"/>  <!-- frame + battery + 4 drive modules -->
+  <xacro:property name="chassis_com_z"    value="0.13"/>  <!-- battery and motors sit low -->
+  <!-- swerve modules (舵轮): each corner steers about Z and drives about the wheel axle -->
+  <xacro:property name="wheel_mass"       value="0.4"/>
+  <xacro:property name="steer_mass"       value="0.3"/>
+  <xacro:property name="wheel_mu"         value="1.0"/>   <!-- tyre friction -->
+  <!-- drive motor: RoboMaster M3508 with 19:1 gearbox (datasheet: 482 rpm no-load at 24 V, ~3 N*m continuous, ~5 N*m peak) -->
+  <xacro:property name="wheel_torque"     value="4.0"/>   <!-- N*m per wheel -->
+  <xacro:property name="wheel_max_rate"   value="50.0"/>  <!-- rad/s  (482 rpm = 50.5 rad/s at the wheel; 50 rad/s * 0.065 m = 3.25 m/s) -->
+  <xacro:property name="wheel_joint_friction" value="0.05"/> <!-- N*m Coulomb drag of the gearbox + bearings, applied as joint friction -->
+  <!-- DART contact slip compliance (m/s per N, applied per wheel via slip1/slip2). 0 disables the slip model
+       and gives an ideal no-slip contact; small positive values let the tyre creep sideways under load
+       (realistic scrub while re-steering) and creep longitudinally under drive torque. -->
+  <xacro:property name="wheel_slip_lat"   value="0.0005"/> <!-- slip1: along the axle (collision Z) -->
+  <xacro:property name="wheel_slip_long"  value="0.002"/>  <!-- slip2: rolling direction -->
+  <!-- alternative drivetrains (launch/xacro arg drive:=mecanum|xdrive), same wheel_radius and motor limits -->
+  <xacro:property name="mecanum_wheel_width" value="0.05"/> <!-- mecanum wheel tread width (m), rollers at 45 deg -->
+  <xacro:property name="omni_wheel_width"    value="0.04"/> <!-- xdrive omni wheel tread width (m) -->
+  <xacro:property name="roller_mu"           value="0.05"/> <!-- friction along the free roller direction (mu1 with fdir1 = roller axis);
+                                                                 wheel_mu (1.0) stays the grip direction (mu2) -->
+  <!-- steer motor: RoboMaster GM6020 (datasheet: ~1.2 N*m continuous, 320 rpm no-load = 33 rad/s; we cap lower) -->
+  <xacro:property name="steer_torque"     value="2.0"/>   <!-- N*m -->
+  <xacro:property name="steer_max_rate"   value="12.0"/>  <!-- rad/s, ~0.13 s for a 90 deg re-steer -->
+  <xacro:property name="steer_max_accel"  value="150.0"/> <!-- rad/s^2 (2 N*m / ~0.013 kg m^2 module inertia); used by swerve_controller.py -->
+  <!-- gimbal pitch: force-mode PID in the JointPositionController.
+       pitch_link I about the axis ~0.017 kg m^2 (1.5 kg box, CoM 0.07 m ahead of the axis), gravity torque ~1 N*m at
+       full extension; Kp 15 gives ~1 N*m per 4 deg of error, Ki takes out the gravity sag, Kd ~ critical damping. -->
+  <xacro:property name="pitch_kp"         value="15.0"/>
+  <xacro:property name="pitch_ki"         value="2.0"/>
+  <xacro:property name="pitch_kd"         value="1.0"/>
+  <xacro:property name="pitch_imax"       value="1.0"/>   <!-- integrator clamp, N*m -->
+  <xacro:property name="pitch_effort"     value="3.0"/>   <!-- N*m command clamp and joint effort limit (GM6020-class pitch motor) -->
+  <!-- limits applied by scripts/swerve_controller.py -->
+  <xacro:property name="max_speed"        value="3.0"/>   <!-- m/s (CONTRACT.md; launch passes it to swerve_controller.py) -->
+  <xacro:property name="max_yaw_rate"     value="6.0"/>   <!-- rad/s -->
+  <xacro:property name="max_accel"        value="4.0"/>   <!-- m/s^2 -->
+
+  <!-- ===== Yaw stage: the drum/ring the gimbal sits on ===== -->
+  <xacro:property name="ring_radius"      value="0.155"/>
+  <xacro:property name="ring_z_bot"       value="0.27"/>
+  <xacro:property name="ring_z_top"       value="0.376"/>
+
+  <!-- ===== Turret frame (turret_link): yaw-rotating structure that carries pitch + Odin1 ===== -->
+  <xacro:property name="post_x_min"       value="-0.10"/>  <!-- side posts, X extent -->
+  <xacro:property name="post_x_max"       value="0.06"/>
+  <xacro:property name="post_y"           value="0.072"/>  <!-- posts at +/-post_y -->
+  <xacro:property name="post_thick"       value="0.014"/>
+  <xacro:property name="post_z_bot"       value="0.21"/>
+  <xacro:property name="post_z_top"       value="0.51"/>
+  <xacro:property name="topplate_x_min"   value="-0.05"/>  <!-- computer protection plates -->
+  <xacro:property name="topplate_x_max"   value="0.16"/>
+  <xacro:property name="topplate_z_bot"   value="0.50"/>
+  <xacro:property name="topplate_z_top"   value="0.55"/>
+  <xacro:property name="locbr_x_min"      value="-0.105"/> <!-- localization bracket (tallest point, left rear) -->
+  <xacro:property name="locbr_x_max"      value="-0.043"/>
+  <xacro:property name="locbr_y_min"      value="0.076"/>
+  <xacro:property name="locbr_y_max"      value="0.133"/>
+  <xacro:property name="locbr_z_bot"      value="0.455"/>
+  <xacro:property name="locbr_z_top"      value="0.603"/>
+  <xacro:property name="turret_mass"      value="3.0"/>
+  <xacro:property name="turret_com_z"     value="0.42"/>
+
+  <!-- ===== Pitch stage (shooter body). Axis is along Y through (pitch_x, *, pitch_z) ===== -->
+  <xacro:property name="pitch_x"          value="0.0"/>
+  <xacro:property name="pitch_z"          value="0.482"/>
+  <xacro:property name="pitch_min_deg"    value="-28"/>   <!-- down; PITCH_MIN_ANGLE in Controls_TypeC application/robot_configs/robot_sentry.h -->
+  <xacro:property name="pitch_max_deg"    value="25"/>    <!-- up;   PITCH_MAX_ANGLE in Controls_TypeC application/robot_configs/robot_sentry.h -->
+  <xacro:property name="pitchbody_x_min"  value="-0.06"/> <!-- relative to pitch axis -->
+  <xacro:property name="pitchbody_x_max"  value="0.20"/>
+  <xacro:property name="pitchbody_y"      value="0.06"/>  <!-- half width -->
+  <xacro:property name="pitchbody_z_min"  value="-0.04"/>
+  <xacro:property name="pitchbody_z_max"  value="0.05"/>
+  <xacro:property name="pitch_mass"       value="1.5"/>
+
+  <!-- ===== Odin1 mount. Bolted to the TURRET (yaw) frame, left side. Does NOT pitch. =====
+       Values are body_to_imu from controls_odin1_nav/config/deployments/shanghai_sentry.yaml
+       (turret_link origin at ground). CAD adapter centre agrees to ~1 cm. -->
+  <xacro:property name="odin1_x"          value="0.0123"/>
+  <xacro:property name="odin1_y"          value="0.1636"/>
+  <xacro:property name="odin1_z"          value="0.5099"/>
+  <xacro:property name="odin1_roll"       value="-0.0324"/>  <!-- from quaternion [-0.01617,-0.00475,0.01109,0.99980] -->
+  <xacro:property name="odin1_pitch"      value="-0.0092"/>
+  <xacro:property name="odin1_yaw"        value="0.0223"/>
+  <!-- adapter bracket envelope (visual/collision only) -->
+  <xacro:property name="adapter_x_min"    value="-0.045"/>
+  <xacro:property name="adapter_x_max"    value="0.038"/>
+  <xacro:property name="adapter_y_min"    value="0.107"/>
+  <xacro:property name="adapter_y_max"    value="0.248"/>
+  <xacro:property name="adapter_z_min"    value="0.45"/>
+  <xacro:property name="adapter_z_max"    value="0.584"/>
+
+</robot>

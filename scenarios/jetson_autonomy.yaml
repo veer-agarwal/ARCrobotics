@@ -1,0 +1,21 @@
+schema: arc-scenario/1
+name: jetson_autonomy
+title: Autonomy Practice
+category: practice
+description: Test patrol, retreat, and click-to-navigate in the obstacle arena.
+backend: gazebo
+world: test_arena
+mode: free
+ros: {domain_id: 42}
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: {x: -1.8, y: -1.5, yaw: 0.0}
+    control: stack
+    chassis: mcu
+    input: nav
+    sensors: {odin1_lidar: true, imu: true, operator_camera: true}
+    stack: {nav: true, autoaim: false, localization: odin_emulated}
+referee: {enabled: false}
+metrics: {bag: false}

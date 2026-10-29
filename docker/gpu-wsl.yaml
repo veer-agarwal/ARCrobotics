@@ -1,0 +1,16 @@
+# GPU access on WSL2. The Windows driver exposes the GPU as /dev/dxg with its
+# libraries in /usr/lib/wsl/lib. OpenGL goes through Mesa's d3d12 driver, and
+# windows open through WSLg. From controls_odin1_nav@e496d03:docker/compose.sim.gpu-wsl.yaml.
+services:
+  sim:
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - /mnt/wslg:/mnt/wslg
+    environment:
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+      GALLIUM_DRIVER: d3d12
+      MESA_D3D12_DEFAULT_ADAPTER_NAME: NVIDIA
+      WAYLAND_DISPLAY: ${WAYLAND_DISPLAY:-wayland-0}
+      XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir

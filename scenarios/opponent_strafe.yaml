@@ -1,0 +1,46 @@
+# Practice and test: lateral motion at the default 2 m standoff. See docs/SCENARIOS.md.
+schema: arc-scenario/1
+name: opponent_strafe
+title: Opponent strafing
+category: practice
+description: "The opponent strafes left and right across the Sentry's view (1.3 m, 0.5 Hz) at 2 m."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0          # 0: until you stop it
+  target_visibility: always
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: strafe
+      amplitude: 1.3
+      frequency: 0.5
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false

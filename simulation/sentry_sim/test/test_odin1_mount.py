@@ -1,0 +1,309 @@
+"""Check the simulated Odin1 against shanghai_sentry.yaml and the Manifold datasheet.
+
+The Sentry model copies the Odin1 mount into urdf/sentry_dims.xacro. The
+deployment profile stays the calibration source, so this test fails if the two
+drift apart. No ROS or Gazebo needed:
+
+    python3 -m pytest test/test_odin1_mount.py
+"""
+import math
+import os
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import pytest
+import yaml
+
+TEST_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(TEST_DIR))
+from check_model import render_urdf  # noqa: E402
+
+REPO_ROOT = TEST_DIR.parents[2]
+# The deployment profile is production configuration, so it stays in controls_odin1_nav: ArcSim
+# fetches it to deps/, and ./arc test points SENTRY_DEPLOYMENT_PROFILE at it in the container.
+PROFILE = Path(os.environ.get(
+    'SENTRY_DEPLOYMENT_PROFILE',
+    REPO_ROOT / 'deps' / 'controls_odin1_nav' / 'config' / 'deployments' / 'shanghai_sentry.yaml'))
+
+# Manifold Odin1 technical specifications:
+# https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html
+HFOV_DEG = 120.0
+VFOV_DEG = 90.0
+HORIZONTAL_SAMPLES = 240
+VERTICAL_SAMPLES = 180
+MAX_RANGE_M = 30.0
+MAX_RATE_HZ = 15.0
+DEFAULT_RATE_HZ = 10.0
+
+MOUNT_TOLERANCE_M = 1.0e-3
+MOUNT_TOLERANCE_RAD = 1.0e-3
+
+
+def quaternion_to_rpy(quaternion_xyzw):
+    """Convert an XYZW quaternion to URDF fixed-axis roll, pitch, and yaw."""
+    x, y, z, w = (float(value) for value in quaternion_xyzw)
+    length = math.sqrt(x * x + y * y + z * z + w * w)
+    if length < 1.0e-12:
+        raise ValueError('a quaternion must have nonzero length')
+    x, y, z, w = x / length, y / length, z / length, w / length
+    roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    pitch = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+    yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return roll, pitch, yaw
+
+
+def _rpy_matrix(roll, pitch, yaw):
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    rx = np.array([[1, 0, 0], [0, cr, -sr], [0, sr, cr]])
+    ry = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
+    rz = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
+    return rz @ ry @ rx
+
+
+def _quaternion_matrix(x, y, z, w):
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+@pytest.fixture(scope='module')
+def profile():
+    with PROFILE.open(encoding='utf-8') as stream:
+        return yaml.safe_load(stream)
+
+
+@pytest.fixture(scope='module')
+def urdf():
+    pytest.importorskip('xacro')
+    xml, _ = render_urdf()
+    return ET.fromstring(xml)
+
+
+def _joint_to(urdf, child):
+    joints = [j for j in urdf.findall('joint') if j.find('child').get('link') == child]
+    assert len(joints) == 1, f'expected one joint to {child}, found {len(joints)}'
+    return joints[0]
+
+
+def _origin(joint):
+    origin = joint.find('origin')
+    xyz = [float(v) for v in (origin.get('xyz') or '0 0 0').split()]
+    rpy = [float(v) for v in (origin.get('rpy') or '0 0 0').split()]
+    return xyz, rpy
+
+
+def _ancestors(urdf, link):
+    parents = {j.find('child').get('link'): j.find('parent').get('link')
+               for j in urdf.findall('joint')}
+    chain = []
+    while link in parents:
+        link = parents[link]
+        chain.append(link)
+    return chain
+
+
+@pytest.mark.parametrize(
+    'quaternion',
+    [
+        (0.0, 0.0, 0.0, 1.0),
+        (0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4)),
+        (-0.01617427, -0.00475377, 0.01109207, 0.99979636),
+        (0.730084, 0.031323, -0.033541, 0.681814),
+    ],
+)
+def test_rpy_reproduces_the_quaternion_rotation(quaternion):
+    length = math.sqrt(sum(value * value for value in quaternion))
+    expected = _quaternion_matrix(*(value / length for value in quaternion))
+    actual = _rpy_matrix(*quaternion_to_rpy(quaternion))
+    np.testing.assert_allclose(actual, expected, atol=1e-9)
+
+
+def test_odin1_mount_matches_the_deployment_profile(urdf, profile):
+    frames = profile['frames']
+    body_to_imu = profile['odin1']['body_to_imu']
+    joint = _joint_to(urdf, 'odin1_link')
+    assert joint.find('parent').get('link') == frames['rigid_body']
+    assert joint.get('type') == 'fixed'
+    xyz, rpy = _origin(joint)
+    assert xyz == pytest.approx(body_to_imu['translation_m'], abs=MOUNT_TOLERANCE_M)
+    expected_rpy = quaternion_to_rpy(body_to_imu['quaternion_xyzw'])
+    assert rpy == pytest.approx(expected_rpy, abs=MOUNT_TOLERANCE_RAD)
+
+
+def test_imu_and_lidar_frames_match_the_profile(urdf, profile):
+    frames = profile['frames']
+    for frame in (frames['imu'], frames['lidar']):
+        joint = _joint_to(urdf, frame)
+        assert joint.find('parent').get('link') == 'odin1_link'
+        assert joint.get('type') == 'fixed'
+        xyz, rpy = _origin(joint)
+        # body_to_imu is the IMU pose, so odin1_link must be the IMU origin.
+        if frame == frames['imu']:
+            assert xyz == pytest.approx([0.0, 0.0, 0.0])
+            assert rpy == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_odin1_rides_the_yaw_turret_not_the_pitch_stage(urdf, profile):
+    chain = _ancestors(urdf, profile['frames']['lidar'])
+    assert profile['frames']['rigid_body'] in chain
+    assert 'pitch_link' not in chain
+
+
+def test_lidar_matches_the_odin1_datasheet(urdf, profile):
+    lidar_frame = profile['frames']['lidar']
+    sensors = [
+        s for g in urdf.findall('gazebo') for s in g.findall('sensor')
+        if s.get('type') == 'gpu_lidar'
+    ]
+    assert len(sensors) == 1
+    sensor = sensors[0]
+    reference = [g.get('reference') for g in urdf.findall('gazebo') if sensor in list(g)]
+    assert reference == [lidar_frame]
+    assert sensor.findtext('gz_frame_id').strip() == lidar_frame
+
+    rate = float(sensor.findtext('update_rate'))
+    assert DEFAULT_RATE_HZ <= rate <= MAX_RATE_HZ
+
+    horizontal = sensor.find('lidar/scan/horizontal')
+    vertical = sensor.find('lidar/scan/vertical')
+    assert int(float(horizontal.findtext('samples'))) == HORIZONTAL_SAMPLES
+    assert int(float(vertical.findtext('samples'))) == VERTICAL_SAMPLES
+    half_h = math.radians(HFOV_DEG / 2.0)
+    half_v = math.radians(VFOV_DEG / 2.0)
+    assert float(horizontal.findtext('min_angle')) == pytest.approx(-half_h)
+    assert float(horizontal.findtext('max_angle')) == pytest.approx(half_h)
+    assert float(vertical.findtext('min_angle')) == pytest.approx(-half_v)
+    assert float(vertical.findtext('max_angle')) == pytest.approx(half_v)
+
+    minimum_range = profile['odin1']['minimum_range_m']
+    assert float(sensor.findtext('lidar/range/min')) == pytest.approx(minimum_range)
+    assert float(sensor.findtext('lidar/range/max')) == pytest.approx(MAX_RANGE_M)
+
+
+def test_ideal_range_baseline_changes_only_added_noise():
+    default, _ = render_urdf()
+    ideal, _ = render_urdf({'odin_range_noise_stddev': '0.0'})
+    default_tree, ideal_tree = ET.fromstring(default), ET.fromstring(ideal)
+    path = ".//sensor[@type='gpu_lidar']/lidar/noise/stddev"
+    assert float(default_tree.find(path).text) == .03
+    assert float(ideal_tree.find(path).text) == 0.
+    default_tree.find(path).text = ideal_tree.find(path).text
+    assert ET.tostring(default_tree) == ET.tostring(ideal_tree)
+
+
+def test_odin_output_callback_handles_tuple_quaternions():
+    """Exercise the actual callback with Humble's tuple return type, without ROS.
+
+    The live emulator previously died on its second moving pose. Include a
+    quaternion-sign reversal too: q and -q must describe the same attitude.
+    """
+    import ast
+    import copy
+    from types import SimpleNamespace as NS
+
+    def vector():
+        return NS(x=0., y=0., z=0.)
+
+    def quaternion():
+        return NS(x=0., y=0., z=0., w=1.)
+
+    def odometry():
+        return NS(header=NS(stamp=NS(sec=0, nanosec=0), frame_id='odom'),
+                  child_frame_id='base_footprint',
+                  pose=NS(pose=NS(position=vector(), orientation=quaternion())),
+                  twist=NS(twist=NS(linear=vector(), angular=vector())))
+
+    def transform():
+        return NS(header=None, child_frame_id='',
+                  transform=NS(translation=vector(), rotation=quaternion()))
+
+    def multiply(a, b):
+        av, bv = np.asarray(a[:3]), np.asarray(b[:3])
+        xyz = a[3]*bv + b[3]*av + np.cross(av, bv)
+        return tuple(xyz) + (a[3]*b[3] - np.dot(av, bv),)
+
+    def matrix(q):
+        # This regression uses yaw-only poses and an identity mount.
+        yaw = 2 * math.atan2(q[2], q[3])
+        c, s = math.cos(yaw), math.sin(yaw)
+        return np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+
+    source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
+    tree = ast.parse(source.read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
+    namespace = dict(Node=object, np=np, copy=copy, Time=lambda: None,
+                     Odometry=odometry, TransformStamped=transform,
+                     quaternion_matrix=matrix, quaternion_multiply=multiply)
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+    node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
+    node.model = NS(lookup_transform=lambda *args: transform())
+    emitted = []
+    node.tf = NS(sendTransform=lambda msg: None)
+    node.pubs = [NS(publish=lambda msg: emitted.append(msg))]
+    node.previous = None
+    for stamp, x, yaw, sign in ((0, 0., 0., 1), (100000000, .1, .1, 1),
+                                (200000000, .1, .1, -1)):
+        msg = odometry()
+        msg.header.stamp.nanosec = stamp
+        msg.pose.pose.position.x = x
+        msg.pose.pose.orientation.z = sign * math.sin(yaw/2)
+        msg.pose.pose.orientation.w = sign * math.cos(yaw/2)
+        node.pose(msg)
+    assert len(emitted) == 3
+    assert emitted[1].twist.twist.angular.z == pytest.approx(1.)
+    assert emitted[1].twist.twist.linear.x == pytest.approx(math.cos(.1))
+    assert emitted[2].twist.twist.angular.z == pytest.approx(0., abs=1e-9)
+    assert emitted[2].child_frame_id == 'imu'
+
+
+def test_odin_static_snapshot_survives_late_subscribers():
+    """Humble retains just the last static TF message from each publisher."""
+    import ast
+    from types import SimpleNamespace as NS
+
+    source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
+    cls = next(n for n in ast.parse(source.read_text()).body
+               if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
+    namespace = dict(Node=object)
+    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+    node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
+    identity = NS(child_frame_id='odom', header=NS(frame_id='map'))
+    node.static_transforms = {'odom': identity}
+    node.model = NS(set_transform_static=lambda *args: None)
+    retained = []
+    node.static_tf = NS(sendTransform=lambda transforms: retained.__setitem__(slice(None), transforms))
+    lidar = NS(child_frame_id='lidar')
+    node.static_model(NS(transforms=[lidar, NS(child_frame_id='imu'), NS(child_frame_id='turret_link')]))
+    assert {t.child_frame_id for t in retained} == {'odom', 'lidar'}
+    updated_lidar = NS(child_frame_id='lidar')
+    node.static_model(NS(transforms=[NS(child_frame_id='camera_link'), updated_lidar]))
+    assert {t.child_frame_id for t in retained} == {'odom', 'lidar', 'camera_link'}
+    assert identity in retained and updated_lidar in retained
+    assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
+
+
+def test_simulation_inflation_covers_deployment_footprint():
+    import importlib.util
+    from sentry_sim.autonomy import simulation_nav_overlay
+
+    source = PROFILE.parents[2] / 'ros_ws/src/ultraviolet_odin1_nav/scripts/deployment_profile.py'
+    spec = importlib.util.spec_from_file_location('arc_test_deployment', source)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    profile = module.load_deployment_profile(PROFILE)
+    original = profile.nav2_overlay()
+    overlay = simulation_nav_overlay(profile)
+    for name in ('local_costmap', 'global_costmap'):
+        radius = overlay[name][name]['ros__parameters']['inflation_layer']['inflation_radius']
+        assert radius > .53
+        assert original[name][name]['ros__parameters']['inflation_layer']['inflation_radius'] == .22
+    assert profile.nav2_overlay() == original

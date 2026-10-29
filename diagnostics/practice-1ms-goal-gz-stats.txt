@@ -1,0 +1,2729 @@
+sim_time {
+  sec: 50
+  nsec: 841000000
+}
+real_time {
+  sec: 98
+  nsec: 651552376
+}
+iterations: 50841
+real_time_factor: 0.58022208580556289
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 50
+  nsec: 904000000
+}
+real_time {
+  sec: 98
+  nsec: 751871506
+}
+iterations: 50904
+real_time_factor: 1.0666120561293928
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 50
+  nsec: 956000000
+}
+real_time {
+  sec: 98
+  nsec: 852710547
+}
+iterations: 50956
+real_time_factor: 0.22789129676300923
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 50
+  nsec: 988000000
+}
+real_time {
+  sec: 98
+  nsec: 955296907
+}
+iterations: 50988
+real_time_factor: 0.34502103593256078
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 36000000
+}
+real_time {
+  sec: 99
+  nsec: 57983268
+}
+iterations: 51036
+real_time_factor: 0.18901458568853383
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 89000000
+}
+real_time {
+  sec: 99
+  nsec: 158964583
+}
+iterations: 51089
+real_time_factor: 0.82069463593985947
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 154000000
+}
+real_time {
+  sec: 99
+  nsec: 259813544
+}
+iterations: 51154
+real_time_factor: 1.0001470216121771
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 222000000
+}
+real_time {
+  sec: 99
+  nsec: 360034209
+}
+iterations: 51222
+real_time_factor: 0.88385523511875042
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 295000000
+}
+real_time {
+  sec: 99
+  nsec: 460443260
+}
+iterations: 51295
+real_time_factor: 0.76431037421400227
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 374000000
+}
+real_time {
+  sec: 99
+  nsec: 561632866
+}
+iterations: 51374
+real_time_factor: 0.2790964308869322
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 436000000
+}
+real_time {
+  sec: 99
+  nsec: 662633797
+}
+iterations: 51436
+real_time_factor: 0.1257306206365188
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 494000000
+}
+real_time {
+  sec: 99
+  nsec: 764099822
+}
+iterations: 51494
+real_time_factor: 0.625517224555054
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 556000000
+}
+real_time {
+  sec: 99
+  nsec: 864828045
+}
+iterations: 51556
+real_time_factor: 0.17908691105702287
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 610000000
+}
+real_time {
+  sec: 99
+  nsec: 967682984
+}
+iterations: 51610
+real_time_factor: 0.24873914129278688
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 662000000
+}
+real_time {
+  sec: 100
+  nsec: 68376007
+}
+iterations: 51662
+real_time_factor: 0.31557279144015116
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 710000000
+}
+real_time {
+  sec: 100
+  nsec: 168758978
+}
+iterations: 51710
+real_time_factor: 0.78658835393014936
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 775000000
+}
+real_time {
+  sec: 100
+  nsec: 269229118
+}
+iterations: 51775
+real_time_factor: 0.46039222655349
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 829000000
+}
+real_time {
+  sec: 100
+  nsec: 369829723
+}
+iterations: 51829
+real_time_factor: 0.42354539686627229
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 868000000
+}
+real_time {
+  sec: 100
+  nsec: 470443769
+}
+iterations: 51868
+real_time_factor: 0.77966143981637415
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 909000000
+}
+real_time {
+  sec: 100
+  nsec: 570554545
+}
+iterations: 51909
+real_time_factor: 0.79641105322972561
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 953000000
+}
+real_time {
+  sec: 100
+  nsec: 670800233
+}
+iterations: 51953
+real_time_factor: 0.68251419117632006
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 51
+  nsec: 995000000
+}
+real_time {
+  sec: 100
+  nsec: 771705323
+}
+iterations: 51995
+real_time_factor: 0.47189132154108382
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 42000000
+}
+real_time {
+  sec: 100
+  nsec: 872866896
+}
+iterations: 52042
+real_time_factor: 0.22467658928355577
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 99000000
+}
+real_time {
+  sec: 100
+  nsec: 973550030
+}
+iterations: 52099
+real_time_factor: 0.45145972730929551
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 186000000
+}
+real_time {
+  sec: 101
+  nsec: 74225965
+}
+iterations: 52186
+real_time_factor: 0.650355744592292
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 242000000
+}
+real_time {
+  sec: 101
+  nsec: 174755881
+}
+iterations: 52242
+real_time_factor: 0.63023568293599075
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 282000000
+}
+real_time {
+  sec: 101
+  nsec: 279015094
+}
+iterations: 52282
+real_time_factor: 0.1528747874467174
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 338000000
+}
+real_time {
+  sec: 101
+  nsec: 379452786
+}
+iterations: 52338
+real_time_factor: 0.74766914145152485
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 409000000
+}
+real_time {
+  sec: 101
+  nsec: 481925192
+}
+iterations: 52409
+real_time_factor: 0.27120968196867856
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 462000000
+}
+real_time {
+  sec: 101
+  nsec: 582644903
+}
+iterations: 52462
+real_time_factor: 1.0830622067609075
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 512000000
+}
+real_time {
+  sec: 101
+  nsec: 684432371
+}
+iterations: 52512
+real_time_factor: 0.54139975658666939
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 561000000
+}
+real_time {
+  sec: 101
+  nsec: 784953168
+}
+iterations: 52561
+real_time_factor: 0.419350685785144
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 614000000
+}
+real_time {
+  sec: 101
+  nsec: 888531860
+}
+iterations: 52614
+real_time_factor: 0.23655475970649231
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 672000000
+}
+real_time {
+  sec: 101
+  nsec: 989312275
+}
+iterations: 52672
+real_time_factor: 0.72648125896296256
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 721000000
+}
+real_time {
+  sec: 102
+  nsec: 95716668
+}
+iterations: 52721
+real_time_factor: 0.1044874867875573
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 753000000
+}
+real_time {
+  sec: 102
+  nsec: 198265139
+}
+iterations: 52753
+real_time_factor: 0.44466321874806847
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 805000000
+}
+real_time {
+  sec: 102
+  nsec: 302121307
+}
+iterations: 52805
+real_time_factor: 0.240340764749893
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 845000000
+}
+real_time {
+  sec: 102
+  nsec: 403545987
+}
+iterations: 52845
+real_time_factor: 0.4870495947990896
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 880000000
+}
+real_time {
+  sec: 102
+  nsec: 505436305
+}
+iterations: 52880
+real_time_factor: 0.25875504151854017
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 52
+  nsec: 945000000
+}
+real_time {
+  sec: 102
+  nsec: 606664854
+}
+iterations: 52945
+real_time_factor: 0.67122608169761133
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 7000000
+}
+real_time {
+  sec: 102
+  nsec: 711480138
+}
+iterations: 53007
+real_time_factor: 0.12352643768406212
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 42000000
+}
+real_time {
+  sec: 102
+  nsec: 811483871
+}
+iterations: 53042
+real_time_factor: 0.2368559738037293
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 76000000
+}
+real_time {
+  sec: 102
+  nsec: 913180907
+}
+iterations: 53076
+real_time_factor: 0.21454821402557459
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 123000000
+}
+real_time {
+  sec: 103
+  nsec: 14863222
+}
+iterations: 53123
+real_time_factor: 0.25037531259357776
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 160000000
+}
+real_time {
+  sec: 103
+  nsec: 116806181
+}
+iterations: 53160
+real_time_factor: 0.22290247102992308
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 205000000
+}
+real_time {
+  sec: 103
+  nsec: 219810913
+}
+iterations: 53205
+real_time_factor: 0.2538409305808515
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 257000000
+}
+real_time {
+  sec: 103
+  nsec: 322977952
+}
+iterations: 53257
+real_time_factor: 0.2491436310541591
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 306000000
+}
+real_time {
+  sec: 103
+  nsec: 423336505
+}
+iterations: 53306
+real_time_factor: 0.76961913088450784
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 377000000
+}
+real_time {
+  sec: 103
+  nsec: 523542737
+}
+iterations: 53377
+real_time_factor: 0.8390732938912947
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 413000000
+}
+real_time {
+  sec: 103
+  nsec: 628483175
+}
+iterations: 53413
+real_time_factor: 0.16836340500170635
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 453000000
+}
+real_time {
+  sec: 103
+  nsec: 728873601
+}
+iterations: 53453
+real_time_factor: 0.7561911257946623
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 499000000
+}
+real_time {
+  sec: 103
+  nsec: 831630586
+}
+iterations: 53499
+real_time_factor: 0.27115320372933271
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 547000000
+}
+real_time {
+  sec: 103
+  nsec: 933035809
+}
+iterations: 53547
+real_time_factor: 0.68950205540562715
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 611000000
+}
+real_time {
+  sec: 104
+  nsec: 33620222
+}
+iterations: 53611
+real_time_factor: 0.72236693639848071
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 654000000
+}
+real_time {
+  sec: 104
+  nsec: 135525868
+}
+iterations: 53654
+real_time_factor: 0.25917142894167344
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 698000000
+}
+real_time {
+  sec: 104
+  nsec: 236967796
+}
+iterations: 53698
+real_time_factor: 0.31737719486166321
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 742000000
+}
+real_time {
+  sec: 104
+  nsec: 337527472
+}
+iterations: 53742
+real_time_factor: 0.54317833196452392
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 815000000
+}
+real_time {
+  sec: 104
+  nsec: 439490527
+}
+iterations: 53815
+real_time_factor: 0.35497988861441054
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 859000000
+}
+real_time {
+  sec: 104
+  nsec: 541396365
+}
+iterations: 53859
+real_time_factor: 0.1050258216485105
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 906000000
+}
+real_time {
+  sec: 104
+  nsec: 641688390
+}
+iterations: 53906
+real_time_factor: 0.4818378451826093
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 955000000
+}
+real_time {
+  sec: 104
+  nsec: 742254818
+}
+iterations: 53955
+real_time_factor: 0.37361124031833171
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 53
+  nsec: 998000000
+}
+real_time {
+  sec: 104
+  nsec: 845306527
+}
+iterations: 53998
+real_time_factor: 0.15169263189446805
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 35000000
+}
+real_time {
+  sec: 104
+  nsec: 945420757
+}
+iterations: 54035
+real_time_factor: 0.42585991763869191
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 68000000
+}
+real_time {
+  sec: 105
+  nsec: 47074304
+}
+iterations: 54068
+real_time_factor: 0.27766802177916894
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 114000000
+}
+real_time {
+  sec: 105
+  nsec: 148029153
+}
+iterations: 54114
+real_time_factor: 0.40641947692187641
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 164000000
+}
+real_time {
+  sec: 105
+  nsec: 249058499
+}
+iterations: 54164
+real_time_factor: 0.87755093086214986
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 202000000
+}
+real_time {
+  sec: 105
+  nsec: 349495038
+}
+iterations: 54202
+real_time_factor: 0.44101705589361961
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 262000000
+}
+real_time {
+  sec: 105
+  nsec: 450294237
+}
+iterations: 54262
+real_time_factor: 0.66233411842004175
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 320000000
+}
+real_time {
+  sec: 105
+  nsec: 551538850
+}
+iterations: 54320
+real_time_factor: 0.31352119732491174
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 381000000
+}
+real_time {
+  sec: 105
+  nsec: 651855643
+}
+iterations: 54381
+real_time_factor: 0.2756085091371111
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 424000000
+}
+real_time {
+  sec: 105
+  nsec: 753366052
+}
+iterations: 54424
+real_time_factor: 0.302991097818555
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 470000000
+}
+real_time {
+  sec: 105
+  nsec: 854056257
+}
+iterations: 54470
+real_time_factor: 0.35164056145745165
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 521000000
+}
+real_time {
+  sec: 105
+  nsec: 955812077
+}
+iterations: 54521
+real_time_factor: 0.20260238714236625
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 577000000
+}
+real_time {
+  sec: 106
+  nsec: 56651052
+}
+iterations: 54577
+real_time_factor: 0.17205369658227376
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 620000000
+}
+real_time {
+  sec: 106
+  nsec: 157525709
+}
+iterations: 54620
+real_time_factor: 0.38555465507123893
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 686000000
+}
+real_time {
+  sec: 106
+  nsec: 258184458
+}
+iterations: 54686
+real_time_factor: 0.63894660706572715
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 741000000
+}
+real_time {
+  sec: 106
+  nsec: 359537616
+}
+iterations: 54741
+real_time_factor: 0.2618886308121926
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 791000000
+}
+real_time {
+  sec: 106
+  nsec: 460759125
+}
+iterations: 54791
+real_time_factor: 0.58830519861771813
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 835000000
+}
+real_time {
+  sec: 106
+  nsec: 561523860
+}
+iterations: 54835
+real_time_factor: 1.0602778564150521
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 889000000
+}
+real_time {
+  sec: 106
+  nsec: 661528136
+}
+iterations: 54889
+real_time_factor: 1.01075749198722
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 54
+  nsec: 957000000
+}
+real_time {
+  sec: 106
+  nsec: 762090180
+}
+iterations: 54957
+real_time_factor: 0.99973107234154013
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 7000000
+}
+real_time {
+  sec: 106
+  nsec: 864371286
+}
+iterations: 55007
+real_time_factor: 0.4158960459515223
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 59000000
+}
+real_time {
+  sec: 106
+  nsec: 965256854
+}
+iterations: 55059
+real_time_factor: 0.23213877813289852
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 117000000
+}
+real_time {
+  sec: 107
+  nsec: 69642340
+}
+iterations: 55117
+real_time_factor: 0.18404414556493179
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 166000000
+}
+real_time {
+  sec: 107
+  nsec: 170790535
+}
+iterations: 55166
+real_time_factor: 0.306047561015172
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 225000000
+}
+real_time {
+  sec: 107
+  nsec: 271616839
+}
+iterations: 55225
+real_time_factor: 0.53097692852147882
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 283000000
+}
+real_time {
+  sec: 107
+  nsec: 371618555
+}
+iterations: 55283
+real_time_factor: 0.52577783573017922
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 344000000
+}
+real_time {
+  sec: 107
+  nsec: 472430042
+}
+iterations: 55344
+real_time_factor: 0.4487369625084755
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 382000000
+}
+real_time {
+  sec: 107
+  nsec: 573038167
+}
+iterations: 55382
+real_time_factor: 0.48887061599164228
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 416000000
+}
+real_time {
+  sec: 107
+  nsec: 673080172
+}
+iterations: 55416
+real_time_factor: 0.50550137142522067
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 453000000
+}
+real_time {
+  sec: 107
+  nsec: 774397073
+}
+iterations: 55453
+real_time_factor: 0.48508391224055891
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 500000000
+}
+real_time {
+  sec: 107
+  nsec: 875339954
+}
+iterations: 55500
+real_time_factor: 0.648829900158055
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 545000000
+}
+real_time {
+  sec: 107
+  nsec: 977073085
+}
+iterations: 55545
+real_time_factor: 0.27883743749510292
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 589000000
+}
+real_time {
+  sec: 108
+  nsec: 78030366
+}
+iterations: 55589
+real_time_factor: 0.90241060946105334
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 642000000
+}
+real_time {
+  sec: 108
+  nsec: 178723195
+}
+iterations: 55642
+real_time_factor: 0.097562298649708515
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 693000000
+}
+real_time {
+  sec: 108
+  nsec: 279410392
+}
+iterations: 55693
+real_time_factor: 0.4659667225205445
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 737000000
+}
+real_time {
+  sec: 108
+  nsec: 380966081
+}
+iterations: 55737
+real_time_factor: 0.22153089813278251
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 794000000
+}
+real_time {
+  sec: 108
+  nsec: 482283430
+}
+iterations: 55794
+real_time_factor: 0.45164915171256326
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 853000000
+}
+real_time {
+  sec: 108
+  nsec: 583413321
+}
+iterations: 55853
+real_time_factor: 0.36866155578863158
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 906000000
+}
+real_time {
+  sec: 108
+  nsec: 685678395
+}
+iterations: 55906
+real_time_factor: 0.3025217914009391
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 950000000
+}
+real_time {
+  sec: 108
+  nsec: 785841585
+}
+iterations: 55950
+real_time_factor: 0.99813448664446147
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 55
+  nsec: 998000000
+}
+real_time {
+  sec: 108
+  nsec: 886305420
+}
+iterations: 55998
+real_time_factor: 0.25392749658975372
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 41000000
+}
+real_time {
+  sec: 108
+  nsec: 988964162
+}
+iterations: 56041
+real_time_factor: 0.36154701629709329
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 87000000
+}
+real_time {
+  sec: 109
+  nsec: 90640844
+}
+iterations: 56087
+real_time_factor: 0.576912204346918
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 144000000
+}
+real_time {
+  sec: 109
+  nsec: 191583853
+}
+iterations: 56144
+real_time_factor: 0.94426744675748
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 199000000
+}
+real_time {
+  sec: 109
+  nsec: 291950502
+}
+iterations: 56199
+real_time_factor: 1.0370550126572564
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 259000000
+}
+real_time {
+  sec: 109
+  nsec: 392062971
+}
+iterations: 56259
+real_time_factor: 0.65686320232634676
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 331000000
+}
+real_time {
+  sec: 109
+  nsec: 492677848
+}
+iterations: 56331
+real_time_factor: 0.999603157546454
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 381000000
+}
+real_time {
+  sec: 109
+  nsec: 593507159
+}
+iterations: 56381
+real_time_factor: 0.17678207825718328
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 446000000
+}
+real_time {
+  sec: 109
+  nsec: 694687994
+}
+iterations: 56446
+real_time_factor: 0.57656061987185359
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 502000000
+}
+real_time {
+  sec: 109
+  nsec: 794715342
+}
+iterations: 56502
+real_time_factor: 0.18144424173090548
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 567000000
+}
+real_time {
+  sec: 109
+  nsec: 895103111
+}
+iterations: 56567
+real_time_factor: 0.64720394949738136
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 635000000
+}
+real_time {
+  sec: 109
+  nsec: 995404735
+}
+iterations: 56635
+real_time_factor: 0.47350749254580832
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 670000000
+}
+real_time {
+  sec: 110
+  nsec: 98178551
+}
+iterations: 56670
+real_time_factor: 0.23361915078971449
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 705000000
+}
+real_time {
+  sec: 110
+  nsec: 201308436
+}
+iterations: 56705
+real_time_factor: 0.3004653306575894
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 742000000
+}
+real_time {
+  sec: 110
+  nsec: 301898000
+}
+iterations: 56742
+real_time_factor: 0.65969152824139432
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 794000000
+}
+real_time {
+  sec: 110
+  nsec: 402089894
+}
+iterations: 56794
+real_time_factor: 0.51729177066386645
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 859000000
+}
+real_time {
+  sec: 110
+  nsec: 502849796
+}
+iterations: 56859
+real_time_factor: 0.87597660441684921
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 904000000
+}
+real_time {
+  sec: 110
+  nsec: 604064488
+}
+iterations: 56904
+real_time_factor: 0.57983417902148349
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 56
+  nsec: 952000000
+}
+real_time {
+  sec: 110
+  nsec: 705828594
+}
+iterations: 56952
+real_time_factor: 0.42125022010324
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 7000000
+}
+real_time {
+  sec: 110
+  nsec: 807246553
+}
+iterations: 57007
+real_time_factor: 0.35070135009498749
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 46000000
+}
+real_time {
+  sec: 110
+  nsec: 909138597
+}
+iterations: 57046
+real_time_factor: 0.31013271819542454
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 78000000
+}
+real_time {
+  sec: 111
+  nsec: 11631513
+}
+iterations: 57078
+real_time_factor: 0.21756559330681208
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 120000000
+}
+real_time {
+  sec: 111
+  nsec: 112477496
+}
+iterations: 57120
+real_time_factor: 0.96943093434722882
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 191000000
+}
+real_time {
+  sec: 111
+  nsec: 213019795
+}
+iterations: 57191
+real_time_factor: 1.048222424412681
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 238000000
+}
+real_time {
+  sec: 111
+  nsec: 314915680
+}
+iterations: 57238
+real_time_factor: 0.34207517854613945
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 293000000
+}
+real_time {
+  sec: 111
+  nsec: 415897088
+}
+iterations: 57293
+real_time_factor: 0.63905113687197246
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 351000000
+}
+real_time {
+  sec: 111
+  nsec: 517228837
+}
+iterations: 57351
+real_time_factor: 0.6768963759644927
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 413000000
+}
+real_time {
+  sec: 111
+  nsec: 618090148
+}
+iterations: 57413
+real_time_factor: 0.36918419522460244
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 456000000
+}
+real_time {
+  sec: 111
+  nsec: 718804545
+}
+iterations: 57456
+real_time_factor: 0.48488069268116235
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 502000000
+}
+real_time {
+  sec: 111
+  nsec: 819674304
+}
+iterations: 57502
+real_time_factor: 0.25911770421714064
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 556000000
+}
+real_time {
+  sec: 111
+  nsec: 920267131
+}
+iterations: 57556
+real_time_factor: 0.60937969412795634
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 603000000
+}
+real_time {
+  sec: 112
+  nsec: 20466642
+}
+iterations: 57603
+real_time_factor: 0.37864058186455496
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 651000000
+}
+real_time {
+  sec: 112
+  nsec: 122558976
+}
+iterations: 57651
+real_time_factor: 0.45975574096993749
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 702000000
+}
+real_time {
+  sec: 112
+  nsec: 226297317
+}
+iterations: 57702
+real_time_factor: 0.2222287903175805
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 756000000
+}
+real_time {
+  sec: 112
+  nsec: 330454574
+}
+iterations: 57756
+real_time_factor: 0.14462047970613118
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 804000000
+}
+real_time {
+  sec: 112
+  nsec: 432414459
+}
+iterations: 57804
+real_time_factor: 0.16495950079296032
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 861000000
+}
+real_time {
+  sec: 112
+  nsec: 533034231
+}
+iterations: 57861
+real_time_factor: 0.5828518006040676
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 57
+  nsec: 940000000
+}
+real_time {
+  sec: 112
+  nsec: 633556049
+}
+iterations: 57940
+real_time_factor: 0.48598941126270739
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 8000000
+}
+real_time {
+  sec: 112
+  nsec: 733710759
+}
+iterations: 58008
+real_time_factor: 1.3731849927358515
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 76000000
+}
+real_time {
+  sec: 112
+  nsec: 835383408
+}
+iterations: 58076
+real_time_factor: 0.36910134526367311
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 132000000
+}
+real_time {
+  sec: 112
+  nsec: 935813897
+}
+iterations: 58132
+real_time_factor: 0.34438985482590062
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 196000000
+}
+real_time {
+  sec: 113
+  nsec: 36646599
+}
+iterations: 58196
+real_time_factor: 0.54054755304933688
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 245000000
+}
+real_time {
+  sec: 113
+  nsec: 136760380
+}
+iterations: 58245
+real_time_factor: 0.609962517803281
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 282000000
+}
+real_time {
+  sec: 113
+  nsec: 237000307
+}
+iterations: 58282
+real_time_factor: 0.30689504158888153
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 327000000
+}
+real_time {
+  sec: 113
+  nsec: 338761469
+}
+iterations: 58327
+real_time_factor: 0.49333163627250454
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 382000000
+}
+real_time {
+  sec: 113
+  nsec: 439887903
+}
+iterations: 58382
+real_time_factor: 0.61852214030927344
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 453000000
+}
+real_time {
+  sec: 113
+  nsec: 540155542
+}
+iterations: 58453
+real_time_factor: 0.98576068687804663
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 510000000
+}
+real_time {
+  sec: 113
+  nsec: 640522318
+}
+iterations: 58510
+real_time_factor: 0.58374458139092322
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 561000000
+}
+real_time {
+  sec: 113
+  nsec: 741388941
+}
+iterations: 58561
+real_time_factor: 0.47241207938790514
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 626000000
+}
+real_time {
+  sec: 113
+  nsec: 841988424
+}
+iterations: 58626
+real_time_factor: 0.29617379004121552
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 695000000
+}
+real_time {
+  sec: 113
+  nsec: 942689796
+}
+iterations: 58695
+real_time_factor: 0.81905985034138418
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 744000000
+}
+real_time {
+  sec: 114
+  nsec: 48787239
+}
+iterations: 58744
+real_time_factor: 0.15625891164105452
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 791000000
+}
+real_time {
+  sec: 114
+  nsec: 149037693
+}
+iterations: 58791
+real_time_factor: 0.49050528911853258
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 832000000
+}
+real_time {
+  sec: 114
+  nsec: 249256883
+}
+iterations: 58832
+real_time_factor: 0.59897276171366109
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 882000000
+}
+real_time {
+  sec: 114
+  nsec: 350671897
+}
+iterations: 58882
+real_time_factor: 0.30322629748258495
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 58
+  nsec: 947000000
+}
+real_time {
+  sec: 114
+  nsec: 451240084
+}
+iterations: 58947
+real_time_factor: 1.0003711376920839
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 12000000
+}
+real_time {
+  sec: 114
+  nsec: 553275937
+}
+iterations: 59012
+real_time_factor: 0.43191059105236745
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 68000000
+}
+real_time {
+  sec: 114
+  nsec: 654481476
+}
+iterations: 59068
+real_time_factor: 0.58977077968876612
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 119000000
+}
+real_time {
+  sec: 114
+  nsec: 754884700
+}
+iterations: 59119
+real_time_factor: 0.6309355259604732
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 167000000
+}
+real_time {
+  sec: 114
+  nsec: 856293506
+}
+iterations: 59167
+real_time_factor: 0.50135717386966516
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 205000000
+}
+real_time {
+  sec: 114
+  nsec: 956761115
+}
+iterations: 59205
+real_time_factor: 0.49995350432409785
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 244000000
+}
+real_time {
+  sec: 115
+  nsec: 57201204
+}
+iterations: 59244
+real_time_factor: 0.87659090291492769
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 305000000
+}
+real_time {
+  sec: 115
+  nsec: 157234919
+}
+iterations: 59305
+real_time_factor: 0.99909182553059273
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 355000000
+}
+real_time {
+  sec: 115
+  nsec: 257593695
+}
+iterations: 59355
+real_time_factor: 0.43164809284923139
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 405000000
+}
+real_time {
+  sec: 115
+  nsec: 358947460
+}
+iterations: 59405
+real_time_factor: 0.65403079176967649
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 467000000
+}
+real_time {
+  sec: 115
+  nsec: 459579903
+}
+iterations: 59467
+real_time_factor: 0.99947527548037285
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 522000000
+}
+real_time {
+  sec: 115
+  nsec: 563610214
+}
+iterations: 59522
+real_time_factor: 0.224594287264628
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 563000000
+}
+real_time {
+  sec: 115
+  nsec: 663796124
+}
+iterations: 59563
+real_time_factor: 0.55577539560092659
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 609000000
+}
+real_time {
+  sec: 115
+  nsec: 769466776
+}
+iterations: 59609
+real_time_factor: 0.15226176477171319
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 663000000
+}
+real_time {
+  sec: 115
+  nsec: 871100096
+}
+iterations: 59663
+real_time_factor: 0.34603357286930692
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 710000000
+}
+real_time {
+  sec: 115
+  nsec: 971891390
+}
+iterations: 59710
+real_time_factor: 0.87301552658114023
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 775000000
+}
+real_time {
+  sec: 116
+  nsec: 73409316
+}
+iterations: 59775
+real_time_factor: 0.59931737750701952
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 822000000
+}
+real_time {
+  sec: 116
+  nsec: 173878429
+}
+iterations: 59822
+real_time_factor: 0.32345794658544852
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 867000000
+}
+real_time {
+  sec: 116
+  nsec: 273872848
+}
+iterations: 59867
+real_time_factor: 0.29165436857412513
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 905000000
+}
+real_time {
+  sec: 116
+  nsec: 374570380
+}
+iterations: 59905
+real_time_factor: 0.51917386977146485
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 59
+  nsec: 951000000
+}
+real_time {
+  sec: 116
+  nsec: 475723246
+}
+iterations: 59951
+real_time_factor: 0.21935082246687637
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 1000000
+}
+real_time {
+  sec: 116
+  nsec: 577693210
+}
+iterations: 60001
+real_time_factor: 0.4232757650074539
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 35000000
+}
+real_time {
+  sec: 116
+  nsec: 677831311
+}
+iterations: 60035
+real_time_factor: 0.63097334579295372
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 66000000
+}
+real_time {
+  sec: 116
+  nsec: 779280852
+}
+iterations: 60066
+real_time_factor: 0.15310324976957962
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 94000000
+}
+real_time {
+  sec: 116
+  nsec: 880488727
+}
+iterations: 60094
+real_time_factor: 0.57549882799663676
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 142000000
+}
+real_time {
+  sec: 116
+  nsec: 981019856
+}
+iterations: 60142
+real_time_factor: 0.243113742466209
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 182000000
+}
+real_time {
+  sec: 117
+  nsec: 81529386
+}
+iterations: 60182
+real_time_factor: 0.59342180065537509
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 216000000
+}
+real_time {
+  sec: 117
+  nsec: 182162853
+}
+iterations: 60216
+real_time_factor: 0.38058209269914151
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 274000000
+}
+real_time {
+  sec: 117
+  nsec: 285021981
+}
+iterations: 60274
+real_time_factor: 0.28755083179829116
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 322000000
+}
+real_time {
+  sec: 117
+  nsec: 387147371
+}
+iterations: 60322
+real_time_factor: 0.2967193521548353
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 362000000
+}
+real_time {
+  sec: 117
+  nsec: 488981814
+}
+iterations: 60362
+real_time_factor: 0.27790507374072176
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 408000000
+}
+real_time {
+  sec: 117
+  nsec: 592186354
+}
+iterations: 60408
+real_time_factor: 0.29438813780662
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 446000000
+}
+real_time {
+  sec: 117
+  nsec: 692517481
+}
+iterations: 60446
+real_time_factor: 1.1396219190321419
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 489000000
+}
+real_time {
+  sec: 117
+  nsec: 793813260
+}
+iterations: 60489
+real_time_factor: 0.66386780002177481
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 549000000
+}
+real_time {
+  sec: 117
+  nsec: 896143133
+}
+iterations: 60549
+real_time_factor: 0.38188899098054579
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 589000000
+}
+real_time {
+  sec: 117
+  nsec: 996227952
+}
+iterations: 60589
+real_time_factor: 0.58146363700853243
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 619000000
+}
+real_time {
+  sec: 118
+  nsec: 97269712
+}
+iterations: 60619
+real_time_factor: 0.20190077465289219
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 660000000
+}
+real_time {
+  sec: 118
+  nsec: 202776331
+}
+iterations: 60660
+real_time_factor: 0.15881602021664412
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 60
+  nsec: 709000000
+}
+real_time {
+  sec: 118
+  nsec: 303831691
+}
+iterations: 60709
+real_time_factor: 0.61765416184639066
+step_size {
+  nsec: 1000000
+}

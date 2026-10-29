@@ -1,76 +1,41 @@
 # Roadmap
 
-Isaac Sim is becoming the primary simulator. This file records the phases and
-the gaps already known, so nobody rediscovers them.
+Keep one ArcSim dashboard, Gazebo world and clock. Reuse production Controls/CV
+and attributed RMOSS components. Current evidence is in [CURRENT_STATUS.md](CURRENT_STATUS.md).
 
-## Hardware assumption
+## Next engineering milestones
 
-Treat **one fully simulated robot** as the safe target. Current estimates say
-neither the development workstation nor the Game Lab machine may run more than
-one robot with sensors and physics at acceptable speed.
+1. **Close existing acceptance:** complete serial gimbal timing/aim and physical
+   shooting checks; verify Local Development with a selected production checkout;
+   exercise click navigation, gamepad, reset and recording in the live workspace.
+2. **Qualify production autonomy on AGX:** native ARM64 build, GPU LiDAR/camera,
+   obstacle navigation and stopping. Then quantify performance and sensor-noise
+   robustness. Preserve the passing development-host baseline.
+3. **Real localization and camera CV:** establish a supported Odin estimator input
+   boundary and saved-map relocalization; provide rendered images to the actual
+   production detector with a supported inference backend. Changes in production
+   repositories require their own review. Never call Gazebo truth localization.
+4. **Playable practice match:** connect physical armor impacts to one authoritative
+   referee state, approved HP/ammo/heat/rule values, match phases and safe firing.
+   Connect production mission decisions to navigation goals and referee inputs.
+5. **Multiple robots:** namespace topics/TF and compose independently controlled
+   robots in the same world, then add opponents that navigate and shoot.
 
-This is an assumption about our hardware, not a limit of Isaac Sim. Phase 0
-measures it. Until it is measured:
+## Acceptance still to define
 
-- optimise for one Sentry
-- record VRAM, real-time factor, and the cost of each sensor
-- keep code ready for more robots: every prim path and topic name takes a
-  namespace, which is empty today
-- keep future opponents scripted and sensor-free
+- Numeric aim-error and hit-fraction requirements; physical motor/feedback logs
+  for fitting the virtual gimbal and chassis.
+- Official rules and remote-control mapping from the owning teams. Browser
+  gamepad practice exists; it does not establish DT7 hardware parity.
+- Full-arena navigation from `red_start` to `(4.2, -2.6, yaw=0)`, including goal
+  error and collision clearance. The test-arena route does not prove this route.
+- Production planar-frame output error/timestamp behavior at the explicit Odin
+  boundary, separately from any physical estimator validation.
 
-## Phases
+## Maintenance boundaries
 
-| Phase | Goal | State |
-|---|---|---|
-| 0 | Feasibility: one robot; measure VRAM, real-time factor, LiDAR rate, hardware limits | folded into Phase 1 instrumentation |
-| 1 | Single-robot Gazebo parity | **in progress** |
-| 2 | Auto-aim parity: existing tracker, processor, solver; then the real detector on simulated images | |
-| 3 | Shooting and referee | |
-| 4 | Multi-robot, only if Phase 0 numbers allow | |
-| 5 | Synthetic training data; Jetson and hardware in the loop | |
-| 6 | Decide what Gazebo is still for | |
-
-## Phase 1
-
-In scope: one Sentry, the 2026 arena, stable primitive collision, chassis
-movement, an RGB camera, the Odin1 LiDAR, odometry and TF, `/clock`, ROS
-interface parity with the Gazebo simulation, and instrumentation for VRAM,
-real-time factor and sensor rates.
-
-Out of scope: auto-aim, the real detector, shooting, the referee, multi-robot
-battles, RL, synthetic data.
-
-Steps:
-
-1. Standalone repository, sources lock, unit tests. **Done.**
-2. Odin1 links on the Sentry asset; simulator test tier.
-3. Performance monitor and benchmark matrix; physics-only baseline.
-4. ROS layer, in contract order: `/clock`, joint commands and
-   `/joint_states`, odometry and TF, camera, LiDAR, IMU.
-5. Parity run with the Gazebo checkers. See [INTERFACES.md](INTERFACES.md).
-
-## Why parity is cheap
-
-Veer's audit of the existing stack found:
-
-- The navigation stack, the referee and mission packages, and the
-  `CV_Detection` tracker, processor and solver do not depend on Gazebo.
-- Gazebo-specific work is confined to `sentry_sim`, `sentry_autoaim_sim`, the
-  Docker, config and script layer, and the Gazebo bridge.
-- The simulator meets the robot stack at one bridge table.
-
-So Isaac publishes that same table and the existing smoke and parity checks
-are reused.
-
-## Known gaps, in either simulator
-
-- No projectiles, hit detection, damage, heat, ammo, or live referee. The
-  existing referee publishes fixed values.
-- The production detector expects Basler or RealSense input. It needs a ROS
-  image backend before it can read simulated frames.
-- The x86 TensorRT path may need updating for newer TensorRT APIs.
-- The production model does not output full 3-D pose.
-- Navigation configs have `use_sim_time: false`.
-- Gazebo provides ground-truth odometry, not the real Odin localization
-  interface.
-- Topics are not namespaced for more than one robot.
+Keep the original Controls simulator fallback until a separately reviewed cutover.
+Keep CAD generators, standalone model tools, interface checks and benchmark tools
+that serve distinct purposes. Avoid new wrapper launchers and speculative package
+splits. Browser 3D and alternative engines are deferred; Gazebo is the maintained
+runtime and the initial main 3D view.

@@ -1,0 +1,49 @@
+# The ArcSim container. ./arc is the only intended caller: it exports every
+# ${...} below (absolute paths it has checked) and adds one GPU file,
+# docker/gpu-<runtime|cdi|wsl>.yaml, for this host (arc_sim/hostgpu.py).
+#
+#   docker compose -f docker/compose.yaml [-f docker/gpu-runtime.yaml] run --rm --name arc-sim sim ...
+#
+# Host networking and IPC let DDS (including Fast DDS shared memory) reach ROS 2
+# nodes on the host, and avoid Docker bridge networks, which fail on some
+# Jetson kernels. No USB devices are passed in, so a simulation can never open
+# the Odin1 or the MCU.
+name: arc-sim
+
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SIM_BASE_IMAGE: "${SIM_BASE_IMAGE:?run through ./arc}"
+        ROS_GZ_VERSION: "${ROS_GZ_VERSION:?run through ./arc}"
+        ARC_BUILD_JOBS: "${ARC_BUILD_JOBS:?run through ./arc}"
+        USER_UID: "${ARC_UID:?run through ./arc}"
+        USER_GID: "${ARC_GID:?run through ./arc}"
+    image: arc-sim:humble
+    network_mode: host
+    ipc: host
+    init: true
+    stop_grace_period: 10s
+    stdin_open: true
+    tty: true
+    working_dir: /arc
+    entrypoint: ["/arc/docker/entry.sh"]
+    environment:
+      ARC_BUILD_JOBS: "${ARC_BUILD_JOBS:?run through ./arc}"
+      ROS_DOMAIN_ID: "${ARC_ROS_DOMAIN_ID:-42}"
+      # One Gazebo partition for the run and for everything exec'd into the
+      # container later (controller, chase camera, gz CLI).
+      GZ_PARTITION: "${ARC_GZ_PARTITION:-arc_42}"
+      HOME: /home/ros
+      PYTHONDONTWRITEBYTECODE: "1"
+      QT_X11_NO_MITSHM: "1"
+    volumes:
+      - "${ARC_REPO:?run through ./arc}:/arc"
+      - "${ARC_WORKSPACE:?run through ./arc}:/arc/workspace"
+      # This run's directory lives under it: logs and the aim metrics CSVs.
+      - "${ARC_RUNS:?run through ./arc}:/runs"
+      # Production code, read-only: the simulator never writes to it.
+      - "${ARC_DEP_CV_DIR:?run through ./arc}:/deps/CV_Detection:ro"
+      - "${ARC_DEP_CONTROLS_DIR:?run through ./arc}:/deps/controls_odin1_nav:ro"

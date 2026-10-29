@@ -1,0 +1,19 @@
+RoboMaster OSS ProjectileShooter
+Copyright 2021 RoboMaster-OSS. Apache-2.0; see LICENSE.
+Source: https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_gazebo
+Revision: 7443ff06c345752d0e23172c479d99b27207e2c7
+Files: rmoss_gz_plugins/plugins/projectile_shooter/ProjectileShooter.{cc,hh}
+Used by PolarBear rmu_gazebo_simulator and robomaster-oss rmua19_gazebo_simulator.
+
+ArcSim modifications, 2026-10-21: Gazebo Harmonic API names and C++17 build;
+out-of-line destructor; GZ_SIM_RESOURCE_PATH model resolution; validate projectile
+shape and speed; bounded bursts (0 cancels, 1..100 replaces pending count);
+finite speed commands; worldPose helper; cleanup after world time rewind or
+external projectile removal; paused fire is rejected and queued fire cleared.
+Original physics spawning, contacts, four-second
+lifetime, shot/attack event formats and 50 ms shot interval retained.
+
+The unchanged 17 mm model in ../../models/rm_projectile_17mm comes from
+https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_gz_resources
+revision b5c759f08844dfda19c79aa870866ace8d4c7b3a, resource/models/rm_projectile_17mm.
+Its Apache-2.0 license is included beside the model. Author: Zhenpeng Ge.

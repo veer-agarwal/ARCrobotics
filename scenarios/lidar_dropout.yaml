@@ -1,0 +1,48 @@
+# Fault injection, ArcSim only. See docs/PARITY.md, P2.9. Production consumers of the cloud
+# today: the dashboard and checks; Nav2 once it runs in simulation.
+schema: arc-scenario/1
+name: lidar_dropout
+title: "Fault: LiDAR dropout (30 %, 50 ms late)"
+category: test
+description: "Thirty percent of Odin1 scans are lost and the rest arrive 50 ms late (ArcSim fault layer; production code unchanged)."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0
+  target_visibility: always
+faults:
+  lidar:
+    dropout: 0.3
+    latency_s: 0.05
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_aim_layout
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: static
+referee:
+  enabled: false
+metrics:
+  bag: false

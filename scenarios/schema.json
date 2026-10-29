@@ -1,0 +1,165 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ARC simulator scenario",
+  "description": "One world, its robots and what they do. Only simulation content: how it is watched (Visual or Headless) is chosen when a run starts. Validated by `./arc scenario validate`. Unknown keys are errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "backend", "world", "mode", "robots"],
+  "properties": {
+    "schema": {"const": "arc-scenario/1"},
+    "name": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "title": {"description": "Human-readable name for the dashboard; defaults to name.", "type": "string"},
+    "category": {"description": "practice (operator practice) or test (engineering checks); groups the dashboard's list. How a run is watched (Visual or Headless) is not part of a scenario: it is chosen when the run starts.", "enum": ["practice", "test"]},
+    "description": {"type": "string"},
+    "backend": {"enum": ["gazebo"]},
+    "world": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "mode": {"enum": ["free", "practice", "battle"]},
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "real_time_factor": {"type": "number", "exclusiveMinimum": 0, "maximum": 10},
+        "physics_hz": {"type": "number", "minimum": 50, "maximum": 2000}
+      }
+    },
+    "ros": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain_id": {"type": "integer", "minimum": 0, "maximum": 232}
+      }
+    },
+    "robots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/robot"}
+    },
+    "run": {
+      "description": "How a run of this scenario behaves.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duration_s": {"description": "Stop the simulation after this many simulation seconds; 0 runs until stopped. Sentry + opponent scenarios only.", "type": "number", "minimum": 0, "maximum": 3600},
+        "nav_goal": {"description": "input: nav scenarios: the goal pose sent to Nav2, world frame.", "type": "object", "additionalProperties": false, "required": ["x", "y", "yaw"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "yaw": {"type": "number"}}},
+        "target_visibility": {"description": "What the Sentry's camera should see of the opponent: always, intermittent (it hides and reappears), or never (occluded). The readiness gates and live checks follow it.", "enum": ["always", "intermittent", "never"]}
+      }
+    },
+    "faults": {
+      "description": "ArcSim-only fault injection, off by default: messages are relayed with drops, delay, noise or freezing between the simulated hardware and the production consumers. Production code is never modified. The dashboard shows it whenever it is on.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lidar": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}, "noise_m": {"type": "number", "minimum": 0, "maximum": 1}}},
+        "imu": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}, "freeze_after_s": {"type": "number", "minimum": 0, "maximum": 3600}}},
+        "odometry": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}, "noise_m": {"type": "number", "minimum": 0, "maximum": 5}, "noise_rad": {"type": "number", "minimum": 0, "maximum": 3.2}, "freeze_after_s": {"type": "number", "minimum": 0, "maximum": 3600}}},
+        "camera": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}}},
+        "aim_command": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}}},
+        "chassis_command": {"type": "object", "additionalProperties": false, "properties": {"dropout": {"type": "number", "minimum": 0, "maximum": 1}, "latency_s": {"type": "number", "minimum": 0, "maximum": 2}}}
+      }
+    },
+    "referee": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bag": {"type": "boolean"}
+      }
+    }
+  },
+  "definitions": {
+    "robot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "team", "type", "spawn", "control"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^(red|blue)_[a-z]+(_[0-9]+)?$"},
+        "team": {"enum": ["red", "blue"]},
+        "type": {
+          "description": "sentry: the Sentry model, its sensors and the stack under test. opponent_4plate: the scripted four-plate opponent (robot 2), sensor-free.",
+          "enum": ["sentry", "opponent_4plate"]
+        },
+        "chassis": {
+          "description": "Sentry only. direct: /cmd_vel drives the simulated drivetrain. mcu: /cmd_vel goes through the UNCHANGED production MCU adapter (controls_odin1_nav) to an ArcSim virtual MCU, as on the robot.",
+          "enum": ["direct", "mcu"]
+        },
+        "input": {
+          "description": "Sentry only: what produces /cmd_vel. keyboard: the ArcSim controller. gamepad: a game controller. nav: production Nav2 with run.nav_goal. scripted: a test script (./arc parity --drive).",
+          "enum": ["keyboard", "gamepad", "nav", "scripted"]
+        },
+        "shooter": {"type": "boolean", "description": "Optional compiled RMOSS manual practice shooter; no referee authorization."},
+        "gimbal_transport": {
+          "enum": ["ros", "serial"],
+          "description": "ros: idealized baseline; serial: unchanged production stm32_serial_bridge over a virtual Type C SP/ST PTY."
+        },
+        "gimbal": {
+          "description": "Sentry only. tracking: the virtual Type C board turns the gimbal from aim_solution. fixed: the gimbal never moves.",
+          "enum": ["fixed", "tracking"]
+        },
+        "perception": {
+          "description": "Sentry only: errors injected into the ideal (ground-truth) detector, in simulation only. Production code is unchanged.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dropout": {"description": "Probability that a frame's detections are dropped.", "type": "number", "minimum": 0, "maximum": 1},
+            "latency_s": {"type": "number", "minimum": 0, "maximum": 1},
+            "position_noise_m": {"type": "number", "minimum": 0, "maximum": 0.5},
+            "angle_noise_deg": {"type": "number", "minimum": 0, "maximum": 45}
+          }
+        },
+        "motion": {
+          "description": "opponent_4plate only: how it moves when nobody drives it. The controller can drive it or switch trajectory at any time.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trajectory": {"enum": ["static", "constant", "strafe", "circle", "spin"]},
+            "speed": {"type": "number", "minimum": 0, "maximum": 5},
+            "amplitude": {"type": "number", "minimum": 0, "maximum": 4},
+            "frequency": {"type": "number", "minimum": 0, "maximum": 5},
+            "spin_rate": {"type": "number", "minimum": -30, "maximum": 30},
+            "speed_scale": {"type": "number", "exclusiveMinimum": 0, "maximum": 2},
+            "start_delay_s": {"type": "number", "minimum": 0, "maximum": 60}
+          }
+        },
+        "spawn": {
+          "description": "A named spawn from scenarios/worlds.yaml, or an explicit pose in the world frame.",
+          "type": ["string", "object"],
+          "pattern": "^[a-z0-9_]+$",
+          "additionalProperties": false,
+          "required": ["x", "y", "yaw"],
+          "properties": {
+            "x": {"type": "number"},
+            "y": {"type": "number"},
+            "yaw": {"type": "number"}
+          }
+        },
+        "control": {"enum": ["stack", "scripted", "static"]},
+        "sensors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "odin1_lidar": {"type": "boolean"},
+            "imu": {"type": "boolean"},
+            "aim_camera": {"type": "boolean"},
+            "operator_camera": {"type": "boolean"}
+          }
+        },
+        "stack": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nav": {"type": "boolean"},
+            "autoaim": {"type": "boolean"},
+            "detector": {"enum": ["ground_truth", "real"]},
+            "localization": {"description": "truth: /robot/odometry is simulator truth (validation). production: reserved for the actual estimator. odin_emulated: ideal simulated Odin device pose output consumed by production Jetson nodes; onboard estimator absent.", "enum": ["truth", "production", "odin_emulated"]}
+          }
+        }
+      }
+    }
+  }
+}

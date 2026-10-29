@@ -1,0 +1,47 @@
+{
+  "localization": "SIMULATED ODIN1 OUTPUT; physical estimator absent",
+  "lidar": "Ideal range baseline (noise sigma 0 m); noisy-sensor robustness unverified",
+  "passed": false,
+  "error": "Missing streams: {'/odin1/cloud_obstacles_host_time', '/arc/nav/odometry', '/map', '/mapping/cloud_filtered', '/mcu/bridge_healthy', '/robot/odometry', '/odin1/cloud_raw', '/odin1/odometry_highfreq', '/odin1/cloud_clearing', '/odin1/localization_source', '/odin1/cloud_obstacles'}",
+  "stream_counts": {
+    "/tf_static": 1,
+    "/robot/odometry": 1140,
+    "/tf": 1597,
+    "/odin1/cloud_raw": 195,
+    "/cmd_vel": 435
+  },
+  "tf_parents": {
+    "turret_link": "base_footprint",
+    "imu": "odin1_link",
+    "lidar": "odin1_link",
+    "odin1_link": "turret_link",
+    "base_footprint": "odom",
+    "fl_steer_link": "turret_link",
+    "fl_wheel_link": "fl_steer_link",
+    "fr_steer_link": "turret_link",
+    "fr_wheel_link": "fr_steer_link",
+    "pitch_link": "gimbal_yaw_link",
+    "rl_steer_link": "turret_link",
+    "rl_wheel_link": "rl_steer_link",
+    "rr_steer_link": "turret_link",
+    "rr_wheel_link": "rr_steer_link",
+    "gimbal_yaw_link": "turret_link"
+  },
+  "peak_commands": {
+    "/cmd_vel": 0.2
+  },
+  "samples": 1140,
+  "plans_received": 0,
+  "finish": [
+    -3.2622099840747008,
+    -2.586161335735535
+  ]
+}
+Traceback (most recent call last):
+  File "/arc/simulation/arc_checks/check_autonomy.py", line 281, in <module>
+    main()
+  File "/arc/simulation/arc_checks/check_autonomy.py", line 148, in main
+    wait(lambda: required <= latest.keys(), 90, 'Missing streams: ' + str(required - latest.keys()))
+  File "/arc/simulation/arc_checks/check_autonomy.py", line 124, in wait
+    raise AssertionError(reason)
+AssertionError: Missing streams: {'/odin1/cloud_obstacles_host_time', '/arc/nav/odometry', '/map', '/mapping/cloud_filtered', '/mcu/bridge_healthy', '/robot/odometry', '/odin1/cloud_raw', '/odin1/odometry_highfreq', '/odin1/cloud_clearing', '/odin1/localization_source', '/odin1/cloud_obstacles'}

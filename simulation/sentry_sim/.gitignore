@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+build/
+install/
+log/
+# meshes/cad/ (manifest.json + parts/*.glb|*.stl from scripts/import_cad_meshes.py) is deliberately NOT ignored:
+# the CAD meshes are committed so a fresh clone renders the real robot without the Onshape export.

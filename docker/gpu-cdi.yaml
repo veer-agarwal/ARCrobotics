@@ -1,0 +1,10 @@
+# GPU access through Container Device Interface specs, for hosts whose NVIDIA
+# Container Toolkit is set up with "nvidia-ctk cdi generate" and no registered
+# runtime. Select only when nvidia-ctk reports usable CDI devices.
+# From controls_odin1_nav@e496d03:docker/compose.sim.gpu-cdi.yaml.
+services:
+  sim:
+    devices:
+      - nvidia.com/gpu=all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all

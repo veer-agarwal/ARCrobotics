@@ -1,0 +1,45 @@
+# Practice and test: close range. Line of sight checked by tests/unit/test_presets.py.
+schema: arc-scenario/1
+name: close_range_duel
+title: "Close-range duel (1.1 m)"
+category: practice
+description: "The Sentry 1.1 m from the opponent, which spins slowly; large plates in the image and fast angular rates."
+backend: gazebo
+world: arc_2026_3v3
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+run:
+  duration_s: 0          # 0: until you stop it
+  target_visibility: always
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: {x: -1.15, y: 0.0, yaw: 0.0}
+    control: stack
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: false
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    spawn: capture_point
+    control: scripted
+    motion:
+      trajectory: spin
+      spin_rate: 3.0
+      speed_scale: 1.0
+referee:
+  enabled: false
+metrics:
+  bag: false
