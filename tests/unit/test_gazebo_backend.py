@@ -77,6 +77,7 @@ class SoloLaunch(unittest.TestCase):
         self.assertEqual((package, launch_file), ('sentry_sim', 'sim.launch.py'))
         self.assertIn('autonomy:=true', args)
         self.assertIn('behavior:=true', args)
+        self.assertIn('referee_sim:=true', args)
         self.assertIn('aim_gimbal:=true', args)
 
     def test_ros_clock_rate_is_opt_in(self):

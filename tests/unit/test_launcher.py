@@ -384,7 +384,22 @@ class Launcher(StandIns):
                         'reset-robots', 'reset-scenario', 'keys', 'last-run', 'view-gazebo',
                         'view-rviz'):
             self.assertNotIn(element, dev_only)
-        self.assertIn('scenario', dev_only)  # Operator has one Battle Practice, not a scenario menu.
+        self.assertNotIn('scenario', dev_only)
+        self.assertNotIn('autonomy-profile', dev_only)
+
+    def test_match_autonomy_honors_practice_profile(self):
+        self.launch()
+        code, _ = self.call('POST', '/api/start', {
+            'scenario': 'jetson_autonomy.yaml', 'control_mode': 'full',
+            'autonomy_profile': 'practice', 'view': 'headless'})
+        self.assertEqual(code, 202)
+        state = self.wait_job('start')
+        self.assertEqual(state['job']['rc'], 0, self.log())
+        self.assertEqual(state['run']['autonomy_profile'], 'practice')
+        with open(os.path.join(self.state, 'args')) as handle:
+            args = handle.read()
+        self.assertIn('autonomy_profile:=practice', args)
+        self.assertIn('referee_sim:=true', args)
 
     def _ready(self, scenario_file='check_opponent_spin.yaml', env=None, view='headless'):
         self.launch(env=env)

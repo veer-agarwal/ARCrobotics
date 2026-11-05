@@ -1,5 +1,9 @@
 # Jetson autonomy runtime audit — 2026-10-22
 
+This is a historical runtime audit. Match Autonomy subsequently migrated its
+policy/dispatcher to [XML strategy](XML_STRATEGY.md); lab GPU and timing results
+are recorded in the [lab audit](LAB_PERFORMANCE_AUDIT.md).
+
 The existing `jetson_autonomy.yaml` scenario now has two runtime profiles. No production repository, cloud algorithm, Nav2 algorithm, safety limit, or chassis algorithm is modified. No scenario or launch wrapper is added.
 
 ## What starts when

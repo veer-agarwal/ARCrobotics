@@ -17,7 +17,8 @@ and attributed RMOSS components. Current evidence is in [CURRENT_STATUS.md](CURR
    repositories require their own review. Never call Gazebo truth localization.
 4. **Playable practice match:** connect physical armor impacts to one authoritative
    referee state, approved HP/ammo/heat/rule values, match phases and safe firing.
-   Connect production mission decisions to navigation goals and referee inputs.
+   Extend the existing XML match strategy beyond patrol/retreat with explicit
+   tactical and firing interfaces. See [XML strategy](docs/XML_STRATEGY.md).
 5. **Multiple robots:** namespace topics/TF and compose independently controlled
    robots in the same world, then add opponents that navigate and shoot.
 

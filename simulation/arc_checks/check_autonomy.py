@@ -190,14 +190,17 @@ def main():
         nodes = dict(node.get_node_names_and_namespaces())
         expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'mapping_cloud_filter',
                     'octomap_server', 'mapping_occupancy_relay', 'odin_cloud_restamper',
-                    'mcu_velocity_adapter', 'foxglove_nav_goal'}
+                    'mcu_velocity_adapter'}
         assert expected <= nodes.keys(), expected - nodes.keys()
-        expected_behavior = {'mission_manager', 'sentry_behavior', 'fake_referee',
+        expected_behavior = {'sentry_behavior', 'fake_referee',
                              'typec_gimbal_emulator', 'stm32_serial_bridge_node',
                              'behavior_gimbal_bridge'}
         if args.behavior:
             assert expected_behavior <= nodes.keys(), expected_behavior - nodes.keys()
+            assert 'mission_manager' not in nodes, 'Legacy policy competes with the XML tree'
+            assert 'foxglove_nav_goal' not in nodes, 'Manual goals compete with the XML tree'
         else:
+            assert 'foxglove_nav_goal' in nodes
             behavior_only = expected_behavior - {'mission_manager'}
             assert not behavior_only & nodes.keys(), 'Behavior nodes are running in Nav2-only mode'
             if profile == 'validation':
@@ -269,7 +272,7 @@ def main():
         assert math.dist(start, (-1.8, -1.5)) < 0.5, ('Unexpected acceptance spawn', start)
         snapshot()
         if args.behavior:
-            assert latest['/robot_status'].current_hp == 400
+            assert latest['/robot_status'].current_hp == 100
             referee({'action': 'set', 'field': 'heat', 'value': 50},
                     '/robot_status', 'shooter_heat', 50)
             referee({'action': 'start'}, '/game_status', 'game_progress', 4)
@@ -293,8 +296,8 @@ def main():
                     gimbal_samples.append(latest['/gimbal/attitude'].yaw)
             assert gimbal_samples and max(gimbal_samples) - min(gimbal_samples) > math.radians(10), \
                 'Gimbal did not sweep through production serial bridge'
-            referee({'action': 'set', 'field': 'hp', 'value': 100},
-                    '/robot_status', 'current_hp', 100)
+            referee({'action': 'set', 'field': 'hp', 'value': 25},
+                    '/robot_status', 'current_hp', 25)
             wait(lambda: behavior().get('mission') == 'RECOVER_HOME', 10,
                  'Low HP did not select retreat')
             wait(lambda: math.dist(trajectory[-1], (-1.8, -1.5)) < .35, 180,

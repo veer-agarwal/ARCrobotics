@@ -74,8 +74,9 @@ def render_markdown(data=None):
         'sensors and state out. Anything behind those boards is private to a backend.',
         '',
         f'ROS 2 {data["ros"]["distro"].capitalize()}, default domain '
-        f'{data["ros"]["default_domain_id"]}, `use_sim_time: true` on every node, '
+        f'{data["ros"]["default_domain_id"]}, `use_sim_time: true` for simulated sensors and controllers, '
         f'time from `{data["ros"]["clock"]}`.',
+        'Injected referee test-state heartbeats use wall time to match consumer freshness checks.',
         '',
         '## Namespaces',
         '',

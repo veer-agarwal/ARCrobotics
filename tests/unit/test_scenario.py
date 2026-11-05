@@ -43,6 +43,7 @@ class ControlModes(unittest.TestCase):
         robot = selected['robots'][0]
         self.assertEqual(selected['control_mode'], 'full')
         self.assertTrue(robot['stack']['nav'])
+        self.assertTrue(selected['referee']['enabled'])
         self.assertEqual(robot['stack']['localization'], 'odin_emulated')
         self.assertEqual((robot['input'], robot['chassis']), ('nav', 'mcu'))
 

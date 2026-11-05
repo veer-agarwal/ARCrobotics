@@ -142,6 +142,11 @@ def _docker_for(backend, loaded, dry_run):
     mode = hostgpu.gpu_mode(docker.command())
     if hostgpu.host_kind() == 'jetson' and mode == 'none':
         raise Abort('Jetson GPU access is unavailable. Configure the NVIDIA Container Toolkit runtime or CDI; CPU rendering is not an AGX acceptance path.')
+    if mode == 'none':
+        say('WARNING: No Docker GPU runtime or CDI device detected. Gazebo camera and '
+            'GPU LiDAR may use slow CPU software rendering. Install/configure NVIDIA '
+            'Container Toolkit on NVIDIA hosts, then restart the launcher. '
+            'See docs/LAB_PERFORMANCE_AUDIT.md.')
     return docker.command(env), hostgpu.compose_file(mode)
 
 
@@ -289,7 +294,8 @@ def _start_bridge(backend, run_dir, loaded=None):
                                 backend.bridge_start_shell(os.path.basename(run_dir),
                                     shooter=bool(loaded and backend.sentry(loaded).get('shooter')),
                                     autonomy=bool(loaded and backend.sentry(loaded)['stack']['nav']),
-                                    referee=bool(loaded and loaded['referee']['enabled'])))
+                                    referee=bool(loaded and loaded['referee']['enabled']),
+                                    match_autonomy=bool(loaded and loaded.get('control_mode') == 'full')))
     try:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=40)
         ok, text = result.returncode == 0, (result.stdout + result.stderr).strip()
@@ -385,8 +391,6 @@ def _build_selected_sources(backend, loaded, args, snapshot):
 def start(loaded, backend, args):
     """Start the world and wait for the gates. Returns (run_dir, process)."""
     loaded['autonomy_profile'] = getattr(args, 'autonomy_profile', 'validation')
-    if loaded.get('control_mode') == 'full':
-        loaded['autonomy_profile'] = 'validation'
     if loaded['autonomy_profile'] == 'practice' and not backend.sentry(loaded)['stack']['nav']:
         raise Abort('Autonomy Practice requires a navigation scenario')
     if loaded['autonomy_profile'] == 'practice' and backend.sentry(loaded)['stack']['nav']:
@@ -1462,7 +1466,8 @@ def main(argv=None):
                       help='the Gazebo and RViz windows from the start (physics debugging)')
     p.add_argument('--foxglove', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--autonomy-profile', choices=['practice', 'validation'], default='validation',
-                   help='practice: no POV camera, mission manager or wheel diagnostic, 100 Hz ROS clock; validation: full configuration')
+                   help='practice: no POV camera or wheel diagnostic, 100 Hz ROS clock '
+                        '(XML strategy retained for Match Autonomy); validation: full configuration')
     p.add_argument('--no-bridge', action='store_true',
                    help='do not start the dashboard bridge (benchmarks; the live map needs it)')
     p.add_argument('--dry-run', action='store_true')

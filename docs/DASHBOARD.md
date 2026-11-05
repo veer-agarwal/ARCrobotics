@@ -6,9 +6,22 @@ CLI lifecycle commands. The browser needs no ROS installation or third-party acc
 
 ## Operator workflow
 
-- **Scenario:** Operator mode lists runnable practice presets. Developer mode also
+- **Scenario:** Operator mode offers Battle Practice and Autonomy Practice. Developer mode also
   exposes engineering tests. Scenarios configure the world and stack; engineering
   checks measure whether a specific integration works.
+- **Autonomy runtime:** Practice omits POV and wheel diagnostics and bounds clock
+  delivery. Validation includes the camera and full diagnostics. Match Autonomy
+  retains its mission/behavior nodes in both profiles and routes HP test inputs
+  through the ROS referee source. Both Match Autonomy profiles now bound clock
+  delivery to 100 Hz by default; the simulated referee uses a wall-time heartbeat
+  so slow physics does not make valid test state expire. See the
+  [lab audit](LAB_PERFORMANCE_AUDIT.md).
+- **Match Autonomy:** the [XML strategy](XML_STRATEGY.md) owns navigation goals.
+  Match controls inject simulated referee state; low HP/overheat selects retreat.
+  Behavior shows the XML filename and running branches. Manual map goals are
+  available in Navigation mode rather than alongside the autonomous tree.
+  HP uses a normalized 0–100 scale: 100 is full health, below 63 requests
+  retreat, and 63 or more permits patrol when the other match conditions pass.
 - **Controls source:** Stable enforces clean pinned dependencies. Local Development
   accepts an existing Controls checkout and builds it separately. See
   [Local Development](../QUICKSTART.md#test-an-existing-controls-checkout).
