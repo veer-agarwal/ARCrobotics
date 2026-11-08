@@ -9,7 +9,10 @@
 #include <rm_decision_interfaces/msg/game_status.hpp>
 #include <rm_decision_interfaces/msg/robot_status.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/u_int16.hpp>
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 #include <utility>
 
@@ -36,6 +39,12 @@ inline std::string json_quote(const std::string& text)
   }
   return value + '"';
 }
+inline std::string read_text(const std::string& path)
+{
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("cannot read " + path);
+  return std::string((std::istreambuf_iterator<char>(file)), {});
+}
 
 class SentryTree : public rclcpp::Node
 {
@@ -45,6 +54,7 @@ public:
     const auto share = ament_index_cpp::get_package_share_directory("sentry_sim");
     tree_file_ = declare_parameter("tree_file", share + "/behavior_trees/sentry_match.xml");
     source_ = declare_parameter("config_source", tree_file_);
+    rules_file_ = declare_parameter("rules_file", share + "/behavior_trees/sentry_rules.xml");
     const bool publish_aim = declare_parameter("publish_aim", true);
     const double tick_hz = declare_parameter("tick_hz", 10.0);
     if (!std::isfinite(tick_hz) || tick_hz < 5.0 || tick_hz > 50.0)
@@ -66,6 +76,12 @@ public:
         context_.heat = msg->shooter_heat;
         context_.blue = msg->team_color;
         context_.robot_received = wall_time();
+      });
+    // The dashboard publishes its manual ammo value retained, on change only.
+    ammo_sub_ = create_subscription<std_msgs::msg::UInt16>("/arc/referee/ammo", retained,
+      [this](std_msgs::msg::UInt16::ConstSharedPtr msg) {
+        context_.ammo = msg->data;
+        context_.ammo_received = wall_time();
       });
     nav_ = rclcpp_action::create_client<Nav>(this, "/navigate_to_pose");
     spin_ = rclcpp_action::create_client<Spin>(this, "/spin");
@@ -90,7 +106,15 @@ public:
       aim_pub_->publish(msg);
     };
     register_nodes(factory_, context_);
+    register_rule_nodes(rules_factory_, context_);
     tree_ = factory_.createTreeFromFile(tree_file_);
+    if (evaluates_rules(tree_)) {
+      rules_ = load_rules(rules_factory_, read_text(rules_file_), rule_actions(tree_));
+      context_.rules = &rules_;
+      RCLCPP_INFO(get_logger(), "XML rules: %s", rules_file_.c_str());
+    } else {
+      rules_file_.clear();  // a custom match tree without EvaluateRules
+    }
     last_clock_ = now().nanoseconds();
     timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / tick_hz), [this]() { tick(); });
     RCLCPP_INFO(get_logger(), "XML match tree: %s", tree_file_.c_str());
@@ -236,6 +260,7 @@ private:
       context_.game_sources = static_cast<int>(get_publishers_info_by_topic("/game_status").size());
       context_.robot_sources = static_cast<int>(get_publishers_info_by_topic("/robot_status").size());
       context_.mission_sources = static_cast<int>(get_publishers_info_by_topic("/mission/state").size());
+      context_.ammo_sources = static_cast<int>(get_publishers_info_by_topic("/arc/referee/ammo").size());
       const auto status = tree_.tickRoot();
       if (status == BT::NodeStatus::FAILURE) {
         fault("XML strategy branch failed");
@@ -243,6 +268,8 @@ private:
         context_.mission = "FAULT_ACTION";
         context_.mode = "stopped";
         context_.goal.clear();
+        context_.rule.clear();
+        context_.action.clear();
       }
       pump();
       publish_state();
@@ -273,9 +300,13 @@ private:
       first = false;
       nodes << json_quote(node->name());
     });
+    auto optional = [](const std::string& text) { return text.empty() ? std::string("null") : json_quote(text); };
     std::ostringstream data;
     data << "{\"mission\":" << json_quote(context_.mission) << ",\"mode\":" << json_quote(context_.mode)
-         << ",\"goal\":" << (context_.goal.empty() ? "null" : json_quote(context_.goal))
+         << ",\"goal\":" << optional(context_.goal)
+         << ",\"rule\":" << optional(context_.rule) << ",\"action\":" << optional(context_.action)
+         << ",\"rules\":" << optional(rules_file_)
+         << ",\"ammo\":" << (context_.ammo_known() ? std::to_string(context_.ammo) : std::string("null"))
          << ",\"config\":" << json_quote(source_) << ",\"tree\":" << json_quote(tree_file_)
          << ",\"engine\":\"BehaviorTree.CPP\",\"detail\":" << json_quote(context_.detail)
          << ",\"active_nodes\":[" << nodes.str() << "]}";
@@ -287,9 +318,9 @@ private:
     }
   }
   Context context_;
-  BT::BehaviorTreeFactory factory_;
-  BT::Tree tree_;
-  std::string tree_file_, source_, last_mission_, last_state_;
+  BT::BehaviorTreeFactory factory_, rules_factory_;
+  BT::Tree tree_, rules_;
+  std::string tree_file_, source_, rules_file_, last_mission_, last_state_;
   double last_published_ = -1, pending_at_ = 0, sent_at_ = 0, action_started_sim_ = 0, cancel_at_ = -1;
   int64_t last_clock_ = 0;
   bool cancel_sent_ = false, cancel_fault_ = false;
@@ -302,6 +333,7 @@ private:
   rclcpp::Publisher<cv_auto_aim_interfaces::msg::AimSolution>::SharedPtr aim_pub_;
   rclcpp::Subscription<rm_decision_interfaces::msg::GameStatus>::SharedPtr game_sub_;
   rclcpp::Subscription<rm_decision_interfaces::msg::RobotStatus>::SharedPtr robot_sub_;
+  rclcpp::Subscription<std_msgs::msg::UInt16>::SharedPtr ammo_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 }  // namespace arc_strategy
