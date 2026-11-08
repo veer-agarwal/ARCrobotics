@@ -1,8 +1,11 @@
 # XML Sentry match strategy
 
 Match Autonomy runs `sentry_tree`, an ArcSim-owned BehaviorTree.CPP v3 executor.
-The strategy is [sentry_match.xml](../simulation/sentry_sim/behavior_trees/sentry_match.xml).
-This replaces the simulation's Python mission-policy/dispatcher pair. Nav2
+The strategy is two files:
+[sentry_match.xml](../simulation/sentry_sim/behavior_trees/sentry_match.xml)
+(guards, actions and poses) and
+[sentry_rules.xml](../simulation/sentry_sim/behavior_trees/sentry_rules.xml)
+(the rule boxes that choose an action). This replaces the simulation's Python mission-policy/dispatcher pair. Nav2
 retains its separate navigation behavior tree, planners, controller and safety
 chain. The pinned production Controls repository is unchanged.
 
@@ -36,9 +39,10 @@ Referee and clock valid?
           ├─ No → cancel motion; standby and clear action-failure latch
           └─ Yes → action executor healthy?
                     ├─ No → cancel motion; latch FAULT_ACTION
-                    └─ Yes → HP and heat healthy?
-                              ├─ No → navigate to team home, then hold
-                              └─ Yes → repeat patrol; scan gimbal concurrently
+                    └─ Yes → evaluate the rule boxes (sentry_rules.xml)
+                              ├─ patrol → repeat patrol; scan gimbal concurrently
+                              ├─ retreat_home → navigate to team home, then hold
+                              └─ hold_position → cancel motion; hold in place
 ```
 
 Every `WhileDoElse` condition is reevaluated on every tick. Switching a branch
@@ -51,21 +55,24 @@ uses wall time so slow physics does not create fictitious referee dropouts.
 The XML owns:
 
 - Match phase and remaining-time conditions.
-- HP/heat thresholds (normalized HP minimum 63; heat maximum 350).
+- The rule boxes and their thresholds (defaults: HP below 63 or heat above 350
+  retreats home; otherwise patrol).
 - Referee and simulation-clock freshness limits.
-- Priority and branch structure, including stop versus retreat versus patrol.
+- Priority and branch structure, including stop versus the rule-chosen action.
 - Waypoint sequence, home poses, pose frames and action deadlines.
 - Once-per-waypoint spins and gimbal sweep amplitude/period.
 
 All default poses are explicitly simulation test-arena poses. When a selected
 deployment supplies red/blue home and objective poses, launch generates an
 XML copy with those named poses. Named `patrol_*` goals replace the default
-patrol circuit; otherwise the objective is its single destination. Thresholds
-and control flow remain in the source XML. Generated XML lives in the run's
+patrol circuit; otherwise the objective is its single destination. Thresholds,
+rules and control flow remain in the source XML; the rules file has no poses
+and is never rewritten. Generated XML lives in the run's
 temporary launch directory; edit the source or deployment, not that copy.
 
 Simulation HP uses whole numbers from 0 to 100, starting at 100. The retreat
-boundary preserves the old 250/400 ratio (62.5%): HP 0–62 requests retreat,
+boundary preserves the old 250/400 ratio (62.5%): the default rules send
+HP 0–62 home,
 and HP 63–100 permits patrol when the match and heat conditions also pass.
 Dashboard and server inputs reject HP outside this range. Heat/ammo units
 are unchanged. The Navigation validation policy receives the same normalized
@@ -73,27 +80,104 @@ HP threshold as a simulation parameter override; its production source is
 unchanged. Restart the simulation after changing scales; old running processes
 and historical logs may still contain HP on the previous 0–400 scale.
 
+## Rule boxes
+
+`sentry_match.xml` ticks `EvaluateRules` only after the referee, clock, match
+and action-failure guards pass. These safety guards are not part of the rules
+and the rules cannot change them. `EvaluateRules` ticks the separate rules tree,
+which records one action. The `RuleAction` subtree then runs the branch for
+that action. A changed action halts the old branch, and cancels its Nav2 goal,
+before the new branch starts; this is the same `WhileDoElse` halt that HP
+changes used before. The rule that decided and its action are reported as
+`rule` and `action` in `/behavior/state`.
+
+Boxes are checked top to bottom, and the first box whose condition holds
+decides. The last entry is a default `Decide`, so every tick has one action:
+
+```xml
+<WhileDoElse name="Low health retreat">
+  <CompareStat subject="self" stat="hp" op="lt" value="63"/>
+  <Decide name="Low health retreat" action="retreat_home"/>
+  <!-- next box, or the default: -->
+  <Decide name="Default" action="patrol"/>
+</WhileDoElse>
+```
+
+To AND several conditions in one box, put the `CompareStat` nodes in a
+`Sequence` as the first child. For OR, add another box. The loader accepts only
+this shape. It rejects other nodes (motion, `Stop`, `Fallback`, timers),
+`SubTree` and `include` elements, a document with any tree other than `Rules`,
+and a `Decide` action that `RuleAction` does not dispatch. It checks every port
+when the rules load, so a bad box stops startup instead of the running match.
+
+| Stat | Source | Range |
+|---|---|---|
+| `hp` | `/robot_status` current HP | whole number 0–100 |
+| `heat` | `/robot_status` shooter heat | whole number 0–65535 |
+| `ammo` | `/arc/referee/ammo`, the dashboard's manual simulation value | whole number 0–65535 |
+
+`subject` must be `self`. `op` is `lt`, `le`, `eq`, `ge` or `gt`. The ammo
+value is retained and published only on change, so it has no freshness check.
+It is unknown until a sample arrives from exactly one publisher, and an
+unknown value never satisfies a condition. `/behavior/state` reports it as
+`ammo` (`null` while unknown).
+
+These stats are not wired and are rejected: `points` (no referee score),
+`attacked` (the fake referee has no damage model) and `time_left` (the fake
+referee publishes a constant 180 s in Match Autonomy). Other subjects (allies,
+enemies, outposts, bases) are rejected: the fake referee's `/all_robot_hp`
+values are fixed, and `sentry_tree` does not subscribe to it.
+
+| Action | Mission | Behavior |
+|---|---|---|
+| `patrol` | `APPROACH_OBJECTIVE` | Repeat the patrol circuit with spins; scan concurrently |
+| `retreat_home` | `RECOVER_HOME` | Navigate to the team home, then hold |
+| `hold_position` | `HOLD_POSITION` | Cancel motion and stay in place |
+
+`FAULT_RULES` is a fail-safe stop. It is reached only if the rules tree fails
+to decide, which the loader prevents. The dashboard prints mission labels as
+text, and `check_autonomy.py` waits only for `APPROACH_OBJECTIVE` and
+`RECOVER_HOME`, which the default rules still produce.
+
+Known gap: a box has no minimum hold time (hysteresis). A value that crosses a
+threshold back and forth switches the action on every crossing. Each switch
+cancels and replaces the Nav2 goal through the action lane, so it is safe but
+can repeat goals. Simulated HP changes only when an operator sets it.
+
+The rules are loaded from the `rules_file` parameter, by default the installed
+`sentry_rules.xml`. A custom match tree without `EvaluateRules` ignores it.
+[The earlier single-file tree](../simulation/sentry_sim/test/fixtures/sentry_match_before_rules.xml)
+is kept as a test fixture. `test_strategy` checks that the default rules
+send the same goals and missions as that tree, for every HP value, boundary
+heat values, both teams, and a long sequence of random inputs and faults.
+
 ## Extend it
 
-Changing thresholds, reordering existing actions, adding waypoints or composing
-new subtrees from registered nodes requires only editing XML and restarting
-the simulation. C++ does not need rebuilding for those edits. The current file
-uses BehaviorTree.CPP v3 XML, with `SentryMatch`, `HealthyMatch`, `Patrol`, and
-`Retreat` subtrees. It is distinct from Nav2's navigation XML.
+Changing thresholds, editing rule boxes, adding waypoints or composing new
+subtrees from registered nodes requires only editing XML and restarting the
+simulation. C++ does not need rebuilding for those edits. The files use
+BehaviorTree.CPP v3 XML. `sentry_match.xml` has the `SentryMatch`, `RuleAction`,
+`HealthyMatch`, `Patrol` and `Retreat` subtrees; `sentry_rules.xml` has `Rules`.
+To add an action, add an `ActionIs` branch to `RuleAction`; rules can then
+choose it. Both files are distinct from Nav2's navigation XML.
 
 | Node | Purpose | Main inputs |
 |---|---|---|
 | `InputsValid` | Detect missing/stale/duplicate referee or mission sources and stalled clock | `timeout_s`, `clock_timeout_s`; outputs `fault` |
 | `MatchRunning` | Check match phase and allowed remaining time | `progress`, `minimum_remaining_s`, `maximum_remaining_s` |
-| `RobotHealthy` | Check HP and heat | `minimum_hp`, `maximum_heat` |
+| `EvaluateRules` | Tick the rules tree; fail if no box decides | none |
+| `ActionIs` | Test the action that the rules chose | `action` |
+| `RobotHealthy` | Check HP and heat (kept for custom trees) | `minimum_hp`, `maximum_heat` |
 | `ActionHealthy` | Test whether an action failure is latched | none |
 | `TeamIs` | Select home for the received team | `team` |
 | `Mission` | Publish the selected symbolic mission | `state` |
 | `Stop` | Cancel pending/active actions and report a stop reason | `mission` |
 | `Navigate` | Asynchronous Nav2 `NavigateToPose` request | `goal`, `frame`, `x`, `y`, `yaw`, `mode`, `timeout_s` |
 | `Spin` | Asynchronous Nav2 `Spin` request | `goal`, `yaw`, `timeout_s`, `once` |
-| `Hold` | Stay at the reached destination until the branch changes | none |
+| `Hold` | Stay in place until the branch changes | `detail` (telemetry text) |
 | `Sweep` | Scan while its concurrent branch is active | `period_s`, `yaw_deg`, `pitch_deg` |
+| `CompareStat` | Rules file only: compare one stat with a whole number | `subject`, `stat`, `op`, `value` |
+| `Decide` | Rules file only: choose an action; `name` is the box name | `action` |
 
 Distances are metres. `Navigate.yaw` and `Spin.yaw` are radians; Sweep uses
 explicit degree ports. `once=true` skips a spin after its first successful
@@ -145,6 +229,15 @@ in an isolated DDS domain. Transport tests cover health preemption, waiting
 for cancellation before replacements, stale-state stop, rejection without
 retry spam, and cancellation of late acceptance. These tests do not move a
 Gazebo robot or connect to physical hardware.
+
+The rule boxes (2026-11-08) were tested outside the lab image: in a
+`ros:humble-ros-base` container with BehaviorTree.CPP 3.8.7 and `nav2_msgs`
+built from source, and the interface packages from the pinned Controls and CV
+commits. The three suites passed. They now add the rules parity checks,
+comparison boundaries, AND and first-match order, the hold action, 24 rejected
+rules files, and a ROS test that reads the retained ammo topic and holds
+position. Run `bash scripts/build_xml_strategy.sh` in the lab image before you
+report these as passing there. The rule boxes have not been run in Gazebo.
 
 On 2026-11-05, before HP normalization, the operator reported successful Gazebo
 patrol, HP-100 retreat, and HP-400 patrol resumption on the former 0–400 scale,

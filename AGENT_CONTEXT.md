@@ -64,7 +64,12 @@ at low RTF. Do not mask timing faults by casually increasing safety timeouts.
 
 ## XML strategy implementation
 
-Canonical strategy: `simulation/sentry_sim/behavior_trees/sentry_match.xml`.
+Canonical strategy: `simulation/sentry_sim/behavior_trees/sentry_match.xml`
+(guards, actions, poses) and `sentry_rules.xml` (rule boxes that choose the
+action). Rule-editor work (branch `behavior-rule-editor`, 2026-11-08) is in
+steps: 1) rule boxes and parity tests, 2) live reload of `sentry_rules.xml`
+in `sentry_tree`, 3) a dashboard Behavior panel. Step 1 is done; see
+`docs/XML_STRATEGY.md` "Rule boxes".
 
 - `simulation/sentry_sim/include/sentry_sim/strategy.hpp`: ROS-independent
   BehaviorTree.CPP v3 nodes, context, conditions and action interfaces.
@@ -79,11 +84,13 @@ The old `scripts/sentry_behavior.py`, its YAML strategy, and its legacy tests
 were replaced. In Match Autonomy (`control_mode=full`), the XML executor
 replaces both the Python mission policy and the Python dispatcher. It publishes
 the existing retained `/mission/state` and `/behavior/state` topics. JSON
-telemetry adds `engine`, `tree`, and `active_nodes`. Navigation validation
+telemetry adds `engine`, `tree`, `active_nodes`, `rule`, `action`, `rules` and
+`ammo`. Navigation validation
 still runs the pinned production mission manager as a passive policy node.
 
 Tree priorities are fresh/unambiguous referee and clock state, running match,
-healthy action executor, then healthy patrol versus team-home retreat. Patrol
+healthy action executor, then the action that the rule boxes choose: patrol,
+team-home retreat or hold position. Patrol
 includes once-per-waypoint spins and concurrent scanning. Nav2 keeps its own
 navigation behavior tree and owns planning/control/safety. Combined auto-aim
 keeps gimbal ownership; the XML executor does not publish aim commands there.
@@ -104,14 +111,21 @@ Important implementation constraints:
   New C++ primitives or executor changes need a workspace rebuild.
 - `behavior_tree:=/arc/path/to/custom.xml` is supported by direct ROS launch,
   including the combined launch.
+- Rules are a separate, synchronous tree that only chooses an action. Keep
+  `SubTree`, motion and `Stop` out of it: BT.CPP v3 has no recursion check, and
+  `load_rules` rejects those elements before it instantiates the tree.
+- Rule stats are only those with a changing simulation source: HP, heat and
+  the dashboard's manual ammo. Points, being hit, stage time left (a constant
+  180 from the fake referee) and non-self subjects stay rejected until a real
+  source exists. Hysteresis (minimum hold time per box) is a known gap.
 
 ## Current HP scale and speed
 
-Simulation HP now uses whole numbers **0–100**, starting at **100**. XML
-`minimum_hp=63` preserves the previous 250/400 (62.5%) boundary on an integer
+Simulation HP now uses whole numbers **0–100**, starting at **100**. The
+default rule `CompareStat hp lt 63` (in `sentry_rules.xml`) preserves the previous 250/400 (62.5%) boundary on an integer
 scale: HP 0–62 retreats, HP 63–100 permits patrol if other conditions pass.
-Dashboard and server reject out-of-range HP. Heat remains capped by the XML
-threshold 350; ammo/heat input units are unchanged. This normalized HP scale
+Dashboard and server reject out-of-range HP, and the rules loader rejects HP
+thresholds above 100. Heat remains capped by the default rule threshold 350; ammo/heat input units are unchanged. This normalized HP scale
 is a simulation convention, not an official competition rule. Production
 source files and `rules/arc2026.yaml` were not changed to invent official rules.
 

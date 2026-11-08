@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-11-05. This is the verification summary for the current working tree.
+Updated 2026-11-08. This is the verification summary for the current working tree.
 Saved runs are local, ignored evidence; they are not distributed with a clone.
 
 | Area | Implemented | Verification / limit |
@@ -14,7 +14,7 @@ Saved runs are local, ignored evidence; they are not distributed with a clone.
 | Dashboard | Tactical map, POV, scenarios, recording, resets, Browser WASD, terminal and gamepad selection | Browser WASD confirmed working by the operator. Gamepad hardware acceptance remains pending. Match state is a manual placeholder. |
 | Click navigation | Practice-control toggle and numeric goals → existing production goal interface | JavaScript coordinate/bounds/error checks pass. Live map-click-to-motion verification remains pending. Marker means requested goal, not accepted or arrived. |
 | Local Controls development | Read-only selected checkout, isolated workspace, affected-package rebuilds, source hashes and parameter demonstration | Host/package-selection and launcher checks pass. **Selected-checkout compilation and Gazebo verification pending** using the dashboard's “Verify local autonomy and stop”. |
-| Decision-making | Match Autonomy uses an XML BehaviorTree.CPP executor for match/health policy, patrol, retreat, spin and scanning | Compiled and focused policy/ROS transport tests passed in the lab image. Operator reported successful Gazebo patrol, retreat at HP 100, resumption at HP 400 on the former 0–400 scale, and XML branch display on 2026-11-05. HP now uses 0–100 with retreat below 63; post-normalization live acceptance, match-end stopping and quantitative motion acceptance remain unverified. Navigation validation retains the original production mission manager. See [XML strategy](docs/XML_STRATEGY.md). |
+| Decision-making | Match Autonomy uses an XML BehaviorTree.CPP executor for match guards, patrol, retreat, hold, spin and scanning. Rule boxes in `sentry_rules.xml` choose the action from HP, heat and the dashboard's manual ammo | Compiled and focused policy/ROS transport tests passed in the lab image. Operator reported successful Gazebo patrol, retreat at HP 100, resumption at HP 400 on the former 0–400 scale, and XML branch display on 2026-11-05. HP now uses 0–100 with retreat below 63; post-normalization live acceptance, match-end stopping and quantitative motion acceptance remain unverified. Rule boxes (2026-11-08): parity with the earlier tree, rule and rejection tests, and a ROS ammo/hold test passed in a Humble container outside the lab image; lab-image build and Gazebo runs are pending. Navigation validation retains the original production mission manager. See [XML strategy](docs/XML_STRATEGY.md). |
 | AGX Orin | Native ARM64 image/build path, bounded builds, architecture guards and environment evidence | Operator reports physical AGX startup and autonomy acceptance passing on 2026-10-26. Interactive performance is poor; interval profiling and post-optimization acceptance are pending. |
 
 ## Production, simulated and idealized
