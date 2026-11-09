@@ -9,8 +9,8 @@
 # Battle Practice in Match Autonomy through its API, the match is started and the HP
 # changed through the same /api/match the dashboard uses, and a poller requests what
 # an open dashboard page requests. After --warmup seconds a --duration window is
-# measured. At 40 % of it the Sentry's HP drops below the production mission
-# manager's minimum_hp (250) and at 70 % it is restored, so the behavior node sends
+# measured. At 40 % of it the Sentry's HP drops below the default rules' HP
+# threshold (63, sentry_rules.xml) and at 70 % it is restored, so the behavior node sends
 # the same Nav2 goals in every run. Then everything is stopped (scripts/battle_lib.sh).
 # --ros-clock-hz N limits the ROS /clock to N Hz (sim.launch.py ros_clock_hz, through
 # ARC_ROS_CLOCK_HZ); without it the run uses the launch's default.
@@ -29,7 +29,7 @@
 set -euo pipefail
 
 DURATION=180 WARMUP=30 INTERVAL=2 VIEW=visual OUT="" HP_CHANGE=1
-LOW_HP=100   # below minimum_hp 250 (ultraviolet_mission_manager/config/mission_manager.yaml)
+LOW_HP=25   # normalized simulation HP; below the default sentry_rules.xml threshold 63
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --duration) DURATION=$2; shift 2 ;;

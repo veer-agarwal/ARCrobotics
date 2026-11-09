@@ -11,6 +11,8 @@ Do not copy it into a separate host workspace or use the old Controls launchers.
 - Motor controller and wheel odometry; the production MCU adapter and ArcSim
   virtual MCU are composed by the host backend.
 - Production autonomy launch composition and explicit ideal Odin-output emulator.
+- XML match strategy and BehaviorTree.CPP executor; see
+  [strategy authoring and tests](../../docs/XML_STRATEGY.md).
 - Optional attributed RMOSS ProjectileShooter, configured by the existing build.
 
 `jetson_autonomy` runs production mapping and Nav2, with the production planar

@@ -64,6 +64,7 @@ RUN apt-get update \
         python3-pytest \
         python3-yaml \
         ros-humble-ament-cmake-pytest \
+        ros-humble-behaviortree-cpp-v3 \
         ros-humble-foxglove-bridge \
         ros-humble-navigation2 \
         ros-humble-nav2-bringup \

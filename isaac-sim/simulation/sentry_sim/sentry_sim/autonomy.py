@@ -52,12 +52,15 @@ def referee_actions(root=None):
     return [Node(package='ultraviolet_referee_sim', executable='fake_referee',
         name='fake_referee', output='screen', parameters=[
             str(root / 'ros_ws/src/ultraviolet_referee_sim/config/idle.yaml'),
-            {'use_sim_time': True, 'robot_id': 7, 'current_hp': 400,
-             'stage_remain_time': 180}])]
+            # This is an injected test-state heartbeat, not a simulated sensor.
+            # Its consumers expire receipt using monotonic wall time. Publishing
+            # on sim time made healthy state go stale whenever RTF fell below 1/3.
+            {'use_sim_time': False, 'publish_rate_hz': 5.0,
+             'robot_id': 7, 'current_hp': 100, 'stage_remain_time': 180}])]
 
 
 def actions(profile='validation', mapping_only=False, behavior=False, behavior_aim=True,
-            referee=False):
+            referee=False, behavior_tree=''):
     from ament_index_python.packages import get_package_share_directory
     from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
     from launch_ros.actions import Node
@@ -119,8 +122,9 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
     result += production_nodes('odin1_navigation.launch.py', {'mcu_velocity_adapter'})
     result += production_nodes('odin1_mapping.launch.py', {'map_cloud_recorder', 'odin1_mapping_rviz'})
     def optional_node(**kwargs):
-        if mapping_only and kwargs.get('name') in ('nav_odometry_qos', 'foxglove_nav_goal'):
-            return LogInfo(msg='Profiling mapping only: omitted ' + kwargs['name'])
+        if ((mapping_only and kwargs.get('name') in ('nav_odometry_qos', 'foxglove_nav_goal'))
+                or (behavior and kwargs.get('name') == 'foxglove_nav_goal')):
+            return LogInfo(msg='ArcSim omits optional goal/odometry relay: ' + kwargs['name'])
         return Node(**kwargs)
 
     result += [
@@ -137,9 +141,8 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
              parameters=[{'use_sim_time': True}]),
         optional_node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
              name='planar_robot_frame', output='screen', parameters=[mount, {'use_sim_time': True}]),
-        # Practice has no mission-to-navigation dispatcher. Referee test inputs
-        # below do not authorize or select navigation goals.
-        # Existing production operator goal interface. No mission goal dispatcher.
+        # The operator relay runs in Navigation mode only. In Match Autonomy
+        # the XML executor owns all Navigate/Spin requests.
         optional_node(package='ultraviolet_odin1_nav', executable='foxglove_nav_goal.py',
              name='foxglove_nav_goal', output='screen', parameters=[{'use_sim_time': True}],
              remappings=[('/foxglove/goal_pose', '/goal_pose')]),
@@ -149,40 +152,30 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
             name='mission_manager', output='screen', parameters=[
                 str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
                     'config/mission_manager.yaml'),
-                {'use_sim_time': True, 'enabled': True}]))
+                {'use_sim_time': True, 'enabled': True, 'minimum_hp': 63}]))
     if (behavior or referee) and not mapping_only:
         # Reuse Controls' state-only test source. It rejects duplicate publishers.
         result += referee_actions(root)
     if behavior and not mapping_only:
         sentry_share = Path(get_package_share_directory('sentry_sim'))
         aim_share = Path(get_package_share_directory('sentry_autoaim_sim'))
-        mission_share = Path(get_package_share_directory('ultraviolet_mission_manager'))
         typec = str(aim_share / 'config/typec_sentry.yaml')
-        behavior_config = sentry_share / 'config/sentry_behavior.yaml'
-        behavior_source = str(behavior_config) + ' (ArcSim fallback; production review required)'
+        from sentry_sim.strategy_config import resolve_tree
+        source_tree = Path(behavior_tree) if behavior_tree else sentry_share / 'behavior_trees/sentry_match.xml'
+        behavior_source = str(source_tree) + ' (simulation defaults)'
         goals = deployment.data['mission']['goals']
-        required = {'red_home', 'blue_home', 'objective'}
-        if required <= set(goals):
-            base = yaml.safe_load(behavior_config.read_text())
-            def pose(goal):
-                return {'x': goal['x_m'], 'y': goal['y_m'],
-                        'yaw': math.radians(goal['yaw_deg'])}
-            patrol_names = sorted(name for name in goals if name.startswith('patrol_'))
-            base['patrol'] = [pose(goals[name]) for name in patrol_names] or [pose(goals['objective'])]
-            base['homes'] = {'red': pose(goals['red_home']), 'blue': pose(goals['blue_home'])}
-            behavior_config = Path(write('behavior.yaml', base))
+        behavior_config = resolve_tree(source_tree, goals, out / 'sentry_match.xml')
+        if behavior_config != source_tree:
             behavior_source = str(root / 'config/deployments/shanghai_sentry.yaml')
         result += [
-            Node(package='ultraviolet_mission_manager', executable='mission_manager',
-                 name='mission_manager', output='screen', parameters=[
-                     str(mission_share / 'config/mission_manager.yaml'),
-                     {'enabled': True, 'use_sim_time': True}]),
-            Node(package='sentry_sim', executable='sentry_behavior.py',
+            Node(package='sentry_sim', executable='sentry_tree',
                  name='sentry_behavior', output='screen', parameters=[{
-                     'config_file': str(behavior_config),
+                     'tree_file': str(behavior_config),
                      'config_source': behavior_source,
-                     'team': 'red', 'publish_aim': behavior_aim, 'use_sim_time': True}],
-                 on_exit=Shutdown(reason='Sentry behavior stopped')),
+                     # Simulation only: rule boxes may be replaced while it runs.
+                     'allow_live_reload': True,
+                     'publish_aim': behavior_aim, 'use_sim_time': True}],
+                 on_exit=Shutdown(reason='Sentry XML tree stopped')),
         ]
         if behavior_aim:
             # Real Jetson bridge -> virtual Type C -> Gazebo gimbal joints.

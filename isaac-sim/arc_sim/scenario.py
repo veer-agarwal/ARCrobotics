@@ -180,6 +180,10 @@ def select_control_mode(scenario, mode):
         raise ScenarioError(scenario['path'], [choice['reason'] if choice else f'Unknown control mode: {mode}'])
     result = copy.deepcopy(scenario)
     result['control_mode'] = mode
+    # Match Autonomy starts a referee-driven mission dispatcher. Its test inputs
+    # and telemetry must use that same ROS source, including in autonomy practice.
+    if mode == 'full':
+        result['referee']['enabled'] = True
     if mode == 'configured':
         return result
     robot = next(r for r in result['robots'] if r['type'] == 'sentry')

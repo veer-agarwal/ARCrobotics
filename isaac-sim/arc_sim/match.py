@@ -26,6 +26,7 @@ RULES_FILE = os.environ.get('ARC_RULES_FILE') or os.path.join(paths.REPO_ROOT, '
                                                               'arc2026.yaml')
 STATES = ('idle', 'running', 'paused', 'ended')
 FIELDS = {'hp': int, 'ammo': int, 'heat': int, 'alive': bool}
+HP_MAX = 100  # Normalized simulation scale, not an official competition rule.
 RULE_FOR = {'hp': 'max_hp', 'ammo': 'initial_ammo', 'heat': None}
 
 
@@ -97,12 +98,16 @@ def set_value(run_dir, robot_id, field, value):
             value = value.lower() in ('1', 'true', 'yes', 'alive')
         value = bool(value)
     else:
+        if field == 'hp' and (isinstance(value, bool) or not str(value).isdigit()):
+            raise MatchError(f'HP must be a whole number from 0 to {HP_MAX}')
         try:
             value = int(value)
         except (TypeError, ValueError):
             raise MatchError(f'{field} must be a whole number')
         if value < 0:
             raise MatchError(f'{field} cannot be negative')
+        if field == 'hp' and value > HP_MAX:
+            raise MatchError(f'HP must be a whole number from 0 to {HP_MAX}')
     data = load(run_dir)
     data['manual'].setdefault(robot_id, {})[field] = value
     _save(run_dir, data)

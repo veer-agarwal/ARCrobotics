@@ -383,7 +383,15 @@ topics:
     type: std_msgs/msg/String
     scope: robot
     role: state
-    source: controls_odin1_nav:ros_ws/src/ultraviolet_mission_manager/ultraviolet_mission_manager/mission_manager.py
+    source: arc:simulation/sentry_sim/src/sentry_tree.cpp
+    notes: XML executor in Match Autonomy; legacy production policy in Navigation validation.
+
+  - name: /behavior/state
+    type: std_msgs/msg/String
+    scope: robot
+    role: state
+    source: arc:simulation/sentry_sim/src/sentry_tree.cpp
+    notes: XML file, mission, action mode, goal, detail, and active tree nodes as JSON.
 
 services:
   - name: navigate_to_pose

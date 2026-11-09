@@ -82,14 +82,15 @@ PRACTICE_CLOCK_HZ = 100.0
 CLOCK_RAW_TOPIC = '/arc/clock_raw'
 
 
-def ros_clock_rate(value, practice=False):
+def ros_clock_rate(value, practice=False, match_autonomy=False):
     """The ROS /clock rate in Hz for the ros_clock_hz launch argument; 0.0 is every Gazebo clock
-    tick (one per physics step). Empty: the profile's choice (practice PRACTICE_CLOCK_HZ, else
+    tick (one per physics step). Empty: the profile's choice (practice or Match Autonomy
+    PRACTICE_CLOCK_HZ, else
     every tick). Physics and sensor rates do not depend on it; how finely ROS nodes on sim time
     see time does."""
     text = str(value).strip()
     if not text:
-        return PRACTICE_CLOCK_HZ if practice else 0.0
+        return PRACTICE_CLOCK_HZ if practice or match_autonomy else 0.0
     rate = float(text)
     if not 0.0 <= rate < float('inf'):
         raise ValueError(f'ros_clock_hz must be 0 (every Gazebo clock tick) or a rate in Hz, not {value!r}')

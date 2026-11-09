@@ -6,9 +6,22 @@ CLI lifecycle commands. The browser needs no ROS installation or third-party acc
 
 ## Operator workflow
 
-- **Scenario:** Operator mode lists runnable practice presets. Developer mode also
+- **Scenario:** Operator mode offers Battle Practice and Autonomy Practice. Developer mode also
   exposes engineering tests. Scenarios configure the world and stack; engineering
   checks measure whether a specific integration works.
+- **Autonomy runtime:** Practice omits POV and wheel diagnostics and bounds clock
+  delivery. Validation includes the camera and full diagnostics. Match Autonomy
+  retains its mission/behavior nodes in both profiles and routes HP test inputs
+  through the ROS referee source. Both Match Autonomy profiles now bound clock
+  delivery to 100 Hz by default; the simulated referee uses a wall-time heartbeat
+  so slow physics does not make valid test state expire. See the
+  [lab audit](LAB_PERFORMANCE_AUDIT.md).
+- **Match Autonomy:** the [XML strategy](XML_STRATEGY.md) owns navigation goals.
+  Match controls inject simulated referee state; low HP/overheat selects retreat.
+  Behavior shows the XML filename and running branches. Manual map goals are
+  available in Navigation mode rather than alongside the autonomous tree.
+  HP uses a normalized 0–100 scale: 100 is full health, below 63 requests
+  retreat, and 63 or more permits patrol when the other match conditions pass.
 - **Controls source:** Stable enforces clean pinned dependencies. Local Development
   accepts an existing Controls checkout and builds it separately. See
   [Local Development](../QUICKSTART.md#test-an-existing-controls-checkout).
@@ -29,6 +42,8 @@ CLI lifecycle commands. The browser needs no ROS installation or third-party acc
   identify armor versus body/wall; no referee ammunition or heat authorization.
 - **Resets / recordings / bookmarks:** see [Scenarios](SCENARIOS.md). Match controls
   affect the placeholder game state; Match Pause does not pause Gazebo physics.
+- **Behavior rules:** in a Match Autonomy run, the boxes the robot is running, with
+  the box that is firing highlighted. Operator mode is read-only; see below for editing.
 
 ## Data and control path
 
@@ -47,6 +62,33 @@ The autonomy pose is ideal Odin-output emulation, not an independent estimator.
 The bridge is **not read-only**: bounded manual commands, fire and navigation goals
 use its control endpoints. Navigation follows `/goal_pose` → production
 `foxglove_nav_goal.py` → Nav2 `NavigateToPose`; no second planner lives in the UI.
+
+## Editing the rule boxes
+
+In Developer mode the Behavior rules panel edits a draft. Boxes are checked top to
+bottom and the first whose conditions all hold decides; drag a box by its grip to
+reorder it (or focus the grip and press the up and down arrows). Nothing reaches the
+robot until **Apply**, and the panel marks a draft as unapplied until then.
+
+- A red outline and reason mean Apply is blocked. The launcher validates through
+  `arc_sim/behavior_rules.py`, which accepts what the C++ loader accepts; duplicate box
+  names are also blocked, because the firing box is found by name.
+- Amber warnings are a box that can never fire: an earlier box always catches it,
+  or its own conditions contradict each other. A neutral note lists value ranges that
+  fall through to **Otherwise**, which is often intended.
+- Options marked "not wired yet" have no source in the simulation.
+- **Apply** sends the rules with the revision the draft was based on. If someone else
+  applied first the panel says "Rules changed, reload" and keeps your draft until you
+  press Reload. The current goal restarts only if the chosen action changes.
+- **History** lists each version applied in this run, saved under `runs/<id>/rules/`
+  along with the rules the run started with, and can revert to any of them.
+- **Export XML** and **Import XML** move a rules file in and out of the draft.
+- **Save as default** writes `simulation/sentry_sim/behavior_trees/sentry_rules.xml` in
+  this checkout for later runs. It is separate from Apply and does not change the
+  running robot.
+
+The highlight follows `/behavior/state` at the dashboard's 1.5 s poll. The rule grammar
+is in [XML strategy](XML_STRATEGY.md#rule-boxes).
 
 ## Developer mode and limits
 

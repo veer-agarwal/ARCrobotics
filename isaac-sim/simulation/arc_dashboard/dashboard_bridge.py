@@ -37,10 +37,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dashboard_state import State  # noqa: E402
 
 PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
+POST_LIMIT = 2048
+# A whole rules document, as arc_sim.behavior_rules.MAX_XML_BYTES limits it.
+RULES_POST_LIMIT = 64 * 1024
 
 
 class Bridge(Node):
-    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False):
+    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False,
+                 match_autonomy=False):
         super().__init__('arc_dashboard_bridge',
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.state, self.lock = state, threading.Lock()
@@ -54,6 +58,7 @@ class Bridge(Node):
         self.referee_ammo = 0
         self.behavior = None
         self.autonomy = autonomy
+        self.match_autonomy = match_autonomy
         self.referee_enabled = referee
         self.state.autonomy['enabled'] = autonomy
         self.state.shooting['enabled'] = shooter
@@ -87,8 +92,12 @@ class Bridge(Node):
                 lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
-        from rcl_interfaces.srv import SetParameters
+        from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
         self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
+        self.behavior_get = self.create_client(GetParameters, '/sentry_behavior/get_parameters')
+        # Atomic: the loader must see rules_xml and rules_base_revision in one call.
+        self.behavior_set = self.create_client(SetParametersAtomically,
+                                               '/sentry_behavior/set_parameters_atomically')
         from rclpy.clock import Clock, ClockType
         self.create_timer(0.05, self.control_watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self._last_sim_ns = None
@@ -179,8 +188,9 @@ class Bridge(Node):
                 self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
             elif action == 'set' and body.get('field') in ('hp', 'heat'):
                 value = body.get('value')
-                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
-                    raise ValueError('HP and heat must be whole numbers from 0 to 65535')
+                maximum = 100 if body['field'] == 'hp' else 65535
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= maximum:
+                    raise ValueError(f'{body["field"].upper()} must be a whole number from 0 to {maximum}')
                 msg = copy.deepcopy(self.referee_messages['/robot_status'][0])
                 setattr(msg, 'current_hp' if body['field'] == 'hp' else 'shooter_heat', int(value))
                 self.referee_robot_pub.publish(msg)
@@ -214,6 +224,56 @@ class Bridge(Node):
             raise ValueError('Opponent rejected the motion: ' + reason)
         return {'ok': True, 'motion': motion,
                 'message': f'Opponent motion changed to {motion}'}
+
+    def _behavior_call(self, client, request):
+        if not client.wait_for_service(timeout_sec=0.25):
+            raise ValueError('The behavior node is not running')
+        future = client.call_async(request)
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(2.0):
+            raise ValueError('The behavior node did not answer')
+        response = future.result()
+        if response is None:
+            raise ValueError('The behavior node gave no answer')
+        return response
+
+    def rules_status(self):
+        """The rules the behavior node is running. The revision is read before the text, so
+        the text can only be newer than the revision: a race costs a needless "reload",
+        never an Apply that silently replaces someone else's change."""
+        from rcl_interfaces.srv import GetParameters
+        with self.lock:
+            behavior = self.behavior
+        if not behavior or behavior.get('rules_revision') is None:
+            raise ValueError('Rule boxes are available in a Match Autonomy run')
+        request = GetParameters.Request()
+        request.names = ['rules_xml']
+        response = self._behavior_call(self.behavior_get, request)
+        text = response.values[0].string_value if response.values else ''
+        if not text:        # never replaced: the node is running its rules file
+            with open(behavior['rules'], encoding='utf-8') as handle:
+                text = handle.read()
+        return {'xml': text, 'revision': behavior['rules_revision'], 'source': behavior.get('rules_source')}
+
+    def rules_apply(self, body):
+        """Hand rules to the behavior node, which alone decides whether they load. A refusal
+        is a normal answer here: the caller tells a stale revision from invalid rules."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParametersAtomically
+        text, base = body.get('xml'), body.get('base_revision')
+        if not isinstance(text, str) or not text:
+            raise ValueError('Expected the rules text')
+        if isinstance(base, bool) or not isinstance(base, int) or base < 0:
+            raise ValueError('Expected the revision these rules were based on')
+        request = SetParametersAtomically.Request()
+        request.parameters = [
+            Parameter(name='rules_xml', value=ParameterValue(
+                type=ParameterType.PARAMETER_STRING, string_value=text)),
+            Parameter(name='rules_base_revision', value=ParameterValue(
+                type=ParameterType.PARAMETER_INTEGER, integer_value=base))]
+        result = self._behavior_call(self.behavior_set, request).result
+        return {'ok': result.successful, 'reason': result.reason}
 
     def on_sim_time(self):
         """Steady 20 Hz: note when simulation time last advanced (operator inputs need a live
@@ -264,6 +324,8 @@ class Bridge(Node):
         with self.lock:
             now = time.monotonic()
             if path == '/goal':
+                if self.match_autonomy:
+                    raise ValueError('The XML match tree owns navigation. Select Navigation mode for manual goals.')
                 from geometry_msgs.msg import PoseStamped
                 if not self.autonomy or now - self.clock_wall > 0.3:
                     raise ValueError('Autonomy is not running')
@@ -478,17 +540,18 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent'):
+            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/rules'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if not 0 <= size <= 2048:
+                if not 0 <= size <= (RULES_POST_LIMIT if self.path == '/rules' else POST_LIMIT):
                     raise ValueError('Request too large')
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise ValueError('Expected a JSON object')
                 result = (bridge.referee_action(body) if self.path == '/referee'
                           else bridge.opponent_action(body) if self.path == '/opponent'
+                          else bridge.rules_apply(body) if self.path == '/rules'
                           else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')
             except (ValueError, OSError) as error:
@@ -511,6 +574,12 @@ def serve(bridge, port):
             if self.path == '/referee':
                 with bridge.lock:
                     data = bridge.referee_status()
+                return self._send(200, json.dumps(data).encode(), 'application/json')
+            if self.path == '/rules':
+                try:
+                    data = bridge.rules_status()
+                except (ValueError, OSError) as error:
+                    return self._send(409, json.dumps({'error': str(error)}).encode(), 'application/json')
                 return self._send(200, json.dumps(data).encode(), 'application/json')
             if self.path == '/state':
                 with bridge.lock:
@@ -539,13 +608,15 @@ def main():
     parser.add_argument('--shooter', action='store_true')
     parser.add_argument('--autonomy', action='store_true')
     parser.add_argument('--referee', action='store_true')
+    parser.add_argument('--match-autonomy', action='store_true')
     parser.add_argument('--port', type=int, default=8767)
     parser.add_argument('--camera-fps', type=float, default=8.0)
     parser.add_argument('--eval-csv', default='',
                         help='write the truth-vs-estimate evaluation here at 10 Hz (simulation time)')
     args, _ = parser.parse_known_args()
     rclpy.init()
-    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee)
+    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee,
+                    args.match_autonomy)
     if args.eval_csv and not args.autonomy:
         EvaluationLog(bridge, args.eval_csv)
     server = serve(bridge, args.port)

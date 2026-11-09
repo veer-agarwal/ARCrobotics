@@ -163,6 +163,7 @@ SIM_PASSTHROUGH = {
     # Sentry. behavior_aim is false in Battle Practice because auto-aim owns
     # the existing Type C/gimbal path there.
     'autonomy': 'false', 'autonomy_profile': 'validation', 'ros_clock_hz': '',
+    'behavior_tree': '',
     'behavior': 'false', 'behavior_aim': 'true', 'referee_sim': 'false',
     # ArcSim hardware/fault layer (empty: sim.launch.py's defaults, unchanged).
     'chassis_cmd_topic': '', 'raw_sensor_topics': '',

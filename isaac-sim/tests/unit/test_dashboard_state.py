@@ -302,20 +302,26 @@ class RefereeInputs(unittest.TestCase):
             setattr(node, name, types.MethodType(namespace[name], node))
         self.assertFalse(node.referee_status()['available'])
         node.on_referee('/game_status', ns(game_progress=0, stage_remain_time=120))
-        node.on_referee('/robot_status', ns(robot_id=7, current_hp=400, shooter_heat=20,
+        node.on_referee('/robot_status', ns(robot_id=7, current_hp=100, shooter_heat=20,
                                            team_color=False, is_attacked=False))
         self.assertTrue(node.referee_status()['available'])
         node.referee_action({'action': 'set', 'field': 'hp', 'value': '10'})
-        self.assertEqual(node.referee_status()['robot']['current_hp'], 400)
+        self.assertEqual(node.referee_status()['robot']['current_hp'], 100)
         self.assertEqual(sent_robot[-1].current_hp, 10)
         self.assertEqual(sent_robot[-1].shooter_heat, 20)
         with self.assertRaises(ValueError):
             node.referee_action({'action': 'set', 'field': 'heat', 'value': '50'})
         node.on_referee('/robot_status', sent_robot[-1])
         self.assertEqual(node.referee_status()['robot']['current_hp'], 10)
-        for field, value in [('unknown', '1'), ('heat', '-1'), ('hp', '65536'), ('hp', True), ('hp', '2.5')]:
+        for field, value in [('unknown', '1'), ('heat', '-1'), ('hp', '101'), ('hp', '400'), ('hp', True), ('hp', '2.5')]:
             with self.assertRaises(ValueError):
                 node.referee_action({'action': 'set', 'field': field, 'value': value})
+        node.referee_action({'action': 'set', 'field': 'hp', 'value': 100})
+        self.assertEqual(sent_robot[-1].current_hp, 100)
+        node.on_referee('/robot_status', sent_robot[-1])
+        node.referee_action({'action': 'set', 'field': 'heat', 'value': 350})
+        self.assertEqual(sent_robot[-1].shooter_heat, 350)
+        node.on_referee('/robot_status', sent_robot[-1])
         node.referee_action({'action': 'start'})
         self.assertEqual(sent_game[-1].game_progress, 4)
         self.assertEqual(sent_game[-1].stage_remain_time, 120)

@@ -4,7 +4,8 @@
 
 This is the interface every simulator backend must present and the robot stack may rely on. It sits at the real robot's hardware boundary: `/cmd_vel` into the chassis, `aim_solution` into the gimbal board, and sensors and state out. Anything behind those boards is private to a backend.
 
-ROS 2 Humble, default domain 42, `use_sim_time: true` on every node, time from `/clock`.
+ROS 2 Humble, default domain 42, `use_sim_time: true` for simulated sensors and controllers, time from `/clock`.
+Injected referee test-state heartbeats use wall time to match consumer freshness checks.
 
 ## Namespaces
 
@@ -39,7 +40,8 @@ ROS 2 Humble, default domain 42, `use_sim_time: true` on every node, time from `
 | `/clock` | `rosgraph_msgs/msg/Clock` | global |  |  |  |
 | `/joint_states` | `sensor_msgs/msg/JointState` | robot |  | 100 | Must carry the joint names below; robot_state_publisher builds the TF tree below base_footprint from them and the robot description. |
 | `/tf` | `tf2_msgs/msg/TFMessage` | global |  |  | global; per-robot frames are prefixed in multi-robot mode |
-| `/mission/state` | `std_msgs/msg/String` | robot |  |  |  |
+| `/mission/state` | `std_msgs/msg/String` | robot |  |  | XML executor in Match Autonomy; legacy production policy in Navigation validation. |
+| `/behavior/state` | `std_msgs/msg/String` | robot |  |  | XML file, mission, action mode, goal, detail, and active tree nodes as JSON. |
 
 ## Ground truth: simulator only
 

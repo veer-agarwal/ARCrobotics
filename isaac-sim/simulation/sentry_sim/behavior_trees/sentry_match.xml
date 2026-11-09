@@ -1,0 +1,88 @@
+<?xml version="1.0"?>
+<!-- BehaviorTree.CPP v3 / Groot 1 format. Distances are metres, angles radians
+     except Sweep's explicit degree ports. Priorities are evaluated every tick.
+     These test-arena poses are simulation defaults, not a physical field map.
+     The rule boxes (HP/heat/ammo conditions) are in sentry_rules.xml. This
+     file owns the guards, the actions those rules can choose, and the poses. -->
+<root main_tree_to_execute="SentryMatch">
+  <BehaviorTree ID="SentryMatch">
+    <!-- WhileDoElse rechecks its condition and halts the previous branch before
+         entering the new branch, including on the Humble BT.CPP v3 runtime. -->
+    <WhileDoElse name="RefereeAndClockGuard">
+      <InputsValid timeout_s="1.5" clock_timeout_s="0.5" fault="{input_fault}"/>
+      <WhileDoElse name="MatchPhaseGuard">
+        <MatchRunning progress="4" minimum_remaining_s="0" maximum_remaining_s="300"/>
+        <WhileDoElse name="ActionFailureGuard">
+          <ActionHealthy/>
+          <!-- EvaluateRules ticks the rules tree, which chooses one action.
+               It fails only if no box decides, which validation prevents. -->
+          <WhileDoElse name="RuleGuard">
+            <EvaluateRules/>
+            <SubTree ID="RuleAction"/>
+            <Stop mission="FAULT_RULES"/>
+          </WhileDoElse>
+          <Stop mission="FAULT_ACTION"/>
+        </WhileDoElse>
+        <Stop mission="STANDBY"/>
+      </WhileDoElse>
+      <Stop mission="{input_fault}"/>
+    </WhileDoElse>
+  </BehaviorTree>
+  <BehaviorTree ID="RuleAction">
+    <!-- One branch per action that a rule can choose. A changed action halts
+         the old branch, and its Nav2 goal, before the new branch starts. -->
+    <WhileDoElse name="PatrolAction">
+      <ActionIs action="patrol"/>
+      <SubTree ID="HealthyMatch"/>
+      <WhileDoElse name="RetreatHomeAction">
+        <ActionIs action="retreat_home"/>
+        <Sequence>
+          <Mission state="RECOVER_HOME"/>
+          <SubTree ID="Retreat"/>
+        </Sequence>
+        <WhileDoElse name="HoldPositionAction">
+          <ActionIs action="hold_position"/>
+          <Sequence>
+            <Mission state="HOLD_POSITION"/>
+            <Hold detail="holding current position"/>
+          </Sequence>
+          <Stop mission="FAULT_RULES"/>
+        </WhileDoElse>
+      </WhileDoElse>
+    </WhileDoElse>
+  </BehaviorTree>
+  <BehaviorTree ID="HealthyMatch">
+    <Sequence name="HealthyMatchStrategy">
+      <Mission state="APPROACH_OBJECTIVE"/>
+      <Parallel success_threshold="1" failure_threshold="1">
+        <SubTree ID="Patrol"/>
+        <Sweep name="ScanWhilePatrolling" period_s="6" yaw_deg="45" pitch_deg="0"/>
+      </Parallel>
+    </Sequence>
+  </BehaviorTree>
+  <BehaviorTree ID="Retreat">
+    <WhileDoElse name="TeamHomeSelection">
+      <TeamIs team="red"/>
+      <Sequence>
+        <Navigate goal="home_red" mode="retreat" frame="map" x="-1.8" y="-1.5" yaw="0" timeout_s="120"/>
+        <Hold/>
+      </Sequence>
+      <Sequence>
+        <Navigate goal="home_blue" mode="retreat" frame="map" x="1.8" y="1.5" yaw="3.14" timeout_s="120"/>
+        <Hold/>
+      </Sequence>
+    </WhileDoElse>
+  </BehaviorTree>
+  <BehaviorTree ID="Patrol">
+    <Repeat num_cycles="-1">
+      <Sequence name="PatrolCircuit">
+        <Navigate goal="patrol_0" frame="map" x="1.2" y="-0.7" yaw="1.57" timeout_s="120"/>
+        <Spin goal="patrol_0_spin" mode="spin" yaw="6.283185307" timeout_s="20" once="true"/>
+        <Navigate goal="patrol_1" frame="map" x="1.2" y="1.0" yaw="3.14" timeout_s="120"/>
+        <Spin goal="patrol_1_spin" mode="spin" yaw="6.283185307" timeout_s="20" once="true"/>
+        <Navigate goal="patrol_2" frame="map" x="-1.2" y="1.0" yaw="-1.57" timeout_s="120"/>
+        <Spin goal="patrol_2_spin" mode="spin" yaw="6.283185307" timeout_s="20" once="true"/>
+      </Sequence>
+    </Repeat>
+  </BehaviorTree>
+</root>
