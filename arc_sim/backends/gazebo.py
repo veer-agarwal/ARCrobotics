@@ -51,6 +51,8 @@ DEFAULT_MIN_RTF = 0.8
 # A single ros2 CLI call (Python start-up plus discovery) takes 6-9 s in a
 # loaded Mac Docker VM; probes bounded at 3-5 s never finish there.
 MACOS_ROS_CLI_S = 20
+# mcu_velocity_adapter accepts safety_cloud_timeout_s up to 2.0 (default 0.5).
+MACOS_SAFETY_CLOUD_TIMEOUT_S = 2.0
 
 
 def ros_cli_s(seconds):
@@ -674,6 +676,12 @@ def services(scenario, run_name):
             settings['max_linear_speed'] = float(os.environ['ARC_DEV_MAX_LINEAR_SPEED'])
         if robot['stack']['nav']:
             settings.update(safety_cloud_topic='/odin1/cloud_obstacles_host_time', use_sim_time='true')
+        if hostgpu.host_kind() == 'macos':
+            # The safety gate's cloud age is wall-clock time. A Mac runs the world at
+            # about a third of real time, so clouds arrive more than the default 0.5 s
+            # apart and the gate holds the chassis at zero. Use the adapter's own
+            # maximum; docs/MACOS.md lists this deviation.
+            settings['safety_cloud_timeout_s'] = MACOS_SAFETY_CLOUD_TIMEOUT_S
         overrides = ' '.join(f'-p {k}:={v}' for k, v in settings.items())
         adapter = (f'a=mcu_velocity_adapter; exec python3 {ADAPTER_DIR}/$a.py --ros-args {overrides}')
         healthy = (f'timeout {ros_cli_s(3)} ros2 topic echo --once /mcu/bridge_healthy std_msgs/msg/Bool '

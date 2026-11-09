@@ -142,6 +142,13 @@ class RosCliTimeouts(unittest.TestCase):
                 shells = dict(gazebo.services(s, 'run')['late'])
             self.assertIn(expected, shells['production MCU adapter'], kind)
 
+    def test_safety_cloud_timeout_only_on_a_mac(self):
+        s = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
+        for kind, present in (('linux', False), ('macos', True)):
+            with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
+                shell = dict(gazebo.services(s, 'run')['late'])['production MCU adapter']
+            self.assertEqual('safety_cloud_timeout_s:=2.0' in shell, present, kind)
+
     def test_floor_only_raises(self):
         with patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'}):
             self.assertEqual(gazebo.ros_cli_s(3), 20)
