@@ -97,7 +97,7 @@ Apple silicon (10 cores, 24 GB), Rancher Desktop QEMU VM with 8 CPUs and 12 GB,
 |---|---|
 | `./arc bootstrap` (first build, 2 jobs) | image and workspace built; all 8 packages |
 | Host unit tests | all pass (Linux-desktop and GNU-only tests skipped) |
-| `./arc check --live scenarios/check_opponent_spin.yaml` | ALL CHECKS PASSED; RTF 0.36 |
+| `./arc check --live scenarios/check_opponent_spin.yaml` | ALL CHECKS PASSED; RTF 0.46 (Odin1 cloud 10.0 Hz, IMU 400.1 Hz in sim time) |
 | `./arc check --autonomy` | PASS: production Nav2, mapping and MCU adapter drove the patrol; 0 safety-gate closures |
 | `jetson_autonomy` real-time factor | 0.55 with box visuals (0.1 with the CAD meshes) |
 
