@@ -245,6 +245,17 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     clock_hz = os.environ.get('ARC_ROS_CLOCK_HZ', '').strip()
     if clock_hz:
         args.append(f'ros_clock_hz:={_num(float(clock_hz))}')
+    # CAD mesh visuals on the Sentry (sim.launch.py cad_visuals; unset: auto). A Mac
+    # renders sensors in software, where the ~900k-triangle CAD meshes slowed the
+    # LiDAR world from 0.55 to 0.1 real time, so it defaults to the box visuals.
+    # Collisions are boxes either way; ARC_CAD_VISUALS=true brings the meshes back.
+    cad = os.environ.get('ARC_CAD_VISUALS', '').strip().lower()
+    if not cad and hostgpu.host_kind() == 'macos':
+        cad = 'false'
+    if cad:
+        if cad not in ('true', 'false', 'auto'):
+            raise ValueError('ARC_CAD_VISUALS must be true, false or auto')
+        args.append(f'cad_visuals:={cad}')
     if scenario['referee']['enabled']:
         args.append('referee_sim:=true')
     if scenario.get('control_mode') == 'full':

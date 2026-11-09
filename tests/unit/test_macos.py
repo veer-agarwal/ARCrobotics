@@ -173,6 +173,22 @@ class LargeDataTransport(unittest.TestCase):
         self.assertEqual(participant.get('is_default_profile'), 'true')
 
 
+class CadVisuals(unittest.TestCase):
+    def args(self, env):
+        with patch.dict(os.environ, env):
+            return gazebo.launch(scenario.load(VS))[2]
+
+    def test_mac_defaults_to_box_visuals(self):
+        self.assertIn('cad_visuals:=false', self.args({'ARC_HOST_KIND': 'macos', 'ARC_CAD_VISUALS': ''}))
+
+    def test_override_and_linux(self):
+        self.assertIn('cad_visuals:=true', self.args({'ARC_HOST_KIND': 'macos', 'ARC_CAD_VISUALS': 'true'}))
+        self.assertFalse(any(a.startswith('cad_visuals') for a in
+                             self.args({'ARC_HOST_KIND': 'linux', 'ARC_CAD_VISUALS': ''})))
+        with self.assertRaises(ValueError):
+            self.args({'ARC_HOST_KIND': 'linux', 'ARC_CAD_VISUALS': 'maybe'})
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.
