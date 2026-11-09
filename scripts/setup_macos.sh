@@ -43,28 +43,35 @@ else
     fail "ssh -T git@gitlab.com did not greet you: add an SSH key to your GitLab account"
 fi
 
-echo "Docker Desktop"
+echo "Docker (Docker Desktop or Rancher Desktop with the dockerd/moby engine)"
 if ! command -v docker >/dev/null; then
-    fail "docker not found: install Docker Desktop for Mac (Apple silicon build)"
+    fail "docker not found: install Docker Desktop or Rancher Desktop (Apple silicon build)"
 elif ! docker info >/dev/null 2>&1; then
-    fail "Docker Desktop is not running: open it and wait for 'Engine running'"
+    fail "the Docker engine is not running: start Docker Desktop or Rancher Desktop"
 else
-    ok "Docker Desktop is running"
+    engine="$(docker info --format '{{.Name}}' 2>/dev/null || true)"
+    ok "Docker engine is running (${engine})"
+    if [[ "${engine}" == *rancher* ]]; then
+        settings="Rancher Desktop > Preferences > Virtual Machine"
+    else
+        settings="Docker Desktop > Settings > Resources"
+    fi
     if ! docker compose version >/dev/null 2>&1; then
-        fail "docker compose v2 is missing: update Docker Desktop"
+        fail "docker compose v2 is missing: update Docker Desktop / Rancher Desktop"
     fi
     mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
     mem_gb=$((mem_bytes / 1024 / 1024 / 1024))
     cpus="$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 0)"
     if (( mem_gb < 4 )); then
-        fail "Docker Desktop has ${mem_gb} GB of memory; give it at least 4 GB, 8 GB recommended (Settings > Resources)"
+        fail "The Docker VM has ${mem_gb} GB of memory; give it at least 4 GB, 8 GB recommended (${settings})"
     elif (( mem_gb < 8 )); then
-        warn "Docker Desktop has ${mem_gb} GB of memory; 8 GB recommended for Gazebo + Nav2 (Settings > Resources)"
+        warn "The Docker VM has ${mem_gb} GB of memory; 8 GB recommended for Gazebo + Nav2 (${settings})"
+        echo "        Below 8 GB ./arc builds with one compiler job, so the first build is slower."
     else
-        ok "Docker Desktop: ${mem_gb} GB memory, ${cpus} CPUs"
+        ok "Docker VM: ${mem_gb} GB memory, ${cpus} CPUs"
     fi
     if (( cpus < 4 )); then
-        warn "only ${cpus} CPUs for Docker: the CPU-rendered sensors will run slowly"
+        warn "only ${cpus} CPUs for Docker: the CPU-rendered sensors will run slowly (${settings})"
     fi
     server_arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
     if [[ "${arch}" == "arm64" && "${server_arch}" != "aarch64" ]]; then

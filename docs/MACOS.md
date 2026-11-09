@@ -2,27 +2,33 @@
 
 ArcSim runs on a Mac the same way it runs on Linux: `./arc` on the host, ROS 2
 and Gazebo in the `arc-sim:humble` container, the dashboard in your browser.
-Docker Desktop is the only Docker it supports here.
+It needs a Docker engine in a Linux VM: **Docker Desktop**, or **Rancher
+Desktop** with the dockerd (moby) engine. Both were considered; Rancher
+Desktop 1.x on an M-series Mac is the one this was developed on.
 
 What is different on a Mac:
 
 | | Linux lab PC | Mac |
 |---|---|---|
 | Image | amd64, ros_gz from apt | arm64, ros_gz built from source (same path as the Jetson; slow first build) |
-| GPU | NVIDIA runtime / CDI / WSL overlay | none: Docker Desktop passes no GPU to Linux containers. `docker/gpu-macos.yaml` selects Mesa llvmpipe |
+| GPU | NVIDIA runtime / CDI / WSL overlay | none: the Mac's Docker VM passes no GPU to Linux containers. `docker/gpu-macos.yaml` selects Mesa llvmpipe |
 | Real-time factor | about 1.0 with a GPU | lower: the camera and LiDAR render on the CPU. Use Headless mode and the practice profile |
-| Docker access | sudo | Docker Desktop, no sudo |
+| Docker access | sudo | Docker/Rancher Desktop, no sudo |
 | Gazebo / RViz windows | X11 socket | optional XQuartz over TCP (`host.docker.internal:0`) |
 | Dashboard to bridge | direct on 127.0.0.1 | through `bridge_relay` (`docker exec`), unless Docker Desktop host networking is on |
+| Compiler jobs | up to 8 (amd64), 2 (arm64) | 1 when the Docker VM has under 8 GB, else 2 |
 
 Nothing in this guide changes how the simulation behaves. It only changes how
 the container is started on a Mac.
 
 ## 1. Set up (once)
 
-1. Install **Docker Desktop for Mac (Apple silicon)** and start it.
-   - Settings > Resources: at least 4 GB of memory (8 GB recommended) and 4 or
-     more CPUs. The camera and LiDAR are rendered on these CPUs.
+1. Install **Docker Desktop for Mac (Apple silicon)** or **Rancher Desktop**
+   (Preferences > Container Engine: dockerd (moby)), and start it.
+   - Memory and CPUs (Docker Desktop: Settings > Resources; Rancher Desktop:
+     Preferences > Virtual Machine): at least 4 GB (8 GB recommended) and 4
+     or more CPUs. The camera and LiDAR are rendered on these CPUs. Other
+     containers you run (databases, for example) share this memory.
    - Optional, Settings > Resources > Network > **Enable host networking**
      (Docker Desktop 4.34 or later). With it, Foxglove (`ws://localhost:8765`)
      and the dashboard bridge are reachable from the Mac directly. Without it,
@@ -47,9 +53,10 @@ the container is started on a Mac.
 
 `bootstrap` fetches the pinned dependencies into `deps/` and builds the
 arm64 image. The arm64 image compiles ros_gz from source, so the first build
-takes much longer than on a lab PC. `ARC_BUILD_JOBS` sets the compiler jobs
-(default 2); raise it only if Docker Desktop has the memory for it, about
-2 GB per job:
+takes much longer than on a lab PC. One `ros_gz_bridge` compiler job peaks
+near 3 GB, and the Mac's Docker VM has no swap, so `./arc` uses one job when
+the VM has under 8 GB and two otherwise. `ARC_BUILD_JOBS` overrides that;
+raise it only if the VM has about 3 GB free per job:
 
 ```bash
 ARC_BUILD_JOBS=4 ./arc bootstrap
@@ -91,7 +98,7 @@ and robot POV instead, or Foxglove with host networking on.
 |---|---|---|
 | `Python 3 with PyYAML is required` | no `.venv` yet | `bash scripts/setup_macos.sh` |
 | `groupadd: GID '20' already exists` during the image build | an image built before this fix | `git pull`, then `./arc bootstrap` again |
-| bootstrap is killed during the ros_gz build | Docker Desktop ran out of memory | more memory in Settings > Resources, or `ARC_BUILD_JOBS=1` |
-| RTF far below 1, gates time out | CPU rendering with few CPUs | more CPUs for Docker Desktop; Headless mode; Autonomy Practice profile |
+| bootstrap sits at `Starting >>> ros_gz_bridge` for hours, or is killed | the Docker VM is out of memory (no swap) | more VM memory, stop other containers, or `ARC_BUILD_JOBS=1` |
+| RTF far below 1, gates time out | CPU rendering with few CPUs | more CPUs for the Docker VM; Headless mode; Autonomy Practice profile |
 | Open RViz: `cannot open display` | XQuartz not running or not accepting network clients | section 3 |
-| Foxglove cannot connect | host networking is off | Docker Desktop > Settings > Resources > Network |
+| Foxglove cannot connect | host networking is off | Docker Desktop > Settings > Resources > Network. Rancher Desktop: not available yet |

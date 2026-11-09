@@ -599,7 +599,8 @@ class NativeBuildSafety(unittest.TestCase):
     def test_arm_build_budget_and_override(self):
         from unittest.mock import patch
         from arc_sim import hostgpu
-        with patch.object(hostgpu.platform, 'machine', return_value='aarch64'), patch.dict(os.environ, {}, clear=True):
+        with patch.object(hostgpu.platform, 'machine', return_value='aarch64'), \
+                patch.dict(os.environ, {'ARC_HOST_KIND': 'linux'}, clear=True):
             self.assertEqual(hostgpu.build_jobs(), '2')
             with patch.dict(os.environ, {'ARC_BUILD_JOBS': '4'}):
                 self.assertEqual(hostgpu.build_jobs(), '4')

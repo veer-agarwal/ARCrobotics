@@ -120,9 +120,34 @@ def revoke_display(user):
         subprocess.run([XHOST, '-' + _grant_target(user)], capture_output=True)
 
 
+# A ros_gz_bridge compiler job peaks near 3 GB. Below this much Docker VM
+# memory, two jobs make a Mac's VM (no swap) thrash for hours.
+MAC_TWO_JOB_BYTES = 8 * 1024 ** 3
+_docker_memory = []
+
+
+def docker_memory_bytes():
+    """Memory of Docker's Linux VM (Docker or Rancher Desktop), or None. Cached."""
+    if not _docker_memory:
+        from . import docker
+        try:
+            result = subprocess.run(docker.command() + ['info', '--format', '{{.MemTotal}}'],
+                                    capture_output=True, text=True, timeout=20)
+            value = int(result.stdout.strip()) if result.returncode == 0 else None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            value = None
+        _docker_memory.append(value)
+    return _docker_memory[0]
+
+
 def build_jobs():
-    """Bound compiler memory use; native ARM64 defaults to two compiler jobs."""
+    """Bound compiler memory use; native ARM64 defaults to two compiler jobs, and
+    a Mac with a small Docker VM to one."""
     default = 2 if platform.machine() in ('aarch64', 'arm64') else min(8, os.cpu_count() or 2)
+    if 'ARC_BUILD_JOBS' not in os.environ and host_kind() == 'macos':
+        memory = docker_memory_bytes()
+        if memory is not None and memory < MAC_TWO_JOB_BYTES:
+            default = 1
     value = os.environ.get('ARC_BUILD_JOBS', str(default))
     if not value.isdigit() or not 1 <= int(value) <= 64:
         raise ValueError('ARC_BUILD_JOBS must be an integer from 1 to 64')

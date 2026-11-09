@@ -79,6 +79,30 @@ class Display(unittest.TestCase):
                 hostgpu.grant_display('me')
 
 
+class BuildJobs(unittest.TestCase):
+    def setUp(self):
+        hostgpu._docker_memory.clear()
+        self.addCleanup(hostgpu._docker_memory.clear)
+
+    def jobs(self, memory, env=None):
+        hostgpu._docker_memory[:] = [memory]
+        with patch.object(hostgpu.platform, 'machine', return_value='arm64'), \
+                patch.dict(os.environ, dict({'ARC_HOST_KIND': 'macos'}, **(env or {})), clear=True):
+            return hostgpu.build_jobs()
+
+    def test_small_docker_vm_builds_with_one_job(self):
+        self.assertEqual(self.jobs(6 * 1024 ** 3), '1')
+
+    def test_large_docker_vm_keeps_the_arm64_default(self):
+        self.assertEqual(self.jobs(16 * 1024 ** 3), '2')
+
+    def test_unknown_memory_keeps_the_default(self):
+        self.assertEqual(self.jobs(None), '2')
+
+    def test_override_wins(self):
+        self.assertEqual(self.jobs(6 * 1024 ** 3, {'ARC_BUILD_JOBS': '3'}), '3')
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.
