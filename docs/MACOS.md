@@ -12,14 +12,15 @@ What is different on a Mac:
 |---|---|---|
 | Image | amd64, ros_gz from apt | arm64, ros_gz built from source (same path as the Jetson; slow first build) |
 | GPU | NVIDIA runtime / CDI / WSL overlay | none: the Mac's Docker VM passes no GPU to Linux containers. `docker/gpu-macos.yaml` selects Mesa llvmpipe |
-| Real-time factor | about 1.0 with a GPU | lower: the camera and LiDAR render on the CPU. Use Headless mode and the practice profile |
+| Real-time factor | about 1.0 with a GPU | 0.3-1.0 (measured below): sensors render on the CPU. Results are correct in sim time, only slower |
 | Docker access | sudo | Docker/Rancher Desktop, no sudo |
 | Gazebo / RViz windows | X11 socket | optional XQuartz over TCP (`host.docker.internal:0`) |
 | Dashboard to bridge | direct on 127.0.0.1 | through `bridge_relay` (`docker exec`), unless Docker Desktop host networking is on |
 | Compiler jobs | up to 8 (amd64), 2 (arm64) | 1 when the Docker VM has under 8 GB, else 2 |
 
-Nothing in this guide changes how the simulation behaves. It only changes how
-the container is started on a Mac.
+The production code under test is the same as on a lab PC. A Mac changes how
+the container starts, plus a short list of settings that make up for running
+slower than real time ([macOS-only settings](#macos-only-settings)).
 
 ## 1. Set up (once)
 
@@ -81,10 +82,45 @@ In the dashboard, prefer **Headless / Testing**. Visual mode works too, but the
 `./arc` then passes `DISPLAY=host.docker.internal:0` into the container and
 runs `xhost +localhost` for the run (and `-localhost` when it ends).
 
-This is **experimental**. RViz renders in software inside the container and
-works. The Gazebo GUI (Ogre 2) needs OpenGL 3.3, which XQuartz's GLX does not
-provide, so expect **Open Gazebo** to fail. Use the dashboard's tactical map
+This is **experimental and not yet tried on a Mac**: the display path is
+covered by unit tests only. RViz renders in software inside the container, so
+it should work. The Gazebo GUI (Ogre 2) needs OpenGL 3.3, which XQuartz's GLX
+does not provide, so expect **Open Gazebo** to fail. Use the dashboard's tactical map
 and robot POV instead, or Foxglove with host networking on.
+
+## Measured on a Mac
+
+Apple silicon (10 cores, 24 GB), Rancher Desktop QEMU VM with 8 CPUs and 12 GB,
+9p file sharing, 2026-11-09:
+
+| Check | Result |
+|---|---|
+| `./arc bootstrap` (first build, 2 jobs) | image and workspace built; all 8 packages |
+| Host unit tests | all pass (Linux-desktop and GNU-only tests skipped) |
+| `./arc check --live scenarios/check_opponent_spin.yaml` | ALL CHECKS PASSED; RTF 0.36 |
+| `./arc check --autonomy` | PASS: production Nav2, mapping and MCU adapter drove the patrol; 0 safety-gate closures |
+| `jetson_autonomy` real-time factor | 0.55 with box visuals (0.1 with the CAD meshes) |
+
+With 6 CPUs the auto-aim check ran at 0.27. More CPUs for the VM help directly.
+
+## macOS-only settings
+
+Each applies only when `./arc` runs on a Mac (`arc_sim/hostgpu.py` host kind
+`macos`); Linux, WSL and the Jetson are unchanged.
+
+| Setting | Why | Override |
+|---|---|---|
+| `docker/gpu-macos.yaml`: Mesa llvmpipe | no GPU in the Docker VM | none |
+| Fast DDS profile `docker/fastdds-large-data.xml` (16 MB shared memory) | 1.3 MB clouds overflowed the 512 KB default segment and were lost over UDP | none |
+| Sentry box visuals (`cad_visuals:=false`) | the CAD meshes made software LiDAR rendering 5x slower | `ARC_CAD_VISUALS=true` |
+| MCU adapter freshness limits at their maximum (safety cloud 2.0 s, echo 1.0 s, command 0.5 s) | wall-clock limits; at a fraction of real time the gate held the chassis at zero | none |
+| ROS CLI probe timeouts at least 20 s | one `ros2` CLI call takes 6-9 s in the VM | none |
+| Speed floor in `./arc check --live` 0.1 (not 0.8) | no GPU; the floor still catches a stalled world | `--min-rtf` |
+| Compiler jobs 1 below 8 GB of VM memory | a `ros_gz_bridge` job peaks near 3 GB, no swap | `ARC_BUILD_JOBS` |
+
+The adapter limits are the one setting that touches production behavior: on a
+Mac the safety gate tolerates older clouds than on the robot. Don't use a Mac
+run to judge that gate.
 
 ## Limits
 
@@ -106,6 +142,7 @@ and robot POV instead, or Foxglove with host networking on.
 | `Could not create symlink` in the workspace build | reverse-sshfs file sharing (Rancher Desktop) | switch Volumes to 9p or virtiofs (section 1), `rm -rf workspace`, `./arc bootstrap` |
 | `groupadd: GID '20' already exists` during the image build | an image built before this fix | `git pull`, then `./arc bootstrap` again |
 | bootstrap sits at `Starting >>> ros_gz_bridge` for hours, or is killed | the Docker VM is out of memory (no swap) | more VM memory, stop other containers, or `ARC_BUILD_JOBS=1` |
-| RTF far below 1, gates time out | CPU rendering with few CPUs | more CPUs for the Docker VM; Headless mode; Autonomy Practice profile |
+| RTF far below 1, gates time out | CPU rendering with few CPUs, or CAD visuals on | more CPUs for the Docker VM; leave `ARC_CAD_VISUALS` unset; Headless mode |
+| a run is much slower than usual | something else on the Mac is busy (a big build, another test suite) | let it finish; the VM shares the Mac's cores |
 | Open RViz: `cannot open display` | XQuartz not running or not accepting network clients | section 3 |
 | Foxglove cannot connect | host networking is off | Docker Desktop > Settings > Resources > Network. Rancher Desktop: not available yet |
