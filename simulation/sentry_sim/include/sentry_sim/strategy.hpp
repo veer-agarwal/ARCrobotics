@@ -342,6 +342,46 @@ inline bool evaluates_rules(const BT::Tree& tree)
   return false;
 }
 
+// The rules that EvaluateRules ticks, with live replacement. replace() loads
+// and checks a whole document before it swaps; a rejected document leaves the
+// running rules untouched. The match tree keeps running across a swap, so its
+// Nav2 goal changes only if the new rules choose a different action; then the
+// RuleAction branch change cancels the old goal through the action lane.
+// The rules tree is synchronous and idle between ticks: call replace() only
+// between ticks, on the thread that ticks the match tree.
+class RuleSet
+{
+public:
+  RuleSet(BT::BehaviorTreeFactory& factory, std::set<std::string> actions, const std::string& text, bool live)
+  : factory_(factory), actions_(std::move(actions)), tree_(load_rules(factory_, text, actions_)), text_(text),
+    live_(live) {}
+  // Returns false for a document identical to the live one: nothing changes.
+  // base_revision >= 0 rejects the document if another replacement came first.
+  bool replace(const std::string& text, long base_revision = -1)
+  {
+    if (text == text_) return false;
+    if (base_revision >= 0 && base_revision != revision_)
+      throw BT::RuntimeError("rules changed: the live revision is ", std::to_string(revision_));
+    auto tree = load_rules(factory_, text, actions_);
+    tree_ = std::move(tree);
+    text_ = text;
+    live_ = true;
+    ++revision_;
+    return true;
+  }
+  BT::Tree& tree() { return tree_; }
+  const std::string& text() const { return text_; }
+  long revision() const { return revision_; }
+  bool live() const { return live_; }
+private:
+  BT::BehaviorTreeFactory& factory_;
+  std::set<std::string> actions_;
+  BT::Tree tree_;
+  std::string text_;
+  bool live_;
+  long revision_ = 0;
+};
+
 inline void register_nodes(BT::BehaviorTreeFactory& factory, Context& context)
 {
   using BT::NodeStatus;

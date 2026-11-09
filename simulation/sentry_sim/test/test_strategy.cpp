@@ -25,8 +25,12 @@ struct Fixture
   Context ctx;
   std::vector<std::shared_ptr<Motion>> requests;
   int aim_commands = 0;
+  // Set if a goal is submitted while an earlier goal is neither canceled nor
+  // finished: the halt-before-start order that the action lane relies on.
+  bool overlapped = false;
   BT::BehaviorTreeFactory factory, rules_factory;
-  BT::Tree tree, rules;
+  BT::Tree tree;
+  std::unique_ptr<RuleSet> rules;
   // Rules are loaded the same way sentry_tree loads them. A match tree
   // without EvaluateRules (the pre-rules fixture) ignores the rules text.
   explicit Fixture(const std::string& xml, const std::string& rules_xml = "")
@@ -35,15 +39,20 @@ struct Fixture
     ctx.game_sources = ctx.robot_sources = ctx.mission_sources = 1;
     ctx.hp = 100;
     ctx.remaining = 180;
-    ctx.submit = [this](std::shared_ptr<Motion> op) { requests.push_back(op); };
+    ctx.submit = [this](std::shared_ptr<Motion> op) {
+      for (const auto& old : requests)
+        if (!old->cancel && (old->progress == Progress::Pending || old->progress == Progress::Running))
+          overlapped = true;
+      requests.push_back(op);
+    };
     ctx.stop = [this]() { for (auto& op : requests) op->cancel = true; };
     ctx.aim = [this](double, double) { ++aim_commands; };
     register_nodes(factory, ctx);
     register_rule_nodes(rules_factory, ctx);
     tree = factory.createTreeFromText(xml);
     if (evaluates_rules(tree)) {
-      rules = load_rules(rules_factory, rules_xml, rule_actions(tree));
-      ctx.rules = &rules;
+      rules = std::make_unique<RuleSet>(rules_factory, rule_actions(tree), rules_xml, false);
+      ctx.rules = &rules->tree();
     }
   }
   void set_ammo(int value, int sources = 1)
@@ -237,6 +246,88 @@ void rule_scenarios(const std::string& xml)
     f.tick();
     require(f.ctx.mission == "STANDBY" && f.ctx.rule.empty() && f.ctx.action.empty(),
             "stopping must clear the rule telemetry");
+  }
+}
+
+// Live replacement keeps the match tree running. The goal changes only when the
+// newly chosen action differs, and the old goal is canceled before the new one.
+void live_reload(const std::string& xml, const std::string& rules)
+{
+  const auto patrol = rules_doc(otherwise("patrol"));
+  const auto renamed = rules_doc("<Decide name=\"Renamed\" action=\"patrol\"/>");
+  const auto hold = rules_doc(otherwise("hold_position"));
+  const auto retreat = rules_doc(otherwise("retreat_home"));
+  {
+    Fixture f(xml, rules);
+    f.ctx.game_progress = 4;
+    f.tick();
+    f.requests.back()->progress = Progress::Succeeded;
+    f.tick();
+    f.requests.back()->progress = Progress::Succeeded;
+    f.tick();
+    require(f.requests.back()->goal == "patrol_1", "setup must reach the second patrol goal");
+    const auto count = f.requests.size();
+    require(f.rules->replace(patrol) && f.rules->revision() == 1 && f.rules->live(), "replace must apply");
+    f.tick();
+    require(f.requests.size() == count && !f.requests.back()->cancel,
+            "same action must keep the current goal and patrol position");
+    require(f.rules->replace(renamed) && f.rules->revision() == 2, "a renamed box is a change");
+    f.tick();
+    require(f.ctx.rule == "Renamed" && f.requests.size() == count && !f.requests.back()->cancel,
+            "a new box name with the same action must not touch the goal");
+    require(!f.rules->replace(renamed) && f.rules->revision() == 2, "identical rules must be a no-op");
+    require(f.rules->replace(retreat), "action change must apply");
+    f.tick();
+    require(f.requests[count - 1]->cancel && f.requests.size() == count + 1 &&
+            f.requests.back()->goal == "home_red" && !f.overlapped,
+            "action change must cancel the patrol goal before the home goal");
+    require(f.ctx.mission == "RECOVER_HOME" && f.ctx.rule == "Default", "telemetry must follow the new rules");
+  }
+  {
+    // A rejected document and a stale base revision leave the live rules running.
+    Fixture f(xml, rules);
+    f.ctx.game_progress = 4;
+    f.tick();
+    const auto goal = f.requests.back();
+    std::string error;
+    try { f.rules->replace(rules_doc(box("B", compare("hp", "lt", "250"), "hold_position", otherwise("patrol")))); }
+    catch (const std::exception& caught) { error = caught.what(); }
+    require(error.find("from 0 to 100") != std::string::npos && f.rules->revision() == 0 &&
+            !f.rules->live(), "an invalid document must be rejected with its reason");
+    f.tick();
+    require(!goal->cancel && f.ctx.rule == "Default", "a rejected document must not change the decision");
+    require(f.rules->replace(hold, 0), "the current base revision must be accepted");
+    error.clear();
+    try { f.rules->replace(retreat, 0); }
+    catch (const std::exception& caught) { error = caught.what(); }
+    require(error.find("rules changed") != std::string::npos && f.rules->revision() == 1,
+            "a stale base revision must be rejected");
+    require(!f.rules->replace(hold, 0), "identical rules are a no-op even with a stale base");
+    f.tick();
+    require(goal->cancel && f.ctx.mission == "HOLD_POSITION" && f.requests.size() == 1, "hold must apply");
+  }
+  {
+    // Replacement during standby and during a latched action fault.
+    Fixture f(xml, rules);
+    f.tick();
+    require(f.rules->replace(hold), "replace in standby");
+    f.tick();
+    require(f.ctx.mission == "STANDBY" && f.requests.empty(), "standby must stay stopped after a replace");
+    f.ctx.game_progress = 4;
+    f.tick();
+    require(f.ctx.mission == "HOLD_POSITION" && f.requests.empty(), "the new rules apply when the match starts");
+    require(f.rules->replace(patrol), "replace to patrol");
+    f.tick();
+    f.requests.back()->progress = Progress::Failed;
+    f.tick();
+    f.tick();
+    require(f.ctx.mission == "FAULT_ACTION", "setup must latch an action fault");
+    require(f.rules->replace(retreat), "replace during a fault");
+    f.tick();
+    const auto count = f.requests.size();
+    f.tick();
+    require(f.ctx.mission == "FAULT_ACTION" && f.requests.size() == count,
+            "a replacement must not clear the action-fault latch");
   }
 }
 
@@ -442,6 +533,8 @@ int main(int argc, char** argv)
     rule_scenarios(xml);
     ++checks;
     rule_rejections(xml);
+    ++checks;
+    live_reload(xml, rules);
     ++checks;
     std::cout << "PASS " << checks << " XML strategy scenario groups\n";
     return 0;
