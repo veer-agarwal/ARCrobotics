@@ -157,6 +157,20 @@ class RosCliTimeouts(unittest.TestCase):
             self.assertEqual(gazebo.ros_cli_s(3), 3)
 
 
+class LargeDataTransport(unittest.TestCase):
+    def test_overlay_loads_a_valid_fastdds_profile(self):
+        import xml.etree.ElementTree as ET
+        with open(os.path.join(paths.REPO_ROOT, 'docker', 'gpu-macos.yaml')) as handle:
+            overlay = handle.read()
+        self.assertIn('FASTRTPS_DEFAULT_PROFILES_FILE: /arc/docker/fastdds-large-data.xml', overlay)
+        root = ET.parse(os.path.join(paths.REPO_ROOT, 'docker', 'fastdds-large-data.xml')).getroot()
+        ns = {'p': 'http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles'}
+        segment = root.find('.//p:transport_descriptor[p:type="SHM"]/p:segment_size', ns)
+        self.assertGreaterEqual(int(segment.text), 4 * 1024 * 1024)       # a whole 1.3 MB cloud
+        participant = root.find('.//p:participant', ns)
+        self.assertEqual(participant.get('is_default_profile'), 'true')
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.

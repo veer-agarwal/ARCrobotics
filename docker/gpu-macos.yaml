@@ -12,3 +12,5 @@ services:
     environment:
       LIBGL_ALWAYS_SOFTWARE: "1"
       GALLIUM_DRIVER: llvmpipe
+      # Whole point clouds over shared memory (see the file's header).
+      FASTRTPS_DEFAULT_PROFILES_FILE: /arc/docker/fastdds-large-data.xml
