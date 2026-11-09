@@ -3,8 +3,8 @@
 ArcSim runs on a Mac the same way it runs on Linux: `./arc` on the host, ROS 2
 and Gazebo in the `arc-sim:humble` container, the dashboard in your browser.
 It needs a Docker engine in a Linux VM: **Docker Desktop**, or **Rancher
-Desktop** with the dockerd (moby) engine. Both were considered; Rancher
-Desktop 1.x on an M-series Mac is the one this was developed on.
+Desktop** with the dockerd (moby) engine. This port was developed on Rancher
+Desktop on an Apple silicon Mac; Docker Desktop is expected to work the same way.
 
 What is different on a Mac:
 
