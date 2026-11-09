@@ -357,7 +357,12 @@ def start_command(scenario, dock_env, gpu_file=None, run_name='', view='visual',
     package, launch_file, args = launch(scenario, run_name, view, foxglove)
     display = os.environ.get('DISPLAY', '') if display is None else display
     argv = compose(dock_env, gpu_file) + ['run', '--rm', '--name', CONTAINER]
-    if display and view != 'headless' and (needs_display(view) or os.path.isdir(X11_SOCKETS)):
+    if hostgpu.host_kind() == 'macos':
+        # XQuartz over TCP (hostgpu.container_display); there is no socket to share.
+        inner = hostgpu.container_display(display)
+        if inner and view != 'headless':
+            argv += ['--env', f'DISPLAY={inner}']
+    elif display and view != 'headless' and (needs_display(view) or os.path.isdir(X11_SOCKETS)):
         argv += ['--env', f'DISPLAY={display}',
                  '--volume', f'{X11_SOCKETS}:{X11_SOCKETS}:rw']
     return argv + [SERVICE, 'ros2', 'launch', package, launch_file] + args

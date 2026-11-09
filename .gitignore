@@ -13,6 +13,7 @@ bench/results/*.txt
 !bench/results/baseline-*.json
 
 # Python
+/.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/

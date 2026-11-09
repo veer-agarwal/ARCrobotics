@@ -273,6 +273,7 @@ One runtime image, entrypoint and host-specific GPU overlays.
 | [compose.yaml](../docker/compose.yaml) | Container mounts, ROS domain, networking and entrypoint. |
 | [entry.sh](../docker/entry.sh) | Entrypoint of the ArcSim container. Sources ROS 2, ros_gz (built from source on arm64) and the ArcSim workspace, then runs the command. entry.sh build          build simulation/ and the CV packages into /arc/wo |
 | [gpu-cdi.yaml](../docker/gpu-cdi.yaml) | Configuration data for docker. |
+| [gpu-macos.yaml](../docker/gpu-macos.yaml) | Docker Desktop on a Mac: no GPU, Mesa llvmpipe software rendering. |
 | [gpu-runtime.yaml](../docker/gpu-runtime.yaml) | Configuration data for docker. |
 | [gpu-wsl.yaml](../docker/gpu-wsl.yaml) | Configuration data for docker. |
 | [versions.env](../docker/versions.env) | Pinned image and bridge build versions. |

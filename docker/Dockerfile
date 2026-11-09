@@ -108,8 +108,10 @@ RUN if [[ "${TARGETARCH}" == "amd64" ]]; then \
     fi
 
 # The image user has the host user's ids, so files written to the mounted
-# repository (workspace/, runs/) stay owned by them.
-RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
+# repository (workspace/, runs/) stay owned by them. A Mac user's group is
+# usually staff (gid 20), which Ubuntu already has as dialout: reuse an
+# existing group with that id instead of failing.
+RUN (getent group "${USER_GID}" >/dev/null || groupadd --gid "${USER_GID}" "${USERNAME}") \
     && useradd \
         --uid "${USER_UID}" \
         --gid "${USER_GID}" \
@@ -117,7 +119,7 @@ RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
         --shell /bin/bash \
         "${USERNAME}" \
     && mkdir -p /arc /deps \
-    && chown "${USERNAME}:${USERNAME}" /arc
+    && chown "${USERNAME}:${USER_GID}" /arc
 
 USER ${USERNAME}
 WORKDIR /arc

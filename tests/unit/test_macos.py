@@ -1,0 +1,101 @@
+"""Docker Desktop on a Mac: host detection, the compose overlay, XQuartz display."""
+import os
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from arc_sim import hostgpu, paths, scenario
+from arc_sim.backends import gazebo
+
+VS = os.path.join(paths.REPO_ROOT, 'scenarios', 'sentry_vs_opponent.yaml')
+DOCK = ['docker']
+XQUARTZ = '/private/tmp/com.apple.launchd.AbC123/org.xquartz:0'
+
+
+class HostKind(unittest.TestCase):
+    def test_darwin_is_macos(self):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': ''}), \
+                patch.object(hostgpu.sys, 'platform', 'darwin'):
+            self.assertEqual(hostgpu.host_kind(), 'macos')
+
+    def test_override_is_checked(self):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': 'windows'}):
+            with self.assertRaises(ValueError):
+                hostgpu.host_kind()
+
+    def test_macos_uses_its_overlay_without_asking_docker(self):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'}), \
+                patch.object(hostgpu.subprocess, 'run', side_effect=AssertionError('no probe')):
+            mode = hostgpu.gpu_mode(DOCK)
+        self.assertEqual(mode, 'macos')
+        path = hostgpu.compose_file(mode)
+        self.assertTrue(os.path.isfile(path), path)
+        with open(path) as handle:
+            text = handle.read()
+        self.assertIn('LIBGL_ALWAYS_SOFTWARE', text)
+        self.assertNotIn('nvidia', text.lower().split('services:')[1])
+
+
+class Display(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_xquartz_display_goes_over_tcp(self):
+        self.assertEqual(hostgpu.container_display(XQUARTZ), 'host.docker.internal:0')
+        self.assertEqual(hostgpu.container_display(':1.0'), 'host.docker.internal:1')
+        self.assertEqual(hostgpu.container_display(''), '')
+        self.assertEqual(hostgpu.container_display('garbage'), '')
+
+    def test_linux_display_is_unchanged(self):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': 'linux'}):
+            self.assertEqual(hostgpu.container_display(':1'), ':1')
+
+    def test_visual_run_gets_tcp_display_and_no_socket(self):
+        argv = gazebo.start_command(scenario.load(VS), DOCK, view='gui', display=XQUARTZ)
+        self.assertIn('DISPLAY=host.docker.internal:0', argv)
+        self.assertFalse(any('X11' in a for a in argv))
+
+    def test_headless_and_no_xquartz_get_no_display(self):
+        for view, display in (('headless', XQUARTZ), ('visual', '')):
+            argv = gazebo.start_command(scenario.load(VS), DOCK, view=view, display=display)
+            self.assertFalse(any(a.startswith('DISPLAY=') for a in argv), (view, argv))
+
+    def test_xhost_grant_is_for_localhost(self):
+        calls = []
+        with patch.object(hostgpu, 'display_access_open', return_value=False), \
+                patch.object(hostgpu.shutil, 'which', return_value='/opt/X11/bin/xhost'), \
+                patch.object(hostgpu.subprocess, 'run',
+                             side_effect=lambda argv, **kw: calls.append(argv)):
+            self.assertTrue(hostgpu.grant_display('me'))
+            hostgpu.revoke_display('me')
+        self.assertEqual([c[1] for c in calls], ['+localhost', '-localhost'])
+
+    def test_missing_xquartz_names_it(self):
+        with patch.object(hostgpu, 'display_access_open', return_value=False), \
+                patch.object(hostgpu.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'XQuartz'):
+                hostgpu.grant_display('me')
+
+
+class Dockerfile(unittest.TestCase):
+    def test_existing_group_id_is_reused(self):
+        # macOS users are in staff (gid 20), which is dialout in Ubuntu.
+        with open(os.path.join(paths.REPO_ROOT, 'docker', 'Dockerfile')) as handle:
+            text = handle.read()
+        self.assertIn('getent group "${USER_GID}"', text)
+        self.assertNotIn('chown "${USERNAME}:${USERNAME}"', text)
+
+
+class Wrapper(unittest.TestCase):
+    def test_arc_prefers_a_repo_venv(self):
+        with open(os.path.join(paths.REPO_ROOT, 'arc')) as handle:
+            text = handle.read()
+        self.assertIn('.venv/bin/python3', text)
+        result = subprocess.run(['bash', '-n', os.path.join(paths.REPO_ROOT, 'arc')])
+        self.assertEqual(result.returncode, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

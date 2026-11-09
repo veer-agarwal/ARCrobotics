@@ -50,7 +50,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import cli, docker, match, metrics, paths, runs, runsummary, scenario as scenario_mod
+from . import cli, docker, hostgpu, match, metrics, paths, runs, runsummary, scenario as scenario_mod
 from .backends import get as get_backend
 
 ARC = os.path.join(paths.REPO_ROOT, 'arc')
@@ -58,7 +58,7 @@ WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(WEB_DIR, 'launcher.html')
 LOG_LIMIT = 4000
 # Overridable so tests can substitute a stand-in, like docker.DOCKER.
-XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN', 'xdg-open')
+XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN') or ('open' if sys.platform == 'darwin' else 'xdg-open')
 TIMELINE_POINTS = 600
 
 
@@ -426,7 +426,8 @@ class Launcher:
 
     def open_folder(self, run):
         run_dir = self._run_dir(run)
-        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')
+                or hostgpu.host_kind() == 'macos'):
             raise ActionError(f'no desktop display here; the folder is {run_dir}')
         try:
             subprocess.Popen([XDG_OPEN, run_dir], stdin=subprocess.DEVNULL,

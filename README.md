@@ -5,6 +5,7 @@ production software against simulated hardware. ROS 2 Humble and Gazebo Harmonic
 run in Docker; the host runs the launcher and browser dashboard.
 
 **Start with [QUICKSTART.md](QUICKSTART.md)** for installation, AGX setup and controls.
+On a Mac, see [docs/MACOS.md](docs/MACOS.md).
 
 For slow lab-PC runs, GPU setup, and HP-driven Match Autonomy debugging, see
 the [lab performance audit](docs/LAB_PERFORMANCE_AUDIT.md).

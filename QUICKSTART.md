@@ -6,6 +6,9 @@ or know Gazebo.
 
 ## What you need
 
+On a Mac (Apple silicon), follow [docs/MACOS.md](docs/MACOS.md) instead of this
+section. Windows runs ArcSim inside WSL2; see [docs/WINDOWS_PLAN.md](docs/WINDOWS_PLAN.md).
+
 - Linux with an NVIDIA GPU. Desktop: verify with `nvidia-smi`. Jetson AGX Orin: follow the AGX section below; desktop driver installation is not appropriate for Jetson.
 - Docker with the NVIDIA container toolkit.
 - Docker access through sudo: run `sudo -v` and `./arc` from the same

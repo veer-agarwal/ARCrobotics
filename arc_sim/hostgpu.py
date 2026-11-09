@@ -7,22 +7,38 @@ so arc does not depend on that repository's shell libraries.
   wsl      WSL2 with /dev/dxg: docker/gpu-wsl.yaml (Mesa d3d12, WSLg)
   runtime  Docker has the "nvidia" runtime registered: docker/gpu-runtime.yaml
   cdi      nvidia-ctk lists CDI GPU devices: docker/gpu-cdi.yaml
+  macos    Docker Desktop on a Mac: docker/gpu-macos.yaml (Mesa llvmpipe;
+           Docker Desktop passes no GPU into Linux containers)
   none     no GPU access: software rendering, lower real-time factor
 """
 import os
 import platform
+import re
 import shutil
 import subprocess
+import sys
 
 from . import paths
 
 # Overridable so tests can substitute a stand-in, like docker.DOCKER.
 NVIDIA_CTK = os.environ.get('ARC_NVIDIA_CTK_BIN', 'nvidia-ctk')
-XHOST = os.environ.get('ARC_XHOST_BIN', 'xhost')
+XHOST = os.environ.get('ARC_XHOST_BIN') or (
+    'xhost' if shutil.which('xhost') or sys.platform != 'darwin' else '/opt/X11/bin/xhost')
 DOCKER_DIR = os.path.join(paths.REPO_ROOT, 'docker')
+HOST_KINDS = ('linux', 'wsl', 'jetson', 'macos')
+# Docker Desktop's name for the Mac, as seen from a container.
+MAC_HOST = 'host.docker.internal'
 
 
 def host_kind():
+    """linux, wsl, jetson or macos. ARC_HOST_KIND overrides it (tests)."""
+    override = os.environ.get('ARC_HOST_KIND')
+    if override:
+        if override not in HOST_KINDS:
+            raise ValueError(f'ARC_HOST_KIND must be one of {", ".join(HOST_KINDS)}')
+        return override
+    if sys.platform == 'darwin':
+        return 'macos'
     try:
         with open('/proc/version', encoding='utf-8') as handle:
             if 'microsoft' in handle.read().lower():
@@ -35,7 +51,9 @@ def host_kind():
 
 
 def gpu_mode(docker_cmd):
-    """One of wsl, runtime, cdi, none. docker_cmd is the argv prefix for Docker."""
+    """One of wsl, runtime, cdi, macos, none. docker_cmd is the argv prefix for Docker."""
+    if host_kind() == 'macos':
+        return 'macos'
     if host_kind() == 'wsl':
         return 'wsl' if os.path.exists('/dev/dxg') else 'none'
     result = subprocess.run(docker_cmd + ['info', '--format', '{{json .Runtimes}}'],
@@ -51,6 +69,25 @@ def gpu_mode(docker_cmd):
 
 def compose_file(mode):
     return None if mode == 'none' else os.path.join(DOCKER_DIR, f'gpu-{mode}.yaml')
+
+
+def container_display(display):
+    """The DISPLAY a container should use for the host's display, or '' for none.
+
+    Linux shares the X socket, so the value is unchanged. On a Mac the X server
+    is XQuartz, reachable from Docker Desktop only over TCP: its DISPLAY looks
+    like /private/tmp/com.apple.launchd.XXXX/org.xquartz:0, which becomes
+    host.docker.internal:0 (XQuartz must allow network clients).
+    """
+    if not display or host_kind() != 'macos':
+        return display or ''
+    match = re.search(r':(\d+)(?:\.\d+)?$', display)
+    return f'{MAC_HOST}:{match.group(1)}' if match else ''
+
+
+def _grant_target(user):
+    # XQuartz sees Docker Desktop's connections as coming from localhost.
+    return 'localhost' if host_kind() == 'macos' else f'SI:localuser:{user}'
 
 
 def display_access_open():
@@ -69,15 +106,18 @@ def grant_display(user):
     if display_access_open():
         return False
     if not shutil.which(XHOST):
+        if host_kind() == 'macos':
+            raise RuntimeError('Gazebo and RViz windows on a Mac need XQuartz '
+                               '(brew install --cask xquartz); see docs/MACOS.md')
         raise RuntimeError('Gazebo and RViz windows need the host xhost command '
                            '(sudo apt install x11-xserver-utils)')
-    subprocess.run([XHOST, f'+SI:localuser:{user}'], capture_output=True, check=True)
+    subprocess.run([XHOST, '+' + _grant_target(user)], capture_output=True, check=True)
     return True
 
 
 def revoke_display(user):
     if shutil.which(XHOST):
-        subprocess.run([XHOST, f'-SI:localuser:{user}'], capture_output=True)
+        subprocess.run([XHOST, '-' + _grant_target(user)], capture_output=True)
 
 
 def build_jobs():

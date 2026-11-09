@@ -142,6 +142,10 @@ def _docker_for(backend, loaded, dry_run):
     mode = hostgpu.gpu_mode(docker.command())
     if hostgpu.host_kind() == 'jetson' and mode == 'none':
         raise Abort('Jetson GPU access is unavailable. Configure the NVIDIA Container Toolkit runtime or CDI; CPU rendering is not an AGX acceptance path.')
+    if mode == 'macos':
+        say('macOS: Docker Desktop gives containers no GPU, so Gazebo renders the camera and '
+            'LiDAR on the CPU (Mesa llvmpipe). Expect a lower real-time factor than a lab '
+            'PC. See docs/MACOS.md.')
     if mode == 'none':
         say('WARNING: No Docker GPU runtime or CDI device detected. Gazebo camera and '
             'GPU LiDAR may use slow CPU software rendering. Install/configure NVIDIA '

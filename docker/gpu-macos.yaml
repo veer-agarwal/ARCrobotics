@@ -1,0 +1,14 @@
+# Docker Desktop on a Mac (Apple silicon or Intel). There is no GPU to pass in:
+# Docker Desktop's Linux VM exposes none, so Gazebo's camera and GPU LiDAR
+# render on the CPU with Mesa llvmpipe, through headless EGL. Windows (Gazebo,
+# RViz) go to XQuartz over TCP; ./arc sets DISPLAY per run (see docs/MACOS.md).
+#
+# network_mode: host and ipc: host from compose.yaml stay: on Docker Desktop
+# they mean the Linux VM's network and IPC, which is all DDS needs inside the
+# container. The dashboard reaches the bridge through bridge_relay when the
+# port is not forwarded to the Mac.
+services:
+  sim:
+    environment:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
