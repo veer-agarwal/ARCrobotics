@@ -45,7 +45,7 @@ def test_validate_refuses_anything_but_one_name_segment(bad):
 
 def test_per_robot_topics_move_and_shared_ones_stay():
     out = {e['gz_topic_name']: e for e in bridge_entries(_bridge(), 'red_sentry')}
-    assert out['/odin1/lidar/points']['ros_topic_name'] == '/red_sentry/odin1/cloud_raw'
+    assert out['/odin1/lidar/points']['ros_topic_name'] == '/red_sentry/arc/sim/odin1/cloud_gz'
     assert out['/odom']['ros_topic_name'] == '/red_sentry/robot/odometry'
     assert out['/joint_states']['ros_topic_name'] == '/red_sentry/joint_states'
     assert out['/swerve/fl/wheel']['ros_topic_name'] == '/red_sentry/swerve/fl/wheel'

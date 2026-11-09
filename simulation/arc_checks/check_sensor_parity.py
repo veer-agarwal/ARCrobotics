@@ -2,11 +2,12 @@
 """Sensor interface parity: what production consumers would receive from the
 simulated Odin1 and camera, against the robot's interface. Listens only.
 
-  lidar   /odin1/cloud_raw: frame lidar, x/y/z FLOAT32 fields, at most 240 x 180
-          points, increasing stamps, rate against the simulator's 15 Hz and the
-          robot's 4-10 Hz (reported, not failed: the difference is documented)
+  lidar   /odin1/cloud_raw: frame lidar, the Odin1 driver fields in order (x/y/z
+          FLOAT32, intensity UINT8, confidence UINT16, offset_time FLOAT32), at
+          most 240 x 180 points, increasing stamps, rate against the simulator's
+          10 Hz and the robot's 4-10 Hz (reported, not failed)
   imu     /odin1/imu: frame imu, unit quaternion, gravity on the accelerometer
-          (REP 145: about +9.8 m/s^2 when still), rate against 200 / 400 Hz
+          (REP 145: about +9.8 m/s^2 when still), rate against 400 Hz (reported)
   odom    /robot/odometry: odom -> base_footprint, 50 Hz
   camera  (--camera) /camera/image and /camera/camera_info: 640 x 480, the
           intrinsics the contract gives (fx = width / (2 tan(hfov / 2))), the
@@ -26,6 +27,11 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, Imu, PointCloud2
+
+# (name, PointField datatype) of /odin1/cloud_raw in the Odin1 driver's order
+# (simulation/sentry_sim/sentry_sim/odin1_cloud.py): 7 FLOAT32, 2 UINT8, 4 UINT16.
+ODIN1_LAYOUT = [('x', 7), ('y', 7), ('z', 7), ('intensity', 2), ('confidence', 4),
+                ('offset_time', 7)]
 
 
 def rate_of(messages):
@@ -68,14 +74,13 @@ def main():
         report('lidar', False, f'{len(clouds)} clouds')
     else:
         c = clouds[-1]
-        fields = {f.name: f.datatype for f in c.fields}
         rate, increasing = rate_of(clouds)
-        layout = all(fields.get(k) == 7 for k in 'xyz')          # 7 = FLOAT32
+        layout = [(f.name, f.datatype) for f in c.fields] == ODIN1_LAYOUT
         points = c.width * c.height
         report('lidar', {m.header.frame_id for m in clouds} == {'lidar'} and layout and increasing
                and points <= 240 * 180,
-               f'frame lidar, fields {sorted(fields)}, {points} points, {rate:.1f} Hz '
-               f'(simulator 15, robot 4-10)', {'rate_hz': round(rate, 2), 'points': points})
+               f'frame lidar, fields {[f.name for f in c.fields]}, {points} points, {rate:.1f} Hz '
+               f'(simulator 10, robot 4-10)', {'rate_hz': round(rate, 2), 'points': points})
     imus = got['imu']
     if len(imus) < 10:
         report('imu', False, f'{len(imus)} IMU messages')
@@ -88,8 +93,7 @@ def main():
         accel = math.sqrt(a.x ** 2 + a.y ** 2 + a.z ** 2)
         report('imu', {m.header.frame_id for m in imus} == {'imu'} and increasing
                and abs(norm - 1.0) < 1e-3 and 8.3 < accel < 11.3,
-               f'frame imu, |q| {norm:.4f}, |a| {accel:.2f} m/s2, {rate:.0f} Hz (simulator 200, '
-               'robot 400)', {'rate_hz': round(rate, 1)})
+               f'frame imu, |q| {norm:.4f}, |a| {accel:.2f} m/s2, {rate:.0f} Hz (simulator and robot 400)', {'rate_hz': round(rate, 1)})
     odoms = got['odom']
     if len(odoms) < 5:
         report('odom', False, f'{len(odoms)} odometry messages')

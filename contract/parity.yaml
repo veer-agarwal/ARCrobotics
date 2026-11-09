@@ -63,24 +63,29 @@ interfaces:
     group: LiDAR
     interface: /odin1/cloud_raw (sensor_msgs/PointCloud2), frame lidar
     real: Odin1 driver, 4 to 10 Hz
-    sim: Gazebo GPU lidar, 15 Hz, 240 x 180 rays, 120 x 90 deg, 0.2-30 m, FLOAT32 x/y/z
+    sim: >-
+      Gazebo GPU lidar, 10 Hz, 240 x 180 rays, 120 x 90 deg, 0.2-30 m, repacked by
+      odin1_cloud_relay.py into the driver's field layout (x/y/z float32,
+      intensity uint8, confidence uint16, offset_time float32)
     status: PARTIAL
     differences:
-      - "rate: 15 Hz in simulation, 4 to 10 Hz measured on the robot"
-      - "the driver's PointCloud2 field layout is not recorded in these repositories; simulation publishes x/y/z float32"
-      - "no noise, dropped scans or latency unless injected (faults)"
+      - "rate: 10 Hz in simulation (the Odin1 default), 4 to 10 Hz measured on the robot"
+      - "field order and types follow Odin1 firmware 0.13.1; the byte offsets (simulation: packed, point_step 19) and whether the real cloud is organized are not recorded in these repositories"
+      - "confidence is 1000 and offset_time 0 on every point: gpu_lidar renders a frame at one instant, so there is no motion distortion and a deskew by offset_time is a no-op"
+      - "intensity is Gazebo's laser_retro (0 unless a world sets it), rounded and clipped to 0..255; the real intensity scale is unknown"
+      - "imu -> lidar is the firmware's nominal default extrinsic, not our unit's factory calibration"
+      - "no noise, dropped scans or latency unless injected (faults); range noise sigma 0.03 m (datasheet) outside the autonomy baseline"
     check: sensors
-    evidence: controls_odin1_nav docs/bringup/ODIN1.md; contract/interfaces.yaml
+    evidence: controls_odin1_nav docs/bringup/ODIN1.md, config/odin1_odometry.yaml (cloud_raw_confidence_threshold); contract/interfaces.yaml
   - id: imu
     name: IMU
     group: IMU
     interface: /odin1/imu (sensor_msgs/Imu), frame imu
     real: Odin1 driver, 400 Hz
-    sim: Gazebo IMU, 200 Hz, typical MEMS noise (not measured)
+    sim: Gazebo IMU, 400 Hz, ICM-42605 datasheet white noise (not measured)
     status: PARTIAL
     differences:
-      - "rate: 200 Hz in simulation, 400 Hz on the robot"
-      - "noise model not fitted to the real sensor"
+      - "noise model not fitted to the real sensor: white noise from the ICM-42605 datasheet densities, bias from a generic MEMS model"
     check: sensors
     evidence: controls_odin1_nav docs/bringup/ODIN1.md
   - id: odin_odometry
@@ -92,6 +97,7 @@ interfaces:
     status: MISSING
     differences:
       - "the SLAM runs on the Odin1 device; simulation can only emulate its output"
+      - "no SLAM consumes the simulated /odin1/cloud_raw; its driver layout serves the production cloud consumers (filters, MCU adapter safety cloud) and a future SLAM-in-the-loop"
     evidence: docs/bringup/ODIN1.md; planar_robot_frame.py (input_topic)
   - id: robot_odometry
     name: Robot odometry
