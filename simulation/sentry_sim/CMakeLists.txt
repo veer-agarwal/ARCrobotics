@@ -42,6 +42,7 @@ install(DIRECTORY launch worlds models urdf config rviz test meshes behavior_tre
 
 install(PROGRAMS
   scripts/odin_output_emulator.py
+  scripts/odin1_cloud_relay.py
   scripts/swerve_controller.py
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py
@@ -70,6 +71,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_strategy_ros test/test_strategy_ros.py TIMEOUT 90
     ENV SENTRY_TREE_BIN=$<TARGET_FILE:sentry_tree>)
   ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)
+  ament_add_pytest_test(test_odin1_cloud test/test_odin1_cloud.py TIMEOUT 60)
   ament_add_pytest_test(test_drive_teleop test/test_drive_teleop.py TIMEOUT 60)
   # standalone / enable_* resolution and the sensor toggles, from the rules and the xacro (no Gazebo).
   ament_add_pytest_test(test_components test/test_components.py TIMEOUT 60)

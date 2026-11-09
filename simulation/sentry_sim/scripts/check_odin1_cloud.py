@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check the live simulated Odin1 cloud against the Odin1 datasheet limits.
+"""Check the live simulated Odin1 cloud against the Odin1 datasheet limits and the driver's
+point layout (x y z FLOAT32 | intensity UINT8 | confidence UINT16 | offset_time FLOAT32).
 
 Run while sim.launch.py is up:  ros2 run sentry_sim check_odin1_cloud.py
 Prints PASS or one FAIL line per violated limit; exit status 1 on any FAIL.
@@ -18,6 +19,10 @@ from rclpy.qos import QoSProfile
 from rclpy.qos import ReliabilityPolicy
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
+
+# The Odin1 driver's fields in order, as (name, PointField datatype): sentry_sim/odin1_cloud.py.
+ODIN1_LAYOUT = [("x", 7), ("y", 7), ("z", 7), ("intensity", 2), ("confidence", 4),
+                ("offset_time", 7)]
 
 # Half of one 0.5 degree sample, plus float margin.
 ANGLE_MARGIN = math.radians(0.3)
@@ -50,6 +55,10 @@ def _evaluate(messages, arguments):
     frame_ids = {message.header.frame_id for message in messages}
     if frame_ids != {arguments.frame}:
         failures.append(f"frame_id {sorted(frame_ids)} is not {arguments.frame!r}")
+
+    layouts = {tuple((f.name, f.datatype) for f in message.fields) for message in messages}
+    if layouts != {tuple(ODIN1_LAYOUT)}:
+        failures.append(f"fields {sorted(layouts)} are not the Odin1 layout {ODIN1_LAYOUT}")
 
     point_counts = [message.width * message.height for message in messages]
     maximum_points = arguments.horizontal_samples * arguments.vertical_samples
@@ -118,7 +127,7 @@ def main():
     parser.add_argument("--frame", default="lidar")
     parser.add_argument("--frames", type=int, default=20)
     parser.add_argument("--timeout", type=float, default=30.0)
-    parser.add_argument("--rate", type=float, default=15.0)
+    parser.add_argument("--rate", type=float, default=10.0)
     parser.add_argument("--rate-tolerance", type=float, default=0.15)
     parser.add_argument("--min-range", type=float, default=0.20)
     parser.add_argument("--max-range", type=float, default=30.0)

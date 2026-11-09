@@ -95,7 +95,7 @@ class Parsing(unittest.TestCase):
         self.assertEqual(tail[:4], ['ros2', 'run', 'sentry_sim', 'smoke_check.py'])
         tail = tail[4:]
         self.assertEqual(tail[:6], ['--duration', '600', '--warmup', '5', '--min-rtf', '0'])
-        for rate in ('/odin1/cloud_raw=15', '/odin1/imu=200', '/camera/image=30',
+        for rate in ('/odin1/cloud_raw=10', '/odin1/imu=400', '/camera/image=30',
                      '/robot/odometry=50', '/joint_states=100'):
             self.assertIn(rate, tail)
 

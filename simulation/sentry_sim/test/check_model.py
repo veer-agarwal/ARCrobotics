@@ -16,7 +16,7 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
   * Gazebo systems in the URDF: 8 velocity JointControllers on swerve/<m>/steer_vel and
     swerve/<m>/wheel, 1 force-mode JointPositionController on pitch_joint (gimbal/pitch_cmd),
     JointStatePublisher, OdometryPublisher
-  * Odin1 sensors: gpu_lidar 240x180 @ 15 Hz, range 0.2..30 m, frame `lidar`, topic consistent
+  * Odin1 sensors: gpu_lidar 240x180 @ 10 Hz, range 0.2..30 m, frame `lidar`, topic consistent
     with config/gazebo_bridge.yaml; imu topic consistent with gazebo_bridge.yaml
   * every plugin / sensor topic in the URDF is bridged in the right direction, /cmd_vel is NOT bridged
   * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart
@@ -569,20 +569,21 @@ def check_sensors(model, label, bridge, with_camera):
         except (TypeError, ValueError) as e:
             bad.append(f'lidar spec unreadable: {e}')
             continue
-        if abs(ur - 15) > 1e-9:
-            bad.append(f'update_rate {ur} expected 15')
+        if abs(ur - 10) > 1e-9:
+            bad.append(f'update_rate {ur} expected 10 (Odin1 default frame rate)')
         if (hs, vs) != (240, 180):
             bad.append(f'samples {hs}x{vs} expected 240x180')
         if abs(rmin - 0.2) > 1e-9 or abs(rmax - 30.0) > 1e-9:
             bad.append(f'range {rmin}..{rmax} expected 0.2..30')
         topic = norm_topic(s.findtext('topic'))
-        entry = bridge_by_ros.get('/odin1/cloud_raw')
+        # The bridge feeds odin1_cloud_relay.py, which publishes /odin1/cloud_raw.
+        entry = bridge_by_ros.get('/arc/sim/odin1/cloud_gz')
         if entry is None:
-            bad.append('gazebo_bridge.yaml has no entry for ROS /odin1/cloud_raw')
+            bad.append('gazebo_bridge.yaml has no entry for ROS /arc/sim/odin1/cloud_gz')
         elif norm_topic(entry.get('gz_topic_name')) != topic + '/points':
             bad.append(f'sensor topic {topic} + /points != bridge gz topic {entry.get("gz_topic_name")}')
         elif entry.get('direction') != 'GZ_TO_ROS':
-            bad.append(f'/odin1/cloud_raw direction {entry.get("direction")}')
+            bad.append(f'/arc/sim/odin1/cloud_gz direction {entry.get("direction")}')
         vlog(f'lidar: topic {topic}, {hs}x{vs} @ {ur} Hz, range {rmin}..{rmax}')
     check(f'{label}: Odin1 gpu_lidar spec + topic consistent with gazebo_bridge.yaml', not bad, '; '.join(bad))
 
@@ -681,7 +682,7 @@ def check_bridge_static(bridge):
         '/tf': ('GZ_TO_ROS', 'tf2_msgs/msg/TFMessage', 'gz.msgs.Pose_V'),
         '/joint_states': ('GZ_TO_ROS', 'sensor_msgs/msg/JointState', 'gz.msgs.Model'),
         '/gimbal/pitch_cmd': ('ROS_TO_GZ', 'std_msgs/msg/Float64', 'gz.msgs.Double'),
-        '/odin1/cloud_raw': ('GZ_TO_ROS', 'sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked'),
+        '/arc/sim/odin1/cloud_gz': ('GZ_TO_ROS', 'sensor_msgs/msg/PointCloud2', 'gz.msgs.PointCloudPacked'),
         '/odin1/imu': ('GZ_TO_ROS', 'sensor_msgs/msg/Imu', 'gz.msgs.IMU'),
     }
     for m in MODULES:
