@@ -145,17 +145,55 @@ cancels and replaces the Nav2 goal through the action lane, so it is safe but
 can repeat goals. Simulated HP changes only when an operator sets it.
 
 The rules are loaded from the `rules_file` parameter, by default the installed
-`sentry_rules.xml`. A custom match tree without `EvaluateRules` ignores it.
+`sentry_rules.xml`. A non-empty `rules_xml` launch parameter replaces that file.
+A custom match tree without `EvaluateRules` ignores both.
 [The earlier single-file tree](../simulation/sentry_sim/test/fixtures/sentry_match_before_rules.xml)
 is kept as a test fixture. `test_strategy` checks that the default rules
 send the same goals and missions as that tree, for every HP value, boundary
 heat values, both teams, and a long sequence of random inputs and faults.
 
+### Replace the rules while the simulation runs
+
+Match Autonomy starts `sentry_tree` with `allow_live_reload:=true`. This
+parameter is read-only at runtime, so a running caller cannot enable reload.
+Set the `rules_xml` parameter to a complete rules document to replace the live
+rules. From a second terminal in the simulation container:
+
+```sh
+ros2 param set /sentry_behavior rules_xml "$(python3 -c 'import json, sys; print(json.dumps(open(sys.argv[1]).read()))' my_rules.xml)"
+```
+
+`ros2 param set` parses its value as YAML, and an XML comment that contains
+`: ` fails that parse before the request is sent. The JSON string above is
+valid YAML for any file. A service client, such as the dashboard, sends the
+text unchanged.
+
+- The node loads and checks the whole document first. If the document is
+  invalid, the set is rejected with the loader's reason, and the old rules
+  keep running.
+- A document identical to the live one is a no-op: the set succeeds, and the
+  revision stays the same.
+- A different document takes effect on the next tick (0.1 s at 10 Hz). The
+  match tree is not restarted. The Nav2 goal changes only if the new rules
+  choose a different action. Then the `RuleAction` branch change cancels the
+  old goal, and the action lane waits for its final result before it sends
+  the new goal, as for an HP change. If the action stays the same, the
+  current goal, the patrol position and the once-only spins continue.
+- Set `rules_base_revision` in the same atomic call to reject the change if
+  another replacement came first: the reason is `rules changed: the live
+  revision is N`. The dashboard uses this check.
+- Live rules are not saved. A restart loads `rules_file` again.
+
+`/behavior/state` reports `rules_source` (`file` or `live`) and
+`rules_revision`. The revision is 0 at startup and increments with each
+applied change. A replacement does not clear the action-fault latch, and it
+does not bypass the referee, clock and match guards.
+
 ## Extend it
 
-Changing thresholds, editing rule boxes, adding waypoints or composing new
-subtrees from registered nodes requires only editing XML and restarting the
-simulation. C++ does not need rebuilding for those edits. The files use
+Editing rule boxes needs no restart (see above). Changing guards, adding
+waypoints or composing new subtrees from registered nodes requires only
+editing XML and restarting the simulation. C++ does not need rebuilding for those edits. The files use
 BehaviorTree.CPP v3 XML. `sentry_match.xml` has the `SentryMatch`, `RuleAction`,
 `HealthyMatch`, `Patrol` and `Retreat` subtrees; `sentry_rules.xml` has `Rules`.
 To add an action, add an `ActionIs` branch to `RuleAction`; rules can then
@@ -236,7 +274,13 @@ built from source, and the interface packages from the pinned Controls and CV
 commits. The three suites passed. They now add the rules parity checks,
 comparison boundaries, AND and first-match order, the hold action, 24 rejected
 rules files, and a ROS test that reads the retained ammo topic and holds
-position. Run `bash scripts/build_xml_strategy.sh` in the lab image before you
+position. Live replacement (2026-11-09) adds C++ checks: the same action
+keeps the goal and patrol position, a changed action cancels before the new
+goal starts, there are no-op and rejected documents and stale revisions, and
+replacement during standby and a fault latch. ROS tests use the real
+parameter service. They check that a delayed cancellation still blocks the
+replacement goal, that a late acceptance after a reload is canceled, that
+`allow_live_reload` is read-only, and that a disabled node refuses reloads. Run `bash scripts/build_xml_strategy.sh` in the lab image before you
 report these as passing there. The rule boxes have not been run in Gazebo.
 
 On 2026-11-05, before HP normalization, the operator reported successful Gazebo

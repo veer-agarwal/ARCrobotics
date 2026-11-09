@@ -68,8 +68,8 @@ Canonical strategy: `simulation/sentry_sim/behavior_trees/sentry_match.xml`
 (guards, actions, poses) and `sentry_rules.xml` (rule boxes that choose the
 action). Rule-editor work (branch `behavior-rule-editor`, 2026-11-08) is in
 steps: 1) rule boxes and parity tests, 2) live reload of `sentry_rules.xml`
-in `sentry_tree`, 3) a dashboard Behavior panel. Step 1 is done; see
-`docs/XML_STRATEGY.md` "Rule boxes".
+in `sentry_tree`, 3) a dashboard Behavior panel. Steps 1 and 2 are done; see
+`docs/XML_STRATEGY.md` "Rule boxes". Draft MR: isaac-sim !4.
 
 - `simulation/sentry_sim/include/sentry_sim/strategy.hpp`: ROS-independent
   BehaviorTree.CPP v3 nodes, context, conditions and action interfaces.
@@ -108,6 +108,9 @@ Important implementation constraints:
 - The operator-goal relay is omitted in Match Autonomy. The bridge rejects
   manual navigation goals and the dashboard hides those controls in that mode.
 - New XML arrangements/parameters need a simulation restart, not recompilation.
+  Exception: the rules tree can be replaced live through the `rules_xml`
+  parameter when `allow_live_reload` is true (Match Autonomy). A replacement
+  never restarts the match tree; only a changed action replaces the goal.
   New C++ primitives or executor changes need a workspace rebuild.
 - `behavior_tree:=/arc/path/to/custom.xml` is supported by direct ROS launch,
   including the combined launch.
