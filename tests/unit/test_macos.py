@@ -147,7 +147,9 @@ class RosCliTimeouts(unittest.TestCase):
         for kind, present in (('linux', False), ('macos', True)):
             with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
                 shell = dict(gazebo.services(s, 'run')['late'])['production MCU adapter']
-            self.assertEqual('safety_cloud_timeout_s:=2.0' in shell, present, kind)
+            for setting in ('safety_cloud_timeout_s:=2.0', 'echo_timeout_s:=1.0',
+                            'command_timeout_s:=0.5'):
+                self.assertEqual(setting in shell, present, (kind, setting))
 
     def test_floor_only_raises(self):
         with patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'}):
