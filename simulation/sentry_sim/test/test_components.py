@@ -93,6 +93,28 @@ def test_ros_clock_rate_defaults_to_every_tick_outside_practice():
             ros_clock_rate(bad)
 
 
+def test_match_autonomy_bounds_clock_without_disabling_validation_sensors():
+    assert ros_clock_rate('', match_autonomy=True) == 100.0
+    assert ros_clock_rate('0', match_autonomy=True) == 0.0
+    assert ros_clock_rate('200', match_autonomy=True) == 200.0
+
+
+def test_simulated_referee_heartbeat_matches_wall_time_freshness(monkeypatch):
+    from types import ModuleType
+    from sentry_sim.autonomy import referee_actions
+    actions = ModuleType('launch_ros.actions')
+    actions.Node = lambda **kwargs: kwargs
+    monkeypatch.setitem(sys.modules, 'launch_ros.actions', actions)
+    node, = referee_actions('/test-controls')
+    params = node['parameters'][-1]
+    assert node['executable'] == 'fake_referee'
+    assert params['use_sim_time'] is False
+    # The state publisher's heartbeat period must remain comfortably below
+    # the consumer's 1.5 s wall-clock expiry, regardless of simulation RTF.
+    assert 1.0 / params['publish_rate_hz'] <= 0.5
+    assert params['current_hp'] == 100
+
+
 def test_a_clock_limit_moves_only_the_clock_entry():
     with open(BRIDGE_CONFIG, encoding='utf-8') as f:
         entries = yaml.safe_load(f)

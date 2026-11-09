@@ -3,6 +3,22 @@ project(sentry_sim)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+find_package(ament_index_cpp REQUIRED)
+find_package(behaviortree_cpp_v3 REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(nav2_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(cv_auto_aim_interfaces REQUIRED)
+find_package(rm_decision_interfaces REQUIRED)
+add_executable(sentry_tree src/sentry_tree.cpp)
+target_compile_features(sentry_tree PRIVATE cxx_std_17)
+target_compile_options(sentry_tree PRIVATE -Wall -Wextra -Wpedantic)
+target_include_directories(sentry_tree PRIVATE include)
+ament_target_dependencies(sentry_tree ament_index_cpp behaviortree_cpp_v3 rclcpp
+  rclcpp_action nav2_msgs geometry_msgs std_msgs cv_auto_aim_interfaces rm_decision_interfaces)
+install(TARGETS sentry_tree DESTINATION lib/${PROJECT_NAME})
 option(ARC_BUILD_SHOOTER "Build the optional RMOSS practice shooter" OFF)
 if(ARC_BUILD_SHOOTER)
   find_package(gz-sim8 REQUIRED)
@@ -21,12 +37,11 @@ ament_python_install_package(${PROJECT_NAME})
 
 # meshes/ holds the procedural wheel meshes (meshes/wheels) and the Onshape CAD export (meshes/cad,
 # filled by scripts/import_cad_meshes.py; meshes/cad/.gitkeep keeps the dir so this install works before an import)
-install(DIRECTORY launch worlds models urdf config rviz test meshes
+install(DIRECTORY launch worlds models urdf config rviz test meshes behavior_trees
   DESTINATION share/${PROJECT_NAME})
 
 install(PROGRAMS
   scripts/odin_output_emulator.py
-  scripts/sentry_behavior.py
   scripts/swerve_controller.py
   scripts/wheel_odometry.py
   scripts/wasd_teleop.py
@@ -45,6 +60,15 @@ install(PROGRAMS
 # Model checks run without a ROS graph; ./arc test runs the package test suite.
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  add_executable(test_strategy test/test_strategy.cpp)
+  target_compile_features(test_strategy PRIVATE cxx_std_17)
+  target_include_directories(test_strategy PRIVATE include)
+  ament_target_dependencies(test_strategy behaviortree_cpp_v3)
+  add_test(NAME test_strategy COMMAND test_strategy
+    ${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees/sentry_match.xml)
+  ament_add_pytest_test(test_strategy_config test/test_strategy_config.py TIMEOUT 60)
+  ament_add_pytest_test(test_strategy_ros test/test_strategy_ros.py TIMEOUT 90
+    ENV SENTRY_TREE_BIN=$<TARGET_FILE:sentry_tree>)
   ament_add_pytest_test(test_odin1_mount test/test_odin1_mount.py TIMEOUT 120)
   ament_add_pytest_test(test_drive_teleop test/test_drive_teleop.py TIMEOUT 60)
   # standalone / enable_* resolution and the sensor toggles, from the rules and the xacro (no Gazebo).

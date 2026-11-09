@@ -190,7 +190,7 @@ interfaces:
     group: Referee
     interface: /game_status, /robot_status, /all_robot_hp
     real: fixed-value fake referee (the real referee transport is not built, ADR 0021)
-    sim: dashboard placeholder state; the fake referee is not started
+    sim: Controls test-state publisher in referee-enabled scenarios; dashboard injects test inputs
     status: PARTIAL
     evidence: controls_odin1_nav ultraviolet_referee_sim/fake_referee.py
   - id: mission
@@ -198,9 +198,12 @@ interfaces:
     group: Referee
     interface: /mission/state
     real: production mission_manager
-    sim: not run
-    status: MISSING
-    evidence: ultraviolet_mission_manager
+    sim: ArcSim XML strategy executor in Match Autonomy; not the production Python mission manager
+    status: PARTIAL
+    evidence: simulation/sentry_sim/behavior_trees/sentry_match.xml
+    differences:
+      - XML policy starts with the pinned reference thresholds; growing strategy is simulation-owned.
+      - Production Python policy remains unchanged and is used in Navigation validation only.
   - id: nav2
     name: Nav2
     group: Nav2

@@ -1,0 +1,188 @@
+# ArcSim agent context
+
+Updated 2026-11-05. Read this file, `README.md`, and `CURRENT_STATUS.md` before
+continuing work. This is a handoff for the current lab-PC performance and XML
+autonomy changes, not a blanket acceptance report.
+
+## Scope and user preferences
+
+- This repository operates **simulated robots only**. Do not connect to a
+  physical robot or describe simulation interfaces as physical hardware tests.
+- Explain findings and material architecture changes before editing. The user
+  previously requested an audit first; later explicitly authorized the GPU,
+  timing, XML migration, HP-scale changes, and committing/pushing this work.
+- Work on `sentry-behavior-integration`; the remote is the existing GitLab
+  `origin`. Do not force-push or change the remote to work around authentication.
+- Production checkouts under `deps/` are separate repositories with their own
+  `AGENTS.md`. They were not modified in this work. Keep production Controls/CV
+  implementations in their owning repositories.
+- Do not treat everything as XML: match strategy is XML; ROS configuration,
+  models, launch composition, and action implementations retain suitable formats.
+
+## Runtime and performance
+
+Despite the directory name `isaac-sim`, this is ROS 2 Humble + Gazebo Harmonic
+in Docker, not NVIDIA Isaac Sim. The host runs `./arc` and the browser dashboard.
+
+The lab host has an i9-11900K (8 cores/16 threads), RTX 4090, and about 30 GiB RAM.
+The severe camera slowdown was confirmed to be CPU software rendering:
+`GL_RENDERER = llvmpipe`, no NVIDIA/DRI devices in the container, and no GPU
+overlay. The operator subsequently installed/configured NVIDIA Container
+Toolkit using `bash scripts/setup_lab_gpu.sh`. A later capture confirmed
+`GL_RENDERER = NVIDIA GeForce RTX 4090/PCIe/SSE2` and `gpu-runtime.yaml`.
+
+Full-camera standby comparison, combined GPU/timing changes:
+
+| Metric | Before | After |
+|---|---:|---:|
+| Real-time factor | 0.1382 | 0.9962 |
+| Container CPU, 100% = one logical CPU | 455.68% | 360.02% |
+| Gazebo CPU, including rendering | 284.19% | 95.55% |
+| Host GPU utilization, single snapshot | 8% | 42% |
+
+The simulation ran about 7.2 times faster while container CPU fell 21%.
+CPU excludes host Docker Compose; GPU snapshots include desktop work and
+are not interval averages. Do not present this as a moving-match benchmark
+or isolate GPU savings from the clock changes without another experiment.
+
+Ignored evidence directories on this PC:
+
+- `runs/lab-diagnostic-yVX8hkmt`: full-camera software-rendering baseline.
+- `runs/lab-diagnostic-jJA99V7i`: full-camera NVIDIA rendering after setup.
+
+These artifacts are local and are not included in the repository push. The
+measurement method and numbers are in `docs/LAB_PERFORMANCE_AUDIT.md`.
+`docs/PERFORMANCE.md` is a different historical WSL2 host audit; do not mix
+its machine, workload, or measurements with this native Linux baseline.
+
+Match Autonomy defaults to bounded 100 Hz ROS clock delivery in both runtime
+profiles. Explicit `ARC_ROS_CLOCK_HZ=0` restores every-tick delivery. Physics
+remains 1 ms, camera 640×480 at 30 Hz, LiDAR 15 Hz. The referee test source
+publishes 5 Hz wall-time heartbeats because consumers expire received state
+using steady wall time. A sim-time heartbeat caused the old stale-state cycle
+at low RTF. Do not mask timing faults by casually increasing safety timeouts.
+
+## XML strategy implementation
+
+Canonical strategy: `simulation/sentry_sim/behavior_trees/sentry_match.xml`.
+
+- `simulation/sentry_sim/include/sentry_sim/strategy.hpp`: ROS-independent
+  BehaviorTree.CPP v3 nodes, context, conditions and action interfaces.
+- `simulation/sentry_sim/src/sentry_tree.cpp`: ROS executable `sentry_tree`,
+  node name `sentry_behavior`; action transport and dashboard telemetry.
+- `simulation/sentry_sim/sentry_sim/strategy_config.py`: overlays named
+  deployment goals into generated XML without copying strategic policy.
+- `simulation/sentry_sim/sentry_sim/autonomy.py`: launch composition.
+- `docs/XML_STRATEGY.md`: authoring, lifecycle, ownership and limitations.
+
+The old `scripts/sentry_behavior.py`, its YAML strategy, and its legacy tests
+were replaced. In Match Autonomy (`control_mode=full`), the XML executor
+replaces both the Python mission policy and the Python dispatcher. It publishes
+the existing retained `/mission/state` and `/behavior/state` topics. JSON
+telemetry adds `engine`, `tree`, and `active_nodes`. Navigation validation
+still runs the pinned production mission manager as a passive policy node.
+
+Tree priorities are fresh/unambiguous referee and clock state, running match,
+healthy action executor, then healthy patrol versus team-home retreat. Patrol
+includes once-per-waypoint spins and concurrent scanning. Nav2 keeps its own
+navigation behavior tree and owns planning/control/safety. Combined auto-aim
+keeps gimbal ownership; the XML executor does not publish aim commands there.
+
+Important implementation constraints:
+
+- XML uses standard BT.CPP v3 `WhileDoElse` guards. Tests exposed a preemption
+  issue with the initially considered ReactiveFallback implementation; preserve
+  the verified halt-old-branch-before-entering-new-branch behavior.
+- Navigate and Spin share one action lane. Cancellation must reach a terminal
+  result before a replacement is sent. Late goal acceptance must be canceled.
+  Cancellation timeout must never free the lane while an old goal may run.
+- Action failures latch until match standby/start. Existing stale/duplicate
+  source guards remain fail-closed.
+- The operator-goal relay is omitted in Match Autonomy. The bridge rejects
+  manual navigation goals and the dashboard hides those controls in that mode.
+- New XML arrangements/parameters need a simulation restart, not recompilation.
+  New C++ primitives or executor changes need a workspace rebuild.
+- `behavior_tree:=/arc/path/to/custom.xml` is supported by direct ROS launch,
+  including the combined launch.
+
+## Current HP scale and speed
+
+Simulation HP now uses whole numbers **0–100**, starting at **100**. XML
+`minimum_hp=63` preserves the previous 250/400 (62.5%) boundary on an integer
+scale: HP 0–62 retreats, HP 63–100 permits patrol if other conditions pass.
+Dashboard and server reject out-of-range HP. Heat remains capped by the XML
+threshold 350; ammo/heat input units are unchanged. This normalized HP scale
+is a simulation convention, not an official competition rule. Production
+source files and `rules/arc2026.yaml` were not changed to invent official rules.
+
+Navigation validation receives `minimum_hp=63` as a simulation parameter
+override. Verification scripts and tests use HP 25 for retreat and 100 for
+healthy state. Historical logs and the operator's original XML acceptance
+used the former 0–400 scale; do not confuse old HP 100 with current full HP.
+
+Autonomous translation is still limited to **0.20 m/s** by Nav2 and the
+simulated MCU adapter. The chassis model supports 3.0 m/s, but no coordinated
+higher-speed navigation profile has been implemented or accepted.
+
+## Build, test and operate
+
+Run from the repository root:
+
+```sh
+# With the simulation stopped: installs the executor and runs focused tests.
+bash scripts/build_xml_strategy.sh
+
+# Start the operator dashboard; choose Match Autonomy.
+./arc
+
+# In a SECOND terminal while a simulation runs:
+sudo -v
+bash scripts/diagnose_lab.sh
+
+# Host regression suite; uses stand-ins, not the live simulator.
+python3 -m unittest discover -s tests/unit -t .
+git diff --check
+```
+
+The launcher owns its terminal while running: shell commands typed into it
+are interpreted by the simulation controller. Use a second terminal for
+diagnostics. Sudo credentials are terminal-specific. `sudo -v` in the user's
+VS Code terminal does not grant the agent's shell sudo access. Do not request
+passwords/tokens in chat or weaken Docker socket/group permissions.
+
+The three focused container test suites passed after the XML migration:
+`test_strategy` (12 policy/action scenarios), `test_strategy_config` (deployment
+overlays), and `test_strategy_ros` (real ROS action servers in an isolated DDS
+domain, no Gazebo movement). Final pre-commit validation passed all 272 host
+tests and 15 focused component/config tests, plus Python compilation, shell
+syntax and whitespace checks. HP normalization subsequently passed the
+updated pure XML scenarios, component/config checks and HP/dashboard tests.
+Do not claim the post-normalization ROS/Gazebo interaction was independently
+retested unless new evidence exists.
+
+Test-harness details worth preserving:
+
+- Use ament `ENV SENTRY_TREE_BIN=...`, not `APPEND_ENV`, for the executable path.
+  APPEND_ENV produced a leading colon and failed to execute the test node.
+- Both the fake referee process and child executor must use the same
+  `ROS_LOCALHOST_ONLY=1` discovery scope and isolated domain; restricting only
+  the child caused `WAITING_FOR_STATE` in the container tests.
+
+## Verified and still outstanding
+
+The operator reported successful Gazebo XML patrol, retreat, and resumption,
+and supplied the dashboard branch path showing `APPROACH_OBJECTIVE`,
+`patrol_0_spin` accepted by Nav2, and concurrent scanning. Record this as
+operator-reported interactive verification, not an agent-measured trajectory.
+
+Still outstanding:
+
+- Live match-end stop, overheat retreat, and acceptance after HP normalization.
+- Quantitative motion/goal-clearance tests under moving-match load.
+- Investigate high host Compose CPU and obstacle-filter queued-cloud replacement
+  if they remain significant; neither was fixed by speculation in this change.
+- Complete competition strategy: enemy selection/memory, resupply, official
+  damage/ammo/heat/death rules and automatic firing authorization. The optional
+  shooter remains manually triggered. XML migration does not implement these.
+- No physical robot qualification, real image detector integration, or physical
+  Odin localization acceptance is implied.

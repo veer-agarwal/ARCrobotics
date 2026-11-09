@@ -32,7 +32,7 @@ done
 OUT=${OUT:-$HOME/sentry_battle_runs/check-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"
 source "$(dirname "${BASH_SOURCE[0]}")/battle_lib.sh"
-LOW_HP=100   # below minimum_hp 250 (ultraviolet_mission_manager/config/mission_manager.yaml)
+LOW_HP=25   # normalized simulation HP; below XML minimum_hp 63
 FAILED=()
 result() {  # result NAME PASS|FAIL DETAIL
     printf '%-4s  %-16s %s\n' "$2" "$1" "$3" | tee -a "$OUT/check.txt"

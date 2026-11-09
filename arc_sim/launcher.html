@@ -193,12 +193,13 @@
         <table class="game" id="match-robots"></table>
         <div class="set-row">
           <select id="set-robot" aria-label="Robot"></select>
-          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="number" id="set-value" size="5" min="0" max="65535" step="1" placeholder="value" aria-label="Manual value">
+          <select id="set-field" aria-label="Value"><option value="hp">HP (0–100)</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" max="100" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
         <div class="muted" id="behavior-state"></div>
+        <div class="muted" id="behavior-tree"></div>
       </section>
     </div>
   </div>
@@ -215,9 +216,9 @@
           <button id="controls-verify">Verify local autonomy and stop</button>
         </div>
         <small class="dev" id="controls-source-note"></small>
-        <select class="dev" id="scenario" aria-label="Scenario"></select>
+        <label>Scenario <select id="scenario" aria-label="Scenario"></select></label>
         <label>Robot control <select id="control-mode" aria-label="Robot control"></select></label>
-        <label class="dev">Autonomy runtime <select id="autonomy-profile">
+        <label>Autonomy runtime <select id="autonomy-profile">
           <option value="practice">Practice — lean runtime</option>
           <option value="validation">Validation — camera and full diagnostics</option>
         </select></label>
@@ -396,7 +397,7 @@ function kv(table, rows) {
 
 // ---- scenarios and keys ---------------------------------------------------
 const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
-const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml"]);
+const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "jetson_autonomy.yaml"]);
 
 async function loadScenarios() {
   scenarios = (await api("/api/scenarios")).scenarios;
@@ -469,8 +470,8 @@ function renderStatus() {
   }
   const selected = scenarios.find((x) => x.file === $("scenario").value);
   $("scenario").disabled = busy || status.active;
-  $("autonomy-profile").parentElement.hidden = selected?.file !== "jetson_autonomy.yaml";
-  $("autonomy-profile").disabled = busy || status.active || $("control-mode").value === "full";
+  $("autonomy-profile").parentElement.hidden = !["jetson_autonomy.yaml", "sentry_vs_opponent.yaml"].includes(selected?.file) || !["nav", "full"].includes($("control-mode").value);
+  $("autonomy-profile").disabled = busy || status.active;
   $("start").disabled = busy || status.active || !selected || !selected.runnable;
   $("control-mode").disabled = busy || status.active;
   $("stop").disabled = !(status.active || (busy && ["start", "reset"].includes(job.kind)));
@@ -864,7 +865,7 @@ function clock(seconds) {
 
 function renderPractice() {
   const a = live && live.available && live.autonomy;
-  const canNavigate = !!(a && a.enabled && status && status.active);
+  const canNavigate = !!(a && a.enabled && status && status.active && status.run?.control_mode !== "full");
   $("autonomy-controls").hidden = !canNavigate;
   $("nav-goal").disabled = !canNavigate || navigationPending;
   $("nav-click").disabled = !canNavigate;
@@ -872,6 +873,7 @@ function renderPractice() {
   $("map").style.cursor = canNavigate && $("nav-click").checked ? "crosshair" : "default";
   $("use-browser-keyboard").disabled = $("use-keyboard").disabled = $("use-gamepad").disabled = !!(a && a.enabled);
   if (a && a.enabled) $("practice-input").textContent = "Navigation active · manual driving off";
+  if (a && a.enabled && status?.run?.control_mode === "full") $("practice-input").textContent = "XML match tree owns navigation · manual goals off";
   if (a && a.enabled) $("nav-status").textContent = `Simulated position · ${a.map_cells ? "Map available" : "Waiting for map…"}`;
   const s = live && live.available && live.shooting;
   $("practice-fire").disabled = !(s && s.enabled && status && status.active);
@@ -898,6 +900,7 @@ function renderMatch() {
   $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
   for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
   if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
+  $("set-value").max = matchValueLimit($("set-field").value);
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
@@ -908,7 +911,7 @@ function renderMatch() {
   const table = $("match-robots");
   table.textContent = "";
   const head = document.createElement("tr");
-  for (const h of ["Robot", "Team", "HP", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  for (const h of ["Robot", "Team", "HP (0–100)", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
   table.append(head);
   const select = $("set-robot"), keep = select.value;
   select.textContent = "";
@@ -934,8 +937,9 @@ function renderMatch() {
   if (keep) select.value = keep;
   $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
   const b = m.behavior;
-  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}` : "";
+  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}${b.detail ? ` · ${b.detail}` : ""}` : active ? (referee ? "Waiting for behavior telemetry; select Match Autonomy for patrol and HP-driven retreat." : "Match values are display-only in this mode; select Match Autonomy for HP-driven behavior.") : "";
   $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
+  $("behavior-tree").textContent = b?.tree ? `XML: ${b.tree.split("/").pop()} · ${(b.active_nodes || []).join(" → ") || "waiting"}` : "";
 }
 
 async function pollMatch() {
@@ -1126,7 +1130,7 @@ setInterval(async () => {
 
 $("mode-developer").addEventListener("click", () => setMode("developer"));
 $("scenario").addEventListener("change", () => { storageSet("arcScenario", $("scenario").value); describe(); renderStatus(); loadKeys(); });
-$("control-mode").addEventListener("change", () => { storageSet("arcControlMode:" + $("scenario").value, $("control-mode").value); loadKeys(); });
+$("control-mode").addEventListener("change", () => { storageSet("arcControlMode:" + $("scenario").value, $("control-mode").value); renderStatus(); loadKeys(); });
 function chosenView() { return (document.querySelector('input[name="view"]:checked') || {}).value || "visual"; }
 for (const radio of document.querySelectorAll('input[name="view"]')) {
   radio.addEventListener("change", () => storageSet("arcView", chosenView()));
@@ -1135,7 +1139,7 @@ for (const radio of document.querySelectorAll('input[name="view"]')) {
 function sourceSelection() {
   return {scenario: $("scenario").value, view: chosenView(), source_mode: $("controls-mode").value,
     control_mode: $("control-mode").value,
-    autonomy_profile: $("control-mode").value === "full" ? "validation" : $("autonomy-profile").value,
+    autonomy_profile: $("autonomy-profile").value,
     controls_checkout: $("controls-path").value, demo: $("controls-demo").checked};
 }
 $("controls-mode").addEventListener("change", () => {
@@ -1165,10 +1169,13 @@ $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
+function matchValueLimit(field) { return field === "hp" ? 100 : field === "alive" ? 1 : 65535; }
+$("set-field").addEventListener("change", () => { $("set-value").max = matchValueLimit($("set-field").value); });
 $("set-apply").addEventListener("click", async () => {
   const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
-  if (!/^\d+$/.test(value) || Number(value) > 65535) {
-    actionError = "Enter a whole number from 0 to 65535.";
+  const maximum = matchValueLimit(field);
+  if (!/^\d+$/.test(value) || Number(value) > maximum) {
+    actionError = `Enter a whole number from 0 to ${maximum}.`;
     renderStatus();
     return;
   }

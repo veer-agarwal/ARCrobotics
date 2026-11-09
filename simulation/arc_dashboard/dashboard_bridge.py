@@ -40,7 +40,8 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 
 
 class Bridge(Node):
-    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False):
+    def __init__(self, state, camera_fps, shooter=False, autonomy=False, referee=False,
+                 match_autonomy=False):
         super().__init__('arc_dashboard_bridge',
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.state, self.lock = state, threading.Lock()
@@ -54,6 +55,7 @@ class Bridge(Node):
         self.referee_ammo = 0
         self.behavior = None
         self.autonomy = autonomy
+        self.match_autonomy = match_autonomy
         self.referee_enabled = referee
         self.state.autonomy['enabled'] = autonomy
         self.state.shooting['enabled'] = shooter
@@ -179,8 +181,9 @@ class Bridge(Node):
                 self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
             elif action == 'set' and body.get('field') in ('hp', 'heat'):
                 value = body.get('value')
-                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= 65535:
-                    raise ValueError('HP and heat must be whole numbers from 0 to 65535')
+                maximum = 100 if body['field'] == 'hp' else 65535
+                if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= maximum:
+                    raise ValueError(f'{body["field"].upper()} must be a whole number from 0 to {maximum}')
                 msg = copy.deepcopy(self.referee_messages['/robot_status'][0])
                 setattr(msg, 'current_hp' if body['field'] == 'hp' else 'shooter_heat', int(value))
                 self.referee_robot_pub.publish(msg)
@@ -264,6 +267,8 @@ class Bridge(Node):
         with self.lock:
             now = time.monotonic()
             if path == '/goal':
+                if self.match_autonomy:
+                    raise ValueError('The XML match tree owns navigation. Select Navigation mode for manual goals.')
                 from geometry_msgs.msg import PoseStamped
                 if not self.autonomy or now - self.clock_wall > 0.3:
                     raise ValueError('Autonomy is not running')
@@ -539,13 +544,15 @@ def main():
     parser.add_argument('--shooter', action='store_true')
     parser.add_argument('--autonomy', action='store_true')
     parser.add_argument('--referee', action='store_true')
+    parser.add_argument('--match-autonomy', action='store_true')
     parser.add_argument('--port', type=int, default=8767)
     parser.add_argument('--camera-fps', type=float, default=8.0)
     parser.add_argument('--eval-csv', default='',
                         help='write the truth-vs-estimate evaluation here at 10 Hz (simulation time)')
     args, _ = parser.parse_known_args()
     rclpy.init()
-    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee)
+    bridge = Bridge(State(), args.camera_fps, args.shooter, args.autonomy, args.referee,
+                    args.match_autonomy)
     if args.eval_csv and not args.autonomy:
         EvaluationLog(bridge, args.eval_csv)
     server = serve(bridge, args.port)

@@ -6,6 +6,10 @@ run in Docker; the host runs the launcher and browser dashboard.
 
 **Start with [QUICKSTART.md](QUICKSTART.md)** for installation, AGX setup and controls.
 
+For slow lab-PC runs, GPU setup, and HP-driven Match Autonomy debugging, see
+the [lab performance audit](docs/LAB_PERFORMANCE_AUDIT.md).
+For agent handoff, read [AGENT_CONTEXT.md](AGENT_CONTEXT.md).
+
 ```bash
 ./arc bootstrap      # fetch pinned dependencies and build
 ./arc                # open the existing dashboard
@@ -16,6 +20,9 @@ that launches ArcSim. No Docker-group membership or socket permission changes ar
 
 ## What you can do
 
+- Run **Match Autonomy** with an [XML behavior tree](docs/XML_STRATEGY.md):
+  patrol, scan, retreat on low HP/overheat, and stop on invalid state. Edit
+  strategy priorities and parameters in XML; Nav2 executes the navigation.
 - Drive in **Sentry vs opponent** with Browser WASD, terminal controls or a browser
   gamepad; track the opponent through the production aim stack and serial bridge.
 - Watch the tactical map, robot POV and Gazebo view; record runs and reset poses.

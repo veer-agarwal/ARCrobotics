@@ -459,7 +459,7 @@ def launch_setup(context, *args, **kwargs):
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
         'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'ros_clock_hz', 'profile_mapping_only',
-        'behavior', 'behavior_aim', 'referee_sim')}
+        'behavior', 'behavior_aim', 'referee_sim', 'behavior_tree')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -708,7 +708,8 @@ def launch_setup(context, *args, **kwargs):
                                         mapping_only=_as_bool(lc['profile_mapping_only']),
                                         behavior=_as_bool(lc['behavior']),
                                         behavior_aim=_as_bool(lc['behavior_aim']),
-                                        referee=_as_bool(lc['referee_sim'])))
+                                        referee=_as_bool(lc['referee_sim']),
+                                        behavior_tree=lc['behavior_tree']))
     elif _as_bool(lc['referee_sim']):
         from sentry_sim.autonomy import referee_actions
         actions.extend(referee_actions())
@@ -716,7 +717,8 @@ def launch_setup(context, *args, **kwargs):
     # and sensor rates are unchanged. With a limit, ROS nodes on sim time see time in steps of
     # 1/rate s, so their faster sim-time timers and now() stamps follow that step.
     clock_hz = components.ros_clock_rate(
-        lc['ros_clock_hz'], practice=autonomy and lc['autonomy_profile'] == 'practice')
+        lc['ros_clock_hz'], practice=autonomy and lc['autonomy_profile'] == 'practice',
+        match_autonomy=autonomy and _as_bool(lc['behavior']))
     if clock_hz and flags['bridge_clock']:
         bridge_config = _bridge_config_with_clock_topic(bridge_config)
         actions.append(Node(package='topic_tools', executable='throttle',
@@ -854,11 +856,13 @@ def generate_launch_description():
                               description='practice: bounded clock and lean Nav2; validation: full configuration'),
         DeclareLaunchArgument('ros_clock_hz', default_value='',
                               description='ROS /clock rate in Hz (0: every Gazebo clock tick; empty: '
-                                          'practice 100, otherwise every tick). Physics unchanged.'),
+                                          'practice or Match Autonomy 100, otherwise every tick). Physics unchanged.'),
         DeclareLaunchArgument('profile_mapping_only', default_value='false',
                               description='Benchmark isolation only: omit navigation and mission nodes'),
         DeclareLaunchArgument('behavior', default_value='false',
                               description='run referee-driven production-review Sentry behavior'),
+        DeclareLaunchArgument('behavior_tree', default_value='',
+                              description='XML match strategy path; empty uses sentry_match.xml'),
         DeclareLaunchArgument('behavior_aim', default_value='true',
                               description='let behavior own its gimbal sweep; false when auto-aim owns Type C'),
         DeclareLaunchArgument('referee_sim', default_value='false',

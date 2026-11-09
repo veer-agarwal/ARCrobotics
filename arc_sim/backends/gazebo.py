@@ -672,7 +672,8 @@ BRIDGE_PORT = int(os.environ.get('ARC_BRIDGE_PORT', '8767'))
 BRIDGE_PATTERN = '[d]ashboard_bridge[.]py'
 
 
-def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False, referee=False):
+def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False, referee=False,
+                       match_autonomy=False):
     """Start the dashboard bridge in the running container and wait until it
     answers. The script names the program through a variable so its own text
     never matches BRIDGE_PATTERN."""
@@ -686,6 +687,7 @@ def bridge_start_shell(run_name, port=None, shooter=False, autonomy=False, refer
             f'--eval-csv {shlex.quote(f"{RUNS_MOUNT}/{run_name}/eval.csv")} '
             + ('--shooter ' if shooter else '') + ('--autonomy ' if autonomy else '')
             + ('--referee ' if referee else '') +
+            ('--match-autonomy ' if match_autonomy else '') +
             f'>{log} 2>&1 </dev/null & '
             f'for i in $(seq 60); do {probe} 2>/dev/null && {{ echo started; exit 0; }}; sleep 0.25; done; '
             f'echo "the dashboard bridge did not answer:"; tail -n 5 {log}; exit 1')

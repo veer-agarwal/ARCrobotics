@@ -310,8 +310,7 @@ class Launcher:
                           if selected else None)
         if selected_robot and selected_robot['stack']['nav']:
             argv += ['--autonomy-profile',
-                     'validation' if verify or control_mode == 'full'
-                     or file == 'sentry_vs_opponent.yaml' else autonomy_profile]
+                     'validation' if verify else autonomy_profile]
         if source_mode == 'local':
             if not isinstance(controls_checkout, str) or not os.path.isabs(os.path.expanduser(controls_checkout)):
                 raise ActionError('Choose an absolute Controls checkout path')
@@ -561,6 +560,7 @@ class Launcher:
             # One production RobotStatus represents our Sentry, never its opponent.
             data['robots'] = [r for r in data['robots'] if r['type'] == 'sentry'][:1]
             for entry in data['robots']:
+                entry['max_hp'] = match.HP_MAX
                 entry['team'] = ('blue' if robot['team_color'] else 'red') if robot else 'unknown'
                 for field, key in (('hp', 'current_hp'), ('heat', 'shooter_heat')):
                     entry[field] = {'value': robot.get(key), 'source': 'ROS test input'}
