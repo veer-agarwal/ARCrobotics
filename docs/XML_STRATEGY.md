@@ -182,7 +182,9 @@ text unchanged.
 - Set `rules_base_revision` in the same atomic call to reject the change if
   another replacement came first: the reason is `rules changed: the live
   revision is N`. The dashboard uses this check.
-- Live rules are not saved. A restart loads `rules_file` again.
+- Live rules are not saved by the node. A restart loads `rules_file` again. The
+  dashboard keeps each version it applied under `runs/<id>/rules/`, and its
+  **Save as default** writes `sentry_rules.xml` ([Dashboard](DASHBOARD.md#editing-the-rule-boxes)).
 
 `/behavior/state` reports `rules_source` (`file` or `live`) and
 `rules_revision`. The revision is 0 at startup and increments with each
@@ -282,6 +284,13 @@ parameter service. They check that a delayed cancellation still blocks the
 replacement goal, that a late acceptance after a reload is canceled, that
 `allow_live_reload` is read-only, and that a disabled node refuses reloads. Run `bash scripts/build_xml_strategy.sh` in the lab image before you
 report these as passing there. The rule boxes have not been run in Gazebo.
+
+`arc_sim/behavior_rules.py` is the dashboard's Python validator. The documents in
+`simulation/sentry_sim/test/rules_corpus.py` are checked against it on the host and
+against a real `sentry_tree` in `test_strategy_ros.py`, so the two cannot drift
+unnoticed. The editor is deliberately stricter on a few documents the loader
+accepts (`EDITOR_STRICTER` in that file): a leaf node with children, which the loader
+ignores and a box cannot show, and XML the loader's parser tolerates.
 
 On 2026-11-05, before HP normalization, the operator reported successful Gazebo
 patrol, HP-100 retreat, and HP-400 patrol resumption on the former 0–400 scale,
