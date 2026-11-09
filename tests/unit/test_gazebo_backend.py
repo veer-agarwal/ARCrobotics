@@ -2,6 +2,7 @@
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -14,6 +15,8 @@ SOLO = os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml')
 VS = os.path.join(paths.SCENARIOS_DIR, 'sentry_vs_opponent.yaml')
 VS_HEADLESS = os.path.join(paths.SCENARIOS_DIR, 'check_opponent_spin.yaml')
 DOCK = ['docker']
+# Some tests run the container's shell snippets on the host: GNU timeout, wc, etc.
+GNU_USERLAND = sys.platform.startswith('linux')
 
 
 def _variant(base=SOLO, robot=0, **changes):
@@ -358,12 +361,14 @@ class ResetsAndRecording(unittest.TestCase):
                     calls_text = handle.read()
             return result, calls_text
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_target_uses_the_drivers_own_service(self):
         result, calls = self._run(gazebo.reset_target_shell(scenario.load(VS)))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('ros2 service call /aim_target_driver/reset_target std_srvs/srv/Trigger', calls)
         self.assertIsNone(gazebo.reset_target_shell(scenario.load(SOLO)))
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_robots_stops_then_teleports_never_resets_the_world(self):
         script = gazebo.reset_robots_shell(scenario.load(VS))
         self.assertNotIn('/control', script)          # no world reset: it rewinds simulation time
@@ -377,6 +382,7 @@ class ResetsAndRecording(unittest.TestCase):
         self.assertTrue(lines[2].startswith('ros2 topic pub'))
         self.assertIn('reset_target', lines[3])
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_robots_reports_a_refused_teleport(self):
         result, calls = self._run(gazebo.reset_robots_shell(scenario.load(VS)), gz_ok=False)
         self.assertNotEqual(result.returncode, 0)
@@ -453,6 +459,7 @@ class DashboardBridge(unittest.TestCase):
 
 
 class Gates(unittest.TestCase):
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_nav2_gate_recovers_from_lost_response_and_rejects_inactive(self):
         s = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
         s['autonomy_profile'] = 'practice'

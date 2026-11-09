@@ -218,12 +218,15 @@ class Job:
         if self.process.poll() is None:
             try:
                 os.killpg(self.process.pid, signal.SIGINT)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):   # EPERM: macOS, group already exited
                 pass
             try:
                 self.process.wait(timeout=wait)
             except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
         self.thread.join(timeout=5)
 
     def summary(self):

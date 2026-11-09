@@ -259,15 +259,21 @@ def _stop(backend, run_dir, process=None, dry_run=False):
     if process is not None and process.poll() is None:
         pgid = os.getpgid(process.pid)
     if pgid:
+        # macOS answers EPERM, not ESRCH, for a group whose members have all
+        # exited but are not reaped yet, so both mean "nothing left to stop".
+        # Reap our own child while waiting, so it does not linger as a zombie.
+        gone = (ProcessLookupError, PermissionError)
         for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 0)):
             try:
                 os.killpg(pgid, sig)
-            except ProcessLookupError:
+            except gone:
                 break
             for _ in range(wait * 10):
+                if process is not None:
+                    process.poll()
                 try:
                     os.killpg(pgid, 0)
-                except ProcessLookupError:
+                except gone:
                     break
                 time.sleep(0.1)
     if state.get('display_granted'):

@@ -8,6 +8,7 @@ launch behaviour of its own.
 import http.client
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -286,6 +287,7 @@ class Launcher(StandIns):
         self.assertNotIn('I/K', solo)
         self.assertEqual(self.call('GET', '/api/keys?scenario=../arc.repos')[0], 409)
 
+    @unittest.skipUnless(os.path.isdir('/tmp/.X11-unix'), 'no X11 socket directory here (Linux desktop only)')
     def test_open_gazebo_and_rviz_on_a_visual_run(self):
         self.launch(env={'DISPLAY': ':99'})
         self.assertEqual(self.call('POST', '/api/view', {'which': 'gazebo'})[0], 409)   # nothing runs
@@ -335,6 +337,27 @@ class Launcher(StandIns):
         self.assertIn('Headless / Testing', body['error'])
         self.assertEqual(self.call('POST', '/api/start', {'scenario': 'x.yaml', 'view': 'gui'})[0], 409)
 
+    def test_macos_visual_run_opens_windows_through_xquartz(self):
+        self.launch(env={'ARC_HOST_KIND': 'macos',
+                         'DISPLAY': '/private/tmp/com.apple.launchd.X1/org.xquartz:0'})
+        self.call('POST', '/api/start', {'scenario': 'sentry_vs_opponent.yaml'})
+        s = self.wait_job('start')
+        self.assertEqual(s['job']['rc'], 0, self.log())
+        with open(os.path.join(self.state, 'docker.log')) as handle:
+            log = handle.read()
+        self.assertIn('DISPLAY=host.docker.internal:0', log)               # XQuartz over TCP
+        self.assertNotIn('X11-unix', log)                                   # no socket to share
+        self.assertIn('gpu-macos.yaml', log)
+        self.assertTrue(s['views']['available'], s['views'])
+        self.assertEqual(self.call('POST', '/api/view', {'which': 'rviz'})[0], 200)
+        with open(os.path.join(self.state, 'xhost')) as handle:
+            self.assertIn('+localhost', handle.read())
+        self.call('POST', '/api/stop', {})
+        self.wait_job('stop')
+        with open(os.path.join(self.state, 'xhost')) as handle:
+            self.assertIn('-localhost', handle.read())
+
+    @unittest.skipUnless(os.path.isdir('/tmp/.X11-unix'), 'no X11 socket directory here (Linux desktop only)')
     def test_any_scenario_can_open_windows_in_visual_mode(self):
         self.launch(env={'DISPLAY': ':99'})
         for name in ('sentry_solo.yaml', 'occluded_target.yaml'):
@@ -496,7 +519,9 @@ class Launcher(StandIns):
         while not os.path.exists(os.path.join(self.state, 'opened')) and time.time() < deadline:
             time.sleep(0.1)
         with open(os.path.join(self.state, 'opened')) as handle:
-            self.assertEqual(handle.read().strip(), s['run']['dir'])
+            # realpath: on macOS the temporary directory /var/... is /private/var/...
+            self.assertEqual(os.path.realpath(handle.read().strip()),
+                             os.path.realpath(s['run']['dir']))
         cli = self.arc('runs', 'show', 'last')
         self.assertIn('solutions 30', cli.stdout)
 
@@ -721,7 +746,7 @@ class TelemetryHotPath(unittest.TestCase):
         def after(job):
             entered.set()
             release.wait(5)
-        job = Job('test', ['/bin/true'], lambda line: None, after)
+        job = Job('test', [shutil.which('true')], lambda line: None, after)
         try:
             self.assertTrue(entered.wait(5))
             self.assertTrue(job.running())
