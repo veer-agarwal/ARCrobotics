@@ -84,8 +84,8 @@ result. See [Current status](../CURRENT_STATUS.md) and saved live reports.
 | Chassis echo / health | Controls | MISSING | **MATCHED** | none on the ROS side |
 | Operator controller | Controls | PARTIAL | PARTIAL | The real DT7 remote bypasses ROS |
 | Joint states | Controls | SIM_ONLY | SIM_ONLY | |
-| Odin1 LiDAR | LiDAR | PARTIAL | PARTIAL | 15 Hz vs 4–10 Hz; driver field layout unrecorded |
-| IMU | IMU | PARTIAL | PARTIAL | 200 Hz vs 400 Hz; noise not fitted |
+| Odin1 LiDAR | LiDAR | PARTIAL | PARTIAL | 10 Hz vs 4–10 Hz; driver field order and types, but confidence 1000 and offset_time 0 on every point; vendor-default extrinsic |
+| IMU | IMU | PARTIAL | PARTIAL | 400 Hz both; ICM-42605 datasheet noise, not fitted |
 | Odin1 odometry | Localization | MISSING | MISSING | SLAM runs on the device |
 | Robot odometry | Localization | WRONG | WRONG | Truth, 3-D, odom = arena origin |
 | map → odom | Localization | MISSING | MISSING | |
@@ -269,6 +269,36 @@ parents, and `map → odom` is ideal identity. This does not implement drift,
 scan matching, saved-map relocalization or physical Odin firmware equivalence.
 `stack.localization: production` remains unsupported.
 
+### Odin1 sensor model (firmware 0.13.1)
+
+`/odin1/cloud_raw` carries the Odin1 driver's point fields in the driver's
+order: x, y, z FLOAT32, intensity UINT8, confidence UINT16, offset_time
+FLOAT32. Gazebo's gpu_lidar cloud is bridged to the simulator-private
+`/arc/sim/odin1/cloud_gz` and `odin1_cloud_relay.py` repacks it
+(`sentry_sim/odin1_cloud.py`). The cloud runs at the Odin1's default 10 Hz and
+`/odin1/imu` at 400 Hz. `imu → lidar` is the firmware's nominal extrinsic, not
+the calibration of our unit.
+
+Fidelity limits:
+
+- gpu_lidar renders the whole frame at one instant. offset_time is 0 on every
+  point, so there is no motion distortion to correct and a deskew by
+  offset_time does nothing.
+- confidence is 1000 on every point. The driver's
+  `cloud_raw_confidence_threshold` (35) never drops a simulated point.
+- intensity is Gazebo's laser_retro (0 unless the world sets it), rounded and
+  clipped to 0..255. The real intensity scale is not documented here.
+- The byte offsets (simulation: packed, point_step 19) and whether the real
+  driver publishes an organized cloud are not recorded in these repositories.
+  The simulation keeps the organized 240 × 180 cloud with non-finite no-returns,
+  as before. Every consumer reads fields by name.
+- **No SLAM consumes this cloud in simulation.** The Odin1's on-device SLAM is
+  not simulated; Odin pose output comes from Gazebo truth
+  (`odin_output_emulator.py`, the `odin_odometry` row is MISSING). The driver
+  layout is for parity with the production cloud consumers
+  (`filter_obstacle_cloud.py`, `filter_mapping_cloud.py`, the MCU adapter's
+  safety cloud) and for a future SLAM-in-the-loop.
+
 Browser gamepad practice already uses the existing command path with a deadman
 and timeout. No ROS `joy` dependency is needed for that browser input. The planned
 DT7-equivalent preset remains separate because physical remote mapping is absent.
@@ -300,7 +330,7 @@ Fault scenarios. Each should reach READY, show the fault banner on the dashboard
 ./arc up scenarios/gimbal_delay.yaml --detach --headless && ./arc parity; ./arc down
 ```
 
-- **lidar_dropout:** the reported LiDAR rate drops to about 70 % of 15 Hz. The rate is reported, not checked, so the LiDAR row still passes.
+- **lidar_dropout:** the reported LiDAR rate drops to about 70 % of 10 Hz. The rate is reported, not checked, so the LiDAR row still passes.
 - **gimbal_delay:** the `tracking` check may FAIL. That is the expected, visible effect of the delay.
 
 Dashboard: run `./arc`, switch to developer mode, start `hardware_parity_smoke`, then press **Run parity checks**. The table fills in. Click a row to see:

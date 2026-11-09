@@ -16,7 +16,7 @@ What it checks (each line prints PASS/FAIL, exit status 1 on any FAIL):
   * Gazebo systems in the URDF: 8 velocity JointControllers on swerve/<m>/steer_vel and
     swerve/<m>/wheel, 1 force-mode JointPositionController on pitch_joint (gimbal/pitch_cmd),
     JointStatePublisher, OdometryPublisher
-  * Odin1 sensors: gpu_lidar 240x180 @ 15 Hz, range 0.2..30 m, frame `lidar`, topic consistent
+  * Odin1 sensors: gpu_lidar 240x180 @ 10 Hz, range 0.2..30 m, frame `lidar`, topic consistent
     with config/gazebo_bridge.yaml; imu topic consistent with gazebo_bridge.yaml
   * every plugin / sensor topic in the URDF is bridged in the right direction, /cmd_vel is NOT bridged
   * worlds load Physics, UserCommands, SceneBroadcaster, Contact, Sensors (ogre2), Imu; physics type dart

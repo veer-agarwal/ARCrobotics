@@ -6,7 +6,7 @@ Gazebo Harmonic (gz-sim 8, DART) simulation of the NYU ARC Sentry with a simulat
 LiDAR + IMU, for ROS 2 Humble on Ubuntu 22.04. The ARM64 build path targets Jetson AGX Orin; physical AGX qualification is pending. It exists so `controls_odin1_nav` (Nav2) and the gimbal code can be exercised without
 the robot: the chassis is four physically simulated swerve modules driven by a `/cmd_vel` to
 per-module controller with the real motor limits, the gimbal pitch is a force-mode PID joint, and
-the Odin1 publishes a 240 x 180 point cloud at 15 Hz in the `lidar` frame plus a 200 Hz IMU.
+the Odin1 publishes a 240 x 180 point cloud at 10 Hz in the `lidar` frame plus a 400 Hz IMU.
 Masses, dimensions and sensor mount come from the team Onshape CAD and
 `shanghai_sentry.yaml`.
 
@@ -163,8 +163,8 @@ was retired; it was not a navigation implementation.
 | `/wheel_odom` | nav_msgs/Odometry | ROS only | forward kinematics from `/joint_states` (`wheel_odometry.py`, per drivetrain) |
 | `/odom_error` | std_msgs/Float64 | ROS only | planar distance `/wheel_odom` vs `/robot/odometry`, m |
 | `/swerve/state` | std_msgs/Float64MultiArray | ROS only | [steer fl fr rl rr, wheel target fl..rr, wheel actual fl..rr] |
-| `/odin1/cloud_raw` | sensor_msgs/PointCloud2 | GZ -> ROS | frame `lidar`, 240 x 180, 15 Hz (gz topic `/odin1/lidar/points`) |
-| `/odin1/imu` | sensor_msgs/Imu | GZ -> ROS | frame `imu`, 200 Hz |
+| `/odin1/cloud_raw` | sensor_msgs/PointCloud2 | GZ -> ROS -> relay | frame `lidar`, 240 x 180, 10 Hz, Odin1 driver fields (gz topic `/odin1/lidar/points`, bridged to `/arc/sim/odin1/cloud_gz`, republished by `odin1_cloud_relay.py`) |
+| `/odin1/imu` | sensor_msgs/Imu | GZ -> ROS | frame `imu`, 400 Hz |
 | `/camera/image`, `/camera/camera_info` | Image, CameraInfo | GZ -> ROS | only when the camera is on (`with_camera`: auto = with the GUI) |
 | `/clock` | rosgraph_msgs/Clock | GZ -> ROS | main launched ROS nodes use `use_sim_time` |
 
@@ -257,8 +257,9 @@ numbers. Run both after changing anything in `sentry_dims.xacro`, the controller
 
 1. `ros2 launch sentry_sim sim.launch.py`: the robot rests on 4 wheels, no bounce, no sinking.
 2. `ros2 topic echo /robot/odometry --field twist.twist` is about 0 at rest.
-3. `ros2 topic hz /odin1/cloud_raw` is about 15 Hz; `ros2 topic echo /odin1/cloud_raw --no-arr | head`
-   shows `frame_id: lidar`, width 240, height 180.
+3. `ros2 topic hz /odin1/cloud_raw` is about 10 Hz; `ros2 topic echo --once --no-arr /odin1/cloud_raw`
+   shows `frame_id: lidar`, width 240, height 180, point_step 19 and the fields x, y, z, intensity,
+   confidence, offset_time. `ros2 topic hz /odin1/imu` is about 400 Hz.
 4. `ros2 run tf2_tools view_frames`: `odom -> base_footprint -> turret_link -> pitch_link`,
    `turret_link -> odin1_link -> lidar, imu`.
 5. WASD: W drives forward, A turns left (counter-clockwise), Q strafes left, R tilts the gimbal up.
@@ -352,8 +353,13 @@ visuals as the URDF (`gz sdf -p` keeps the `package://` URIs).
 ```
 
 Every spec is a macro parameter with the datasheet value as default:
-`hfov_deg=120 vfov_deg=90 ang_res_deg=0.5 min_range=0.20 max_range=30 update_rate=15
-range_noise_stddev=0.03`. The `lidar` frame can be offset from the IMU datum with
-`lidar_xyz` / `lidar_rpy` once the IMU-to-optical offset is known. The gz topic prefix is
-`odin1/lidar` (point cloud on `odin1/lidar/points`) and `odin1/imu`, bridged to `/odin1/cloud_raw`
-and `/odin1/imu`. The world must load `gz::sim::systems::Sensors` (both worlds here do).
+`hfov_deg=120 vfov_deg=90 ang_res_deg=0.5 min_range=0.20 max_range=30 update_rate=10
+range_noise_stddev=0.03 imu_rate=400`. `lidar_xyz` / `lidar_rpy` (the `imu -> lidar` extrinsic, since
+the IMU is the `odin1_link` origin) default to the Odin1 firmware 0.13.1 nominal value, not per-unit
+calibration; override them with the unit's `ros2 run tf2_ros tf2_echo imu lidar`. The gz topic prefix is
+`odin1/lidar` (point cloud on `odin1/lidar/points`) and `odin1/imu`, bridged to
+`/arc/sim/odin1/cloud_gz` and `/odin1/imu`. `scripts/odin1_cloud_relay.py` republishes the cloud as
+`/odin1/cloud_raw` in the driver's point layout (x y z FLOAT32, intensity UINT8, confidence UINT16,
+offset_time FLOAT32; `sentry_sim/odin1_cloud.py` documents the mapping). Fidelity limits: gpu_lidar
+renders a frame at one instant, so offset_time is 0 and a deskew does nothing; confidence is 1000 on
+every point; the Odin1's on-device SLAM is not simulated. The world must load `gz::sim::systems::Sensors` (both worlds here do).
