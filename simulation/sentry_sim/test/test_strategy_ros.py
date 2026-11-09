@@ -316,6 +316,23 @@ def test_live_rules_replace_only_changed_actions_and_keep_the_lane(tmp_path):
         assert latest('mode') == 'holding'
 
 
+def test_loader_gives_the_verdict_the_dashboard_expects(tmp_path):
+    """rules_corpus.py is what arc_sim.behavior_rules is held to on the host."""
+    from rules_corpus import CASES, EDITOR_STRICTER
+    with running_tree(tmp_path, 4, extra=['allow_live_reload:=true']) as (node, wait, latest):
+        wait(lambda: latest('mission') == 'STANDBY')
+        wrong = []
+        for name, text, valid in CASES:
+            ok, reason = node.set_rules(text)
+            if ok != valid:
+                wrong.append(f'{name}: expected {"accepted" if valid else "refused"}, loader said {reason!r}')
+        for name, text in EDITOR_STRICTER:
+            ok, reason = node.set_rules(text)
+            if not ok:
+                wrong.append(f'{name}: expected accepted (editor-only refusal), loader said {reason!r}')
+        assert not wrong, '\n'.join(wrong)
+
+
 def test_live_rules_are_refused_when_reload_is_disabled(tmp_path):
     with running_tree(tmp_path, 3) as (node, wait, latest):
         wait(lambda: latest('mission') == 'STANDBY')
