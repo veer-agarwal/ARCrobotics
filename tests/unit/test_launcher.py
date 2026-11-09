@@ -62,6 +62,8 @@ class StandInBridge:
         import threading
         self.rules = rules = {'xml': StandInBridge.RULES, 'revision': 0, 'source': 'file'}
         self.rule_posts = posts = []
+        # Filled by a test: what GET /rules reports while /behavior/state trails the apply.
+        self.lagging = lagging = {}
         state = {'sim_time': 12.5, 'truth': {'sentry': {'x': -2.05, 'y': 0.0, 'yaw': 0.0},
                                               'opponent': {'x': 0.0, 'y': 0.0, 'yaw': 1.0, 'plates': []}},
                  'estimate': {'processor': {'robot_center': {'x': 0.03, 'y': 0.01, 'z': 0.2}},
@@ -80,7 +82,7 @@ class StandInBridge:
                 elif self.path == '/state':
                     body, code, kind = json.dumps(state).encode(), 200, 'application/json'
                 elif self.path == '/rules':
-                    body, code, kind = json.dumps(rules).encode(), 200, 'application/json'
+                    body, code, kind = json.dumps(lagging or rules).encode(), 200, 'application/json'
                 elif self.path == '/camera.jpg' and camera:
                     body, code, kind = StandInBridge.JPEG, 200, 'image/jpeg'
                 else:
@@ -733,6 +735,23 @@ class Launcher(StandIns):
                                        {'id': '20200101-000000-000-r9-apply.xml', 'base_revision': 2})[0], 409)
             status, exported = self.call('POST', '/api/behavior/export', {})
             self.assertEqual((status, exported['xml']), (200, StandInBridge.RULES))
+        finally:
+            bridge.close()
+
+    def test_apply_answers_the_live_source_before_behavior_state_catches_up(self):
+        bridge = StandInBridge(int(self.env['ARC_BRIDGE_PORT']))
+        try:
+            self._ready('sentry_vs_opponent.yaml', view='visual')
+            bridge.lagging.update(bridge.rules)       # /behavior/state still says revision 0, file
+            status, applied = self.call('POST', '/api/behavior/apply', {'rules': self._draft(), 'base_revision': 0})
+            self.assertEqual((status, applied['changed'], applied['revision'], applied['source']), (200, True, 1, 'live'))
+            live = self.call('GET', '/api/behavior/rules')[1]
+            self.assertEqual((live['revision'], live['source']), (0, 'file'))    # what the page must not keep showing
+            # The page takes both from the answer, after its reload of the lagging rules.
+            page = self.call('GET', '/')[1]
+            sent = page[page.index('async function rulesSent'):page.index('function rulesFailed')]
+            self.assertLess(sent.index('await loadRules(true)'), sent.index('rulesLive.source = result.source'))
+            self.assertIn('rulesLive.revision = result.revision', sent)
         finally:
             bridge.close()
 

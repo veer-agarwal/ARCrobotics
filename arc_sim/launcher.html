@@ -1306,7 +1306,10 @@ async function rulesSent(result) {
   rulesSeen = result.revision;
   await loadRules(true);
   rulesBase = result.revision;
-  if (rulesLive && rulesLive.available) rulesLive.revision = result.revision;
+  if (rulesLive && rulesLive.available) {
+    rulesLive.revision = result.revision;
+    rulesLive.source = result.source;
+  }
   rulesSay(result.changed ? `Applied as revision ${result.revision}.` : "Nothing changed: these are already the live rules.");
   paintRules();
 }

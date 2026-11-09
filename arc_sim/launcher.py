@@ -642,13 +642,16 @@ class Launcher:
                 return 422, {'error': answer or 'the robot refused the rules'}
             applied = re.fullmatch(r'applied rules revision (\d+)', answer)
             if not applied:              # identical to what is running: nothing happened
-                return 200, {'ok': True, 'changed': False, 'revision': live['revision'], 'message': answer}
+                return 200, {'ok': True, 'changed': False, 'revision': live['revision'],
+                             'source': live.get('source'), 'message': answer}
             revision = int(applied[1])
             if not self.behavior_history()['versions']:      # so the first change can be undone
                 self._rules_save(run, live['xml'], live['revision'], 'start')
             self._rules_save(run, text, revision, kind)
             runsummary.add_bookmark(run['dir'], f'behavior rules: {kind} revision {revision}')
-            return 200, {'ok': True, 'changed': True, 'revision': revision, 'message': answer}
+            # Stated here because the bridge's source and revision trail the apply until
+            # the next /behavior/state.
+            return 200, {'ok': True, 'changed': True, 'revision': revision, 'source': 'live', 'message': answer}
 
     @staticmethod
     def _rules_base(body):
