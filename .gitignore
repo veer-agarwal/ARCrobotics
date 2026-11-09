@@ -14,6 +14,7 @@ bench/results/*.txt
 
 # Python
 /.venv/
+/.share-probe.*/
 __pycache__/
 *.py[cod]
 .pytest_cache/

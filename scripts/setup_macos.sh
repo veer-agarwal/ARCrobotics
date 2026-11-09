@@ -77,6 +77,18 @@ else
     if [[ "${arch}" == "arm64" && "${server_arch}" != "aarch64" ]]; then
         warn "Docker reports ${server_arch:-unknown} instead of aarch64: check that it is the Apple silicon build"
     fi
+    # colcon's --symlink-install writes symlinks into the shared workspace/ and
+    # reads them back. Some VM file-sharing modes (Rancher Desktop's
+    # reverse-sshfs) create them but cannot read them.
+    probe="$(mktemp -d "${REPO}/.share-probe.XXXXXX")"
+    if docker run --rm -v "${probe}:/p" busybox sh -c \
+            'ln -s /p/target /p/link && test "$(readlink /p/link)" = /p/target' >/dev/null 2>&1; then
+        ok "the repository is shared into the VM, symlinks work"
+    else
+        fail "symlinks in the shared repository cannot be read from a container. Rancher Desktop:"
+        echo "        Preferences > Virtual Machine > Volumes: 9p (QEMU) or virtiofs (VZ), not reverse-sshfs"
+    fi
+    rm -rf "${probe}"
 fi
 
 echo "Windows (optional: Gazebo and RViz; the dashboard needs none)"

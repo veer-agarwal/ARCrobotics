@@ -29,6 +29,11 @@ the container is started on a Mac.
      Preferences > Virtual Machine): at least 4 GB (8 GB recommended) and 4
      or more CPUs. The camera and LiDAR are rendered on these CPUs. Other
      containers you run (databases, for example) share this memory.
+   - Rancher Desktop only: Preferences > Virtual Machine > Volumes must be
+     **9p** (QEMU) or **virtiofs** (VZ), not reverse-sshfs. With
+     reverse-sshfs, symlinks in the shared repository cannot be read from a
+     container, and the workspace build fails with `Could not create
+     symlink`. Docker Desktop needs no change.
    - Optional, Settings > Resources > Network > **Enable host networking**
      (Docker Desktop 4.34 or later). With it, Foxglove (`ws://localhost:8765`)
      and the dashboard bridge are reachable from the Mac directly. Without it,
@@ -40,7 +45,8 @@ the container is started on a Mac.
    bash scripts/setup_macos.sh
    ```
 
-   It checks the host and Docker Desktop, and creates `.venv/` with PyYAML.
+   It checks the host, the Docker VM and its file sharing, and creates
+   `.venv/` with PyYAML.
    `./arc` uses `.venv/` automatically when it exists. The script installs
    no system software and changes no settings.
 
@@ -82,21 +88,22 @@ and robot POV instead, or Foxglove with host networking on.
 
 ## Limits
 
-- **No GPU.** RTF depends on how many CPUs Docker Desktop has. Results from a
+- **No GPU.** RTF depends on how many CPUs the Docker VM has. Results from a
   Mac are fine for logic, behavior trees, dashboard and integration work. Do
   not use them for timing, aim-quality or performance numbers: measure those
   on the lab PC (docs/PERFORMANCE.md, docs/LAB_PERFORMANCE_AUDIT.md).
-- **Files under `/Users`** are shared into the VM by Docker Desktop. That is
-  the default, so a clone anywhere in your home directory works.
-- **Host unit tests** (`python3 -m pytest tests/unit`) run on a Mac. A few
-  tests run container shell snippets on the host and need GNU `timeout`, which
-  macOS lacks. They fail on a Mac with no effect on the simulator.
+- **Files under `/Users`** are shared into the VM by default (Docker and
+  Rancher Desktop), so a clone anywhere in your home directory works.
+- **Host unit tests** (`.venv/bin/python -m pytest tests/unit`) pass on a Mac.
+  Tests that need a Linux desktop (`/tmp/.X11-unix`) or GNU coreutils on the
+  host are skipped.
 
 ## When something goes wrong
 
 | You see | Why | Do this |
 |---|---|---|
 | `Python 3 with PyYAML is required` | no `.venv` yet | `bash scripts/setup_macos.sh` |
+| `Could not create symlink` in the workspace build | reverse-sshfs file sharing (Rancher Desktop) | switch Volumes to 9p or virtiofs (section 1), `rm -rf workspace`, `./arc bootstrap` |
 | `groupadd: GID '20' already exists` during the image build | an image built before this fix | `git pull`, then `./arc bootstrap` again |
 | bootstrap sits at `Starting >>> ros_gz_bridge` for hours, or is killed | the Docker VM is out of memory (no swap) | more VM memory, stop other containers, or `ARC_BUILD_JOBS=1` |
 | RTF far below 1, gates time out | CPU rendering with few CPUs | more CPUs for the Docker VM; Headless mode; Autonomy Practice profile |
