@@ -762,6 +762,19 @@ class Launcher(StandIns):
         self.assertIn('<summary>Log</summary>', page)
         self.assertIn('manual values · no referee', page)
 
+    def test_page_has_the_rule_boxes(self):
+        self.launch()
+        page = self.call('GET', '/')[1]
+        dev_only = _dev_only_ids(page)
+        for element in ('rules-card', 'rules-boxes', 'rules-otherwise', 'rules-status'):
+            self.assertIn(f'id="{element}"', page)
+            self.assertNotIn(element, dev_only)                 # operator mode shows the boxes
+        for element in ('rules-add', 'rules-apply', 'rules-discard', 'rules-dirty', 'rules-export', 'rules-import',
+                        'rules-save-default', 'rules-history', 'rules-warnings', 'rules-notes', 'rules-reload'):
+            self.assertIn(element, dev_only)                    # editing is developer only
+        self.assertIn('The current goal restarts only if the chosen action changes.', page)
+        self.assertIn('unapplied changes', page)
+
     def test_a_failed_start_is_explained(self):
         with open(os.path.join(self.state, 'fail_gate'), 'w') as handle:
             handle.write('/odin1/cloud_raw sensor_msgs')
