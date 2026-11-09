@@ -11,6 +11,8 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -128,7 +130,7 @@ def running_tree(tmp_path, domain_offset, rules=TREES / 'sentry_rules.xml', extr
     # the child to localhost prevents Fast DDS discovery in some containers.
     os.environ['ROS_LOCALHOST_ONLY'] = '1'
     # One domain per test, so a test never sees the previous test's participants.
-    domain = 85 + (os.getpid() % 5) * 4 + domain_offset
+    domain = 85 + (os.getpid() % 5) * 6 + domain_offset
     rclpy.init(domain_id=domain)
     node = FakeNav()
     executor = MultiThreadedExecutor(num_threads=6)
@@ -331,6 +333,74 @@ def test_loader_gives_the_verdict_the_dashboard_expects(tmp_path):
             if not ok:
                 wrong.append(f'{name}: expected accepted (editor-only refusal), loader said {reason!r}')
         assert not wrong, '\n'.join(wrong)
+
+
+@contextlib.contextmanager
+def running_bridge(node, tmp_path):
+    """The real dashboard bridge beside running_tree's sentry_tree; yields call(method, path, body)."""
+    domain = node.context.get_domain_id()
+    port = 18700 + domain
+    script = Path(__file__).resolve().parents[2] / 'arc_dashboard/dashboard_bridge.py'
+    log = (tmp_path / 'bridge.log').open('w+')
+    proc = subprocess.Popen(['python3', str(script), '--referee', '--match-autonomy', '--port', str(port)],
+                            env=dict(os.environ, ROS_DOMAIN_ID=str(domain), ROS_LOCALHOST_ONLY='1'),
+                            stdout=log, stderr=log)
+
+    def call(method, path, body=None):
+        request = urllib.request.Request(
+            f'http://127.0.0.1:{port}{path}', method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={} if body is None else {'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+        except OSError:
+            return None, None
+
+    try:
+        yield call
+    finally:
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+        log.close()
+
+
+def test_dashboard_bridge_reads_and_replaces_the_live_rules(tmp_path):
+    with running_tree(tmp_path, 5, extra=['allow_live_reload:=true']) as (node, wait, latest):
+        wait(lambda: latest('mission') == 'STANDBY')
+        with running_bridge(node, tmp_path) as call:
+            wait(lambda: call('GET', '/rules')[0] == 200, timeout=25)
+            status, data = call('GET', '/rules')
+            assert data == {'xml': (TREES / 'sentry_rules.xml').read_text(), 'revision': 0, 'source': 'file'}
+
+            first = rules_xml(default='hold_position')
+            assert call('POST', '/rules', {'xml': first, 'base_revision': 0}) == (
+                200, {'ok': True, 'reason': 'applied rules revision 1'})
+            wait(lambda: call('GET', '/rules')[1]['revision'] == 1)
+            assert call('GET', '/rules')[1] == {'xml': first, 'revision': 1, 'source': 'live'}
+
+            status, data = call('POST', '/rules', {'xml': rules_xml(), 'base_revision': 0})
+            assert status == 200 and not data['ok'] and 'rules changed' in data['reason']
+            status, data = call('POST', '/rules', {'xml': rules_xml(('B', 'hp', 'lt', 250, 'patrol')), 'base_revision': 1})
+            assert status == 200 and not data['ok'] and 'from 0 to 100' in data['reason']
+            assert call('GET', '/rules')[1]['xml'] == first      # refused rules leave the live ones
+
+            assert call('POST', '/rules', {'xml': 3, 'base_revision': 1})[0] == 409
+            assert call('POST', '/rules', {'xml': first, 'base_revision': True})[0] == 409
+
+            # The larger limit is for /rules alone.
+            large = first.replace('<root ', '<!--' + 'x' * 4000 + '--><root ', 1)
+            assert call('POST', '/rules', {'xml': large, 'base_revision': 1}) == (
+                200, {'ok': True, 'reason': 'applied rules revision 2'})
+            assert call('POST', '/opponent', {'motion': 'x' * 4000}) == (409, {'error': 'Request too large'})
+            too_large = first.replace('<root ', '<!--' + 'x' * 70000 + '--><root ', 1)
+            assert call('POST', '/rules', {'xml': too_large, 'base_revision': 2}) == (409, {'error': 'Request too large'})
 
 
 def test_live_rules_are_refused_when_reload_is_disabled(tmp_path):
