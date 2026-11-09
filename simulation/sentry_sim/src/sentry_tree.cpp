@@ -55,6 +55,13 @@ public:
     tree_file_ = declare_parameter("tree_file", share + "/behavior_trees/sentry_match.xml");
     source_ = declare_parameter("config_source", tree_file_);
     rules_file_ = declare_parameter("rules_file", share + "/behavior_trees/sentry_rules.xml");
+    // Live rule replacement is fixed at launch: a runtime caller cannot enable it.
+    rcl_interfaces::msg::ParameterDescriptor fixed;
+    fixed.read_only = true;
+    fixed.description = "allow rules_xml to replace the rules while running";
+    allow_live_reload_ = declare_parameter("allow_live_reload", false, fixed);
+    const auto startup_rules = declare_parameter("rules_xml", std::string());
+    declare_parameter("rules_base_revision", -1);
     const bool publish_aim = declare_parameter("publish_aim", true);
     const double tick_hz = declare_parameter("tick_hz", 10.0);
     if (!std::isfinite(tick_hz) || tick_hz < 5.0 || tick_hz > 50.0)
@@ -109,12 +116,18 @@ public:
     register_rule_nodes(rules_factory_, context_);
     tree_ = factory_.createTreeFromFile(tree_file_);
     if (evaluates_rules(tree_)) {
-      rules_ = load_rules(rules_factory_, read_text(rules_file_), rule_actions(tree_));
-      context_.rules = &rules_;
-      RCLCPP_INFO(get_logger(), "XML rules: %s", rules_file_.c_str());
+      const bool live = !startup_rules.empty();
+      if (live) rules_file_.clear();
+      rules_ = std::make_unique<RuleSet>(rules_factory_, rule_actions(tree_),
+                                         live ? startup_rules : read_text(rules_file_), live);
+      context_.rules = &rules_->tree();
+      RCLCPP_INFO(get_logger(), "XML rules: %s", live ? "rules_xml parameter" : rules_file_.c_str());
     } else {
       rules_file_.clear();  // a custom match tree without EvaluateRules
     }
+    // Added after every declaration, so it sees only runtime changes.
+    parameters_callback_ = add_on_set_parameters_callback(
+      [this](const std::vector<rclcpp::Parameter>& changed) { return on_parameters(changed); });
     last_clock_ = now().nanoseconds();
     timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / tick_hz), [this]() { tick(); });
     RCLCPP_INFO(get_logger(), "XML match tree: %s", tree_file_.c_str());
@@ -129,6 +142,36 @@ public:
   }
 
 private:
+  // rules_xml replaces the live rules; rules_base_revision, set in the same
+  // atomic call, rejects the change if another replacement came first. The
+  // single-threaded executor runs this between ticks, as RuleSet requires.
+  rcl_interfaces::msg::SetParametersResult on_parameters(const std::vector<rclcpp::Parameter>& changed)
+  {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+    const rclcpp::Parameter* rules = nullptr;
+    long base = -1;
+    for (const auto& parameter : changed) {
+      if (parameter.get_name() == "rules_xml") rules = &parameter;
+      if (parameter.get_name() == "rules_base_revision") base = parameter.as_int();
+    }
+    if (!rules) return result;
+    try {
+      if (!allow_live_reload_) throw std::runtime_error("live rule reload is disabled (allow_live_reload is false)");
+      if (!rules_) throw std::runtime_error("this match tree does not evaluate rules");
+      if (rules_->replace(rules->as_string(), base)) {
+        result.reason = "applied rules revision " + std::to_string(rules_->revision());
+        RCLCPP_INFO(get_logger(), "XML rules revision %ld applied live", rules_->revision());
+      } else {
+        result.reason = "identical to the live rules; nothing changed";
+      }
+    } catch (const std::exception& error) {
+      result.successful = false;
+      result.reason = error.what();
+      RCLCPP_WARN(get_logger(), "Rejected live rules: %s", error.what());
+    }
+    return result;
+  }
   void stop_motion()
   {
     if (pending_) { pending_->progress = Progress::Canceled; pending_.reset(); }
@@ -306,6 +349,8 @@ private:
          << ",\"goal\":" << optional(context_.goal)
          << ",\"rule\":" << optional(context_.rule) << ",\"action\":" << optional(context_.action)
          << ",\"rules\":" << optional(rules_file_)
+         << ",\"rules_source\":" << (!rules_ ? "null" : rules_->live() ? "\"live\"" : "\"file\"")
+         << ",\"rules_revision\":" << (rules_ ? std::to_string(rules_->revision()) : std::string("null"))
          << ",\"ammo\":" << (context_.ammo_known() ? std::to_string(context_.ammo) : std::string("null"))
          << ",\"config\":" << json_quote(source_) << ",\"tree\":" << json_quote(tree_file_)
          << ",\"engine\":\"BehaviorTree.CPP\",\"detail\":" << json_quote(context_.detail)
@@ -319,7 +364,10 @@ private:
   }
   Context context_;
   BT::BehaviorTreeFactory factory_, rules_factory_;
-  BT::Tree tree_, rules_;
+  BT::Tree tree_;
+  std::unique_ptr<RuleSet> rules_;  // context_.rules points into it
+  bool allow_live_reload_ = false;
+  OnSetParametersCallbackHandle::SharedPtr parameters_callback_;
   std::string tree_file_, source_, rules_file_, last_mission_, last_state_;
   double last_published_ = -1, pending_at_ = 0, sent_at_ = 0, action_started_sim_ = 0, cancel_at_ = -1;
   int64_t last_clock_ = 0;

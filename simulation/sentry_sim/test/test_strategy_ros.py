@@ -21,6 +21,8 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from nav2_msgs.action import NavigateToPose, Spin
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import SetParametersAtomically
 from rm_decision_interfaces.msg import GameStatus, RobotStatus
 from std_msgs.msg import String, UInt16
 
@@ -52,6 +54,28 @@ class FakeNav(Node):
         self.spin = ActionServer(self, Spin, '/spin', execute_callback=self.execute_spin,
             goal_callback=lambda _: GoalResponse.ACCEPT, cancel_callback=self.cancel,
             callback_group=group)
+        self.params = self.create_client(SetParametersAtomically,
+            '/sentry_behavior/set_parameters_atomically', callback_group=group)
+
+    def set_parameters(self, *parameters, timeout=5):
+        """Set sentry_tree parameters in one atomic call; return (successful, reason)."""
+        assert self.params.wait_for_service(timeout_sec=timeout)
+        request = SetParametersAtomically.Request()
+        request.parameters = list(parameters)
+        future = self.params.call_async(request)
+        done = threading.Event()
+        future.add_done_callback(lambda _: done.set())
+        assert done.wait(timeout), 'sentry_tree did not answer the parameter request'
+        result = future.result().result
+        return result.successful, result.reason
+
+    def set_rules(self, text, base=None):
+        parameters = [Parameter(name='rules_xml', value=ParameterValue(
+            type=ParameterType.PARAMETER_STRING, string_value=text))]
+        if base is not None:
+            parameters.append(Parameter(name='rules_base_revision', value=ParameterValue(
+                type=ParameterType.PARAMETER_INTEGER, integer_value=base)))
+        return self.set_parameters(*parameters)
 
     def publish_inputs(self):
         if not self.publish_enabled:
@@ -93,7 +117,7 @@ class FakeNav(Node):
 
 
 @contextlib.contextmanager
-def running_tree(tmp_path, domain_offset, rules=TREES / 'sentry_rules.xml'):
+def running_tree(tmp_path, domain_offset, rules=TREES / 'sentry_rules.xml', extra=()):
     """Start FakeNav and sentry_tree in one isolated domain; yield (node, wait, latest)."""
     binary = os.environ.get('SENTRY_TREE_BIN')
     if not binary:
@@ -104,7 +128,7 @@ def running_tree(tmp_path, domain_offset, rules=TREES / 'sentry_rules.xml'):
     # the child to localhost prevents Fast DDS discovery in some containers.
     os.environ['ROS_LOCALHOST_ONLY'] = '1'
     # One domain per test, so a test never sees the previous test's participants.
-    domain = 85 + (os.getpid() % 7) * 2 + domain_offset
+    domain = 85 + (os.getpid() % 5) * 4 + domain_offset
     rclpy.init(domain_id=domain)
     node = FakeNav()
     executor = MultiThreadedExecutor(num_threads=6)
@@ -121,7 +145,8 @@ def running_tree(tmp_path, domain_offset, rules=TREES / 'sentry_rules.xml'):
                AMENT_PREFIX_PATH=str(prefix) + ':' + os.environ.get('AMENT_PREFIX_PATH', ''))
     log = (tmp_path / 'tree.log').open('w+')
     proc = subprocess.Popen([binary, '--ros-args', '-p', f'tree_file:={TREES / "sentry_match.xml"}',
-                             '-p', f'rules_file:={rules}', '-p', 'publish_aim:=false'],
+                             '-p', f'rules_file:={rules}', '-p', 'publish_aim:=false',
+                             *[arg for item in extra for arg in ('-p', item)]],
                             env=env, stdout=log, stderr=log)
 
     def wait(predicate, timeout=8):
@@ -233,3 +258,67 @@ def test_rules_read_simulated_ammo_and_hold_position(tmp_path):
         node.ammo.publish(UInt16(data=50))
         wait(lambda: latest('mission') == 'APPROACH_OBJECTIVE' and len(node.accepted) == 2)
         assert latest('ammo') == 50
+
+
+def rules_xml(*boxes, default='patrol', name='Default'):
+    """Rules text: boxes are (name, stat, op, value, action), then the default."""
+    chain = f'<Decide name="{name}" action="{default}"/>'
+    for box, stat, op, value, action in reversed(boxes):
+        chain = (f'<WhileDoElse name="{box}"><CompareStat subject="self" stat="{stat}" op="{op}" '
+                 f'value="{value}"/><Decide name="{box}" action="{action}"/>{chain}</WhileDoElse>')
+    return f'<root main_tree_to_execute="Rules"><BehaviorTree ID="Rules">{chain}</BehaviorTree></root>'
+
+
+def test_live_rules_replace_only_changed_actions_and_keep_the_lane(tmp_path):
+    with running_tree(tmp_path, 2, extra=['allow_live_reload:=true']) as (node, wait, latest):
+        node.phase = 4
+        wait(lambda: latest('mission') == 'APPROACH_OBJECTIVE' and len(node.accepted) == 1)
+        assert latest('rules_source') == 'file' and latest('rules_revision') == 0
+        # Same action under a new box name: the patrol goal is not touched.
+        assert node.set_rules(rules_xml(name='Patrol renamed')) == (True, 'applied rules revision 1')
+        wait(lambda: latest('rule') == 'Patrol renamed')
+        assert latest('rules_source') == 'live' and latest('rules_revision') == 1
+        time.sleep(0.3)
+        assert not node.cancels and len(node.accepted) == 1
+        ok, reason = node.set_rules(rules_xml(name='Patrol renamed'))
+        assert ok and 'nothing changed' in reason
+        ok, reason = node.set_rules(rules_xml(('Old scale', 'hp', 'lt', '250', 'retreat_home')))
+        assert not ok and 'from 0 to 100' in reason
+        ok, reason = node.set_rules(rules_xml(default='retreat_home'), base=0)
+        assert not ok and 'rules changed' in reason
+        ok, reason = node.set_parameters(Parameter(name='allow_live_reload', value=ParameterValue(
+            type=ParameterType.PARAMETER_BOOL, bool_value=False)))
+        assert not ok, 'allow_live_reload must be read-only at runtime'
+        time.sleep(0.3)
+        assert latest('rules_revision') == 1 and not node.cancels and len(node.accepted) == 1
+        # Changed action: the old goal is canceled, and its replacement waits
+        # for the terminal result even though the change came from a reload.
+        node.cancel_completion.clear()
+        assert node.set_rules(rules_xml(default='retreat_home'), base=1)[0]
+        wait(lambda: latest('mission') == 'RECOVER_HOME' and len(node.cancels) == 1)
+        time.sleep(0.3)
+        assert len(node.accepted) == 1, 'replacement started before old cancellation completed'
+        node.cancel_completion.set()
+        wait(lambda: len(node.accepted) == 2)
+        assert node.accepted[-1].pose.pose.position.x == pytest.approx(-1.8)
+        assert node.set_rules(rules_xml())[0]
+        wait(lambda: latest('mission') == 'APPROACH_OBJECTIVE' and len(node.accepted) == 3)
+        assert node.set_rules(rules_xml(default='hold_position'))[0]
+        wait(lambda: latest('mission') == 'HOLD_POSITION' and len(node.cancels) == 3)
+        # A goal accepted late, after a reload halted its branch, is canceled.
+        node.accept_delay = 0.6
+        requests = len(node.requests)
+        assert node.set_rules(rules_xml())[0]
+        wait(lambda: len(node.requests) > requests)
+        assert node.set_rules(rules_xml(default='hold_position'))[0]
+        wait(lambda: latest('mission') == 'HOLD_POSITION')
+        wait(lambda: len(node.cancels) == 4)
+        assert latest('mode') == 'holding'
+
+
+def test_live_rules_are_refused_when_reload_is_disabled(tmp_path):
+    with running_tree(tmp_path, 3) as (node, wait, latest):
+        wait(lambda: latest('mission') == 'STANDBY')
+        ok, reason = node.set_rules(rules_xml(default='hold_position'))
+        assert not ok and 'disabled' in reason
+        assert latest('rules_source') == 'file' and latest('rules_revision') == 0

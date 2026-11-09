@@ -172,6 +172,8 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
                  name='sentry_behavior', output='screen', parameters=[{
                      'tree_file': str(behavior_config),
                      'config_source': behavior_source,
+                     # Simulation only: rule boxes may be replaced while it runs.
+                     'allow_live_reload': True,
                      'publish_aim': behavior_aim, 'use_sim_time': True}],
                  on_exit=Shutdown(reason='Sentry XML tree stopped')),
         ]
