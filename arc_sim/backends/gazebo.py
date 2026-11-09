@@ -48,6 +48,14 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 # Production auto-aim nodes from CV_Detection. They must never subscribe to truth.
 PRODUCTION_AIM_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
 DEFAULT_MIN_RTF = 0.8
+# A single ros2 CLI call (Python start-up plus discovery) takes 6-9 s in a
+# loaded Mac Docker VM; probes bounded at 3-5 s never finish there.
+MACOS_ROS_CLI_S = 20
+
+
+def ros_cli_s(seconds):
+    """Timeout for one ros2 CLI call: unchanged on Linux, at least MACOS_ROS_CLI_S on a Mac."""
+    return max(seconds, MACOS_ROS_CLI_S) if hostgpu.host_kind() == 'macos' else seconds
 # A Mac's Docker VM has no GPU: sensors render on the CPU, and the auto-aim
 # acceptance scenario measured 0.27 on a 6-CPU VM. There the floor only proves
 # that simulation time advances; measure speed on a lab PC.
@@ -504,7 +512,8 @@ def gates(scenario):
     if robot['stack']['nav']:
         # One `ros2 lifecycle get` takes 6-9 s in a loaded Mac Docker VM (Python
         # start-up and discovery), so 5 s attempts never finish there.
-        attempts, probe, budget = (6, 20, 150) if hostgpu.host_kind() == 'macos' else (12, 5, 90)
+        attempts, probe, budget = ((6, ros_cli_s(5), 150) if hostgpu.host_kind() == 'macos'
+                                   else (12, 5, 90))
         out += [('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100),
                 # A lost service response can leave ros2 lifecycle waiting forever.
                 # Bound each attempt so discovery / transport failures can retry.
@@ -667,7 +676,7 @@ def services(scenario, run_name):
             settings.update(safety_cloud_topic='/odin1/cloud_obstacles_host_time', use_sim_time='true')
         overrides = ' '.join(f'-p {k}:={v}' for k, v in settings.items())
         adapter = (f'a=mcu_velocity_adapter; exec python3 {ADAPTER_DIR}/$a.py --ros-args {overrides}')
-        healthy = ('timeout 3 ros2 topic echo --once /mcu/bridge_healthy std_msgs/msg/Bool '
+        healthy = (f'timeout {ros_cli_s(3)} ros2 topic echo --once /mcu/bridge_healthy std_msgs/msg/Bool '
                    '2>/dev/null | grep -q "data: true"')
         out['late'].append(('production MCU adapter', _service_shell(
             'production MCU adapter', '[m]cu_velocity_adapter[.]py', adapter,
@@ -809,9 +818,9 @@ def world_name(scenario):
     return ET.parse(path).getroot().find('world').get('name')
 
 
-TARGET_RESET = (f'timeout 15 ros2 service call {TARGET_DRIVER}/reset_target '
+TARGET_RESET = (f'timeout {ros_cli_s(15)} ros2 service call {TARGET_DRIVER}/reset_target '
                 'std_srvs/srv/Trigger | grep -q "success=True" && echo "opponent back at its spawn"')
-STOP_SENTRY = ("timeout 5 ros2 topic pub --times 10 --rate 20 /cmd_vel geometry_msgs/msg/Twist '{}' "
+STOP_SENTRY = (f"timeout {ros_cli_s(5)} ros2 topic pub --times 10 --rate 20 /cmd_vel geometry_msgs/msg/Twist '{{}}' "
                '>/dev/null')
 # Spawn height, as sim.launch.py's spawn_sentry (-z 0.05): it settles onto the floor.
 SPAWN_Z = 0.05

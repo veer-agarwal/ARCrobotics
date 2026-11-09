@@ -133,6 +133,23 @@ class Nav2Gate(unittest.TestCase):
         self.assertEqual(budget, 90)
 
 
+class RosCliTimeouts(unittest.TestCase):
+    def test_adapter_probe_waits_for_a_slow_cli_on_a_mac(self):
+        s = scenario.load(VS)
+        for kind, expected in (('linux', 'timeout 3 ros2 topic echo'),
+                               ('macos', 'timeout 20 ros2 topic echo')):
+            with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
+                shells = dict(gazebo.services(s, 'run')['late'])
+            self.assertIn(expected, shells['production MCU adapter'], kind)
+
+    def test_floor_only_raises(self):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'}):
+            self.assertEqual(gazebo.ros_cli_s(3), 20)
+            self.assertEqual(gazebo.ros_cli_s(30), 30)
+        with patch.dict(os.environ, {'ARC_HOST_KIND': 'linux'}):
+            self.assertEqual(gazebo.ros_cli_s(3), 3)
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.
