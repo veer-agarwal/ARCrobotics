@@ -48,6 +48,14 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 # Production auto-aim nodes from CV_Detection. They must never subscribe to truth.
 PRODUCTION_AIM_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
 DEFAULT_MIN_RTF = 0.8
+# A Mac's Docker VM has no GPU: sensors render on the CPU, and the auto-aim
+# acceptance scenario measured 0.27 on a 6-CPU VM. There the floor only proves
+# that simulation time advances; measure speed on a lab PC.
+MACOS_MIN_RTF = 0.1
+
+
+def default_min_rtf():
+    return MACOS_MIN_RTF if hostgpu.host_kind() == 'macos' else DEFAULT_MIN_RTF
 
 
 # ---------------------------------------------------------------- scenario shape
@@ -723,7 +731,7 @@ def check_commands(scenario, docker, run_dir=None, min_rtf=None):
     robot = sentry(scenario)
     data = contract.load()
     smoke = ['ros2', 'run', 'sentry_sim', 'smoke_check.py',
-             '--min-rtf', _num(DEFAULT_MIN_RTF if min_rtf is None else min_rtf)]
+             '--min-rtf', _num(default_min_rtf() if min_rtf is None else min_rtf)]
     if not robot['sensors']['odin1_lidar']:
         # smoke_check.py's defaults assume the Odin1; give it the reduced set.
         for topic, hz in data['smoke_rates'].items():

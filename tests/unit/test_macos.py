@@ -103,6 +103,18 @@ class BuildJobs(unittest.TestCase):
         self.assertEqual(self.jobs(6 * 1024 ** 3, {'ARC_BUILD_JOBS': '3'}), '3')
 
 
+class LiveChecks(unittest.TestCase):
+    def smoke(self, kind, min_rtf=None):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
+            commands = dict(gazebo.check_commands(scenario.load(VS), DOCK, min_rtf=min_rtf))
+        return ' '.join(commands['smoke'])
+
+    def test_macos_lowers_only_the_speed_floor(self):
+        self.assertIn('--min-rtf 0.8', self.smoke('linux'))
+        self.assertIn('--min-rtf 0.1', self.smoke('macos'))
+        self.assertIn('--min-rtf 0.5', self.smoke('macos', min_rtf=0.5))   # --min-rtf wins
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.
