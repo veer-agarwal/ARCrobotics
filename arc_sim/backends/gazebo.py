@@ -502,10 +502,13 @@ def gates(scenario):
         out.append(('lidar', 'timeout 30 ros2 topic echo --once --field header /odin1/cloud_raw '
                              'sensor_msgs/msg/PointCloud2 >/dev/null', 45))
     if robot['stack']['nav']:
+        # One `ros2 lifecycle get` takes 6-9 s in a loaded Mac Docker VM (Python
+        # start-up and discovery), so 5 s attempts never finish there.
+        attempts, probe, budget = (6, 20, 150) if hostgpu.host_kind() == 'macos' else (12, 5, 90)
         out += [('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100),
                 # A lost service response can leave ros2 lifecycle waiting forever.
                 # Bound each attempt so discovery / transport failures can retry.
-                ('Nav2 active', 'for i in $(seq 12); do timeout -k 1 5 ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', 90)]
+                ('Nav2 active', f'for i in $(seq {attempts}); do timeout -k 1 {probe} ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', budget)]
     if combined(scenario):
         visibility = scenario['run']['target_visibility']
         out.append(('plates', ' && '.join(_echo_once(t, 30, 'nav_msgs/msg/Odometry')

@@ -115,6 +115,24 @@ class LiveChecks(unittest.TestCase):
         self.assertIn('--min-rtf 0.5', self.smoke('macos', min_rtf=0.5))   # --min-rtf wins
 
 
+class Nav2Gate(unittest.TestCase):
+    def gate(self, kind):
+        s = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
+        with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
+            return next((c, t) for name, c, t in gazebo.gates(s) if name == 'Nav2 active')
+
+    def test_mac_attempts_outlast_a_slow_ros2_cli(self):
+        command, budget = self.gate('macos')
+        self.assertIn('timeout -k 1 20 ros2 lifecycle get', command)
+        self.assertGreaterEqual(budget, 6 * 21)
+
+    def test_linux_gate_is_unchanged(self):
+        command, budget = self.gate('linux')
+        self.assertIn('seq 12', command)
+        self.assertIn('timeout -k 1 5 ros2 lifecycle get', command)
+        self.assertEqual(budget, 90)
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.
