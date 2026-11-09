@@ -54,10 +54,14 @@ class StandInBridge:
     """Answers like simulation/arc_dashboard/dashboard_bridge.py, Host check included."""
 
     JPEG = b'\xff\xd8stand-in jpeg\xff\xd9'
+    RULES = ('<root main_tree_to_execute="Rules"><BehaviorTree ID="Rules">'
+             '<Decide name="Default" action="patrol"/></BehaviorTree></root>')
 
     def __init__(self, port, camera=True):
         import http.server
         import threading
+        self.rules = rules = {'xml': StandInBridge.RULES, 'revision': 0, 'source': 'file'}
+        self.rule_posts = posts = []
         state = {'sim_time': 12.5, 'truth': {'sentry': {'x': -2.05, 'y': 0.0, 'yaw': 0.0},
                                               'opponent': {'x': 0.0, 'y': 0.0, 'yaw': 1.0, 'plates': []}},
                  'estimate': {'processor': {'robot_center': {'x': 0.03, 'y': 0.01, 'z': 0.2}},
@@ -75,15 +79,37 @@ class StandInBridge:
                     body, code, kind = b'{}', 403, 'application/json'
                 elif self.path == '/state':
                     body, code, kind = json.dumps(state).encode(), 200, 'application/json'
+                elif self.path == '/rules':
+                    body, code, kind = json.dumps(rules).encode(), 200, 'application/json'
                 elif self.path == '/camera.jpg' and camera:
                     body, code, kind = StandInBridge.JPEG, 200, 'image/jpeg'
                 else:
                     body, code, kind = b'{"error": "no"}', 404, 'application/json'
+                self.answer(code, body, kind)
+
+            def answer(self, code, body, kind='application/json'):
                 self.send_response(code)
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if self.headers.get('Host') not in allowed or self.path != '/rules':
+                    return self.answer(404, b'{"error": "no"}')
+                posts.append(request)
+                # In the order of RuleSet::replace: an unchanged document wins over a stale base.
+                if request['xml'] == rules['xml']:
+                    reply = {'ok': True, 'reason': 'identical to the live rules; nothing changed'}
+                elif request['base_revision'] != rules['revision']:
+                    reply = {'ok': False, 'reason': f'rules changed: the live revision is {rules["revision"]}'}
+                elif 'robot refuses' in request['xml']:
+                    reply = {'ok': False, 'reason': 'the robot refused this'}
+                else:
+                    rules.update(xml=request['xml'], revision=rules['revision'] + 1, source='live')
+                    reply = {'ok': True, 'reason': f'applied rules revision {rules["revision"]}'}
+                self.answer(200, json.dumps(reply).encode())
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -584,6 +610,143 @@ class Launcher(StandIns):
         marks = [b['text'] for b in self.call('GET', '/api/run?id=last')[1]['bookmarks']]
         self.assertIn('match start', marks)
         self.assertIn('match reset', marks)
+
+    @staticmethod
+    def _draft(hp=40, action='retreat_home', name='Low'):
+        return {'boxes': [{'name': name, 'action': action, 'conditions': [
+            {'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': hp}]}], 'default': 'patrol', 'default_name': 'Default'}
+
+    def _rule_files(self):
+        run = self.call('GET', '/api/run?id=last')[1]
+        return sorted(os.listdir(os.path.join(run['dir'], 'rules')))
+
+    def test_rule_boxes_without_a_running_robot(self):
+        self.launch()
+        data = self.call('GET', '/api/behavior/rules')[1]
+        self.assertFalse(data['available'])
+        self.assertEqual(data['reason'], 'no simulation is running')
+        self.assertEqual(data['options']['stats'][0]['value'], 'hp')      # the page can still draw its controls
+        self.assertEqual(self.call('GET', '/api/behavior/history')[1], {'versions': []})
+        self.assertEqual(self.call('POST', '/api/behavior/apply', {'rules': self._draft(), 'base_revision': 0})[0], 409)
+
+    def test_rule_box_check_export_and_import_need_no_robot(self):
+        self.launch()
+        status, result = self.call('POST', '/api/behavior/check', {'rules': self._draft()})
+        self.assertEqual(status, 200)
+        self.assertTrue(result['ok'])
+        self.assertIn('<CompareStat', result['xml'])
+        self.assertEqual(self.call('POST', '/api/behavior/check', {'rules': self._draft(hp=250)})[1]['errors'][0]['message'],
+                         'hp value must be from 0 to 100')
+        self.assertEqual(self.call('POST', '/api/behavior/check', {'rules': 'nope'})[0], 400)
+        self.assertEqual(self.call('POST', '/api/behavior/check', [1])[0], 400)
+        self.assertEqual(self.call('POST', '/api/behavior/nope', {})[0], 404)
+        status, exported = self.call('POST', '/api/behavior/export', {'rules': self._draft()})
+        self.assertEqual((status, exported['xml']), (200, result['xml']))
+        self.assertEqual(self.call('POST', '/api/behavior/export', {'rules': self._draft(hp=250)})[0], 422)
+        status, imported = self.call('POST', '/api/behavior/import', {'xml': result['xml']})
+        self.assertEqual((status, imported['rules']), (200, self._draft()))
+        self.assertTrue(imported['check']['ok'])
+        status, bad = self.call('POST', '/api/behavior/import', {'xml': '<root>'})
+        self.assertEqual(status, 422)
+        self.assertIn('not valid XML', bad['error'])
+        self.assertEqual(self.call('POST', '/api/behavior/import', {'xml': 5})[0], 400)
+
+    def test_save_as_default_writes_only_the_default_file(self):
+        path = os.path.join(self.state, 'saved_rules.xml')
+        self.launch({'ARC_SENTRY_RULES_FILE': path})
+        self.assertEqual(self.call('POST', '/api/behavior/save-default', {'rules': self._draft(hp=250)})[0], 422)
+        self.assertFalse(os.path.exists(path))
+        status, reply = self.call('POST', '/api/behavior/save-default', {'rules': self._draft()})
+        self.assertEqual(status, 200)
+        self.assertIn('next run', reply['message'])
+        with open(path, encoding='utf-8') as handle:
+            self.assertIn('name="Low"', handle.read())
+        self.assertEqual(os.listdir(self.state).count('saved_rules.xml'), 1)
+        self.assertFalse([n for n in os.listdir(self.state) if n.startswith('.sentry_rules.')])
+
+    def test_apply_conflict_history_and_revert(self):
+        bridge = StandInBridge(int(self.env['ARC_BRIDGE_PORT']))
+        try:
+            self._ready('sentry_vs_opponent.yaml', view='visual')
+            live = self.call('GET', '/api/behavior/rules')[1]
+            self.assertTrue(live['available'])
+            self.assertEqual((live['revision'], live['source'], live['xml']), (0, 'file', StandInBridge.RULES))
+            self.assertEqual(live['rules']['default'], 'patrol')
+            self.assertTrue(live['check']['ok'])
+
+            # A draft with an error never reaches the robot.
+            status, refused = self.call('POST', '/api/behavior/apply', {'rules': self._draft(hp=250), 'base_revision': 0})
+            self.assertEqual(status, 422)
+            self.assertEqual(refused['check']['errors'][0]['box'], 0)
+            self.assertEqual(bridge.rule_posts, [])
+            for bad in ({'rules': self._draft()}, {'rules': self._draft(), 'base_revision': True},
+                        {'rules': self._draft(), 'base_revision': -1}):
+                self.assertEqual(self.call('POST', '/api/behavior/apply', bad)[0], 400)
+
+            status, applied = self.call('POST', '/api/behavior/apply', {'rules': self._draft(), 'base_revision': 0})
+            self.assertEqual((status, applied['changed'], applied['revision']), (200, True, 1))
+            self.assertEqual(bridge.rule_posts[-1]['base_revision'], 0)
+            self.assertEqual(bridge.rules['source'], 'live')
+            # The starting rules are saved too, so the first change can be undone.
+            files = self._rule_files()
+            self.assertEqual(len(files), 2)
+            self.assertRegex(files[0], r'^\d{8}-\d{6}-\d{3}-r0-start\.xml$')
+            self.assertRegex(files[1], r'^\d{8}-\d{6}-\d{3}-r1-apply\.xml$')
+            versions = self.call('GET', '/api/behavior/history')[1]['versions']
+            self.assertEqual([(v['revision'], v['kind']) for v in versions], [(1, 'apply'), (0, 'start')])
+            self.assertRegex(versions[0]['time'], r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$')
+            marks = [b['text'] for b in self.call('GET', '/api/run?id=last')[1]['bookmarks']]
+            self.assertIn('behavior rules: apply revision 1', marks)
+
+            # Sending what is already live changes nothing and adds no version.
+            status, same = self.call('POST', '/api/behavior/apply', {'rules': self._draft(), 'base_revision': 1})
+            self.assertEqual((status, same['changed'], same['revision']), (200, False, 1))
+            self.assertEqual(len(self._rule_files()), 2)
+
+            # Someone else applied first: this draft is stale.
+            status, stale = self.call('POST', '/api/behavior/apply', {'rules': self._draft(hp=30), 'base_revision': 0})
+            self.assertEqual(status, 409)
+            self.assertEqual(stale['error'], 'rules changed, reload')
+            self.assertTrue(stale['stale'])
+            self.assertEqual(len(self._rule_files()), 2)
+
+            # The robot's own refusal is not mistaken for a conflict.
+            status, refused = self.call('POST', '/api/behavior/apply', {
+                'rules': self._draft(name='the robot refuses this'), 'base_revision': 1})
+            self.assertEqual(status, 422)
+            self.assertEqual(refused['error'], 'the robot refused this')
+            self.assertNotIn('stale', refused)
+            self.assertEqual(len(self._rule_files()), 2)
+
+            # Revert sends the saved text and is itself a version.
+            start = versions[-1]['id']
+            status, reverted = self.call('POST', '/api/behavior/revert', {'id': start, 'base_revision': 1})
+            self.assertEqual((status, reverted['changed'], reverted['revision']), (200, True, 2))
+            self.assertEqual(bridge.rules['xml'], StandInBridge.RULES)
+            self.assertEqual(self.call('GET', '/api/behavior/history')[1]['versions'][0]['kind'], 'revert')
+            status, stale = self.call('POST', '/api/behavior/revert', {'id': start, 'base_revision': 1})
+            self.assertEqual(status, 200)                     # identical to the live text, so not stale
+            self.assertFalse(stale['changed'])
+
+            self.assertEqual(self.call('POST', '/api/behavior/revert', {'id': '../../etc/passwd', 'base_revision': 2})[0], 409)
+            self.assertEqual(self.call('POST', '/api/behavior/revert',
+                                       {'id': '20200101-000000-000-r9-apply.xml', 'base_revision': 2})[0], 409)
+            status, exported = self.call('POST', '/api/behavior/export', {})
+            self.assertEqual((status, exported['xml']), (200, StandInBridge.RULES))
+        finally:
+            bridge.close()
+
+    def test_rules_the_boxes_cannot_show_are_still_reported(self):
+        bridge = StandInBridge(int(self.env['ARC_BRIDGE_PORT']))
+        bridge.rules['xml'] = '<!DOCTYPE root>' + StandInBridge.RULES
+        try:
+            self._ready('sentry_vs_opponent.yaml', view='visual')
+            live = self.call('GET', '/api/behavior/rules')[1]
+            self.assertTrue(live['available'])
+            self.assertIsNone(live['rules'])
+            self.assertIn('document type', live['parse_error'])
+        finally:
+            bridge.close()
 
     def test_page_has_the_operator_panels(self):
         self.launch()

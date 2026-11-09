@@ -40,17 +40,19 @@ Host header, so no other web page or local process can drive it.
 import http.server
 import json
 import os
+import re
 import secrets
 import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import webbrowser
 
-from . import cli, docker, match, metrics, paths, runs, runsummary, scenario as scenario_mod
+from . import behavior_rules, cli, docker, match, metrics, paths, runs, runsummary, scenario as scenario_mod
 from .backends import get as get_backend
 
 ARC = os.path.join(paths.REPO_ROOT, 'arc')
@@ -60,6 +62,10 @@ LOG_LIMIT = 4000
 # Overridable so tests can substitute a stand-in, like docker.DOCKER.
 XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN', 'xdg-open')
 TIMELINE_POINTS = 600
+# "Save as default" writes the file the next run loads. Overridable so tests leave it alone.
+DEFAULT_RULES_FILE = os.environ.get('ARC_SENTRY_RULES_FILE') or os.path.join(
+    paths.REPO_ROOT, 'simulation', 'sentry_sim', 'behavior_trees', 'sentry_rules.xml')
+RULES_VERSION = re.compile(r'(\d{8})-(\d{6})-\d{3}-r(\d+)-(start|apply|revert)\.xml')
 
 
 def _string_constant(path, name):
@@ -249,6 +255,7 @@ class Launcher:
         self._health_lock = threading.Lock()
         self._health = (0.0, None, None)
         self._relay = (None, None)        # (run id, bridge_relay.Relay) when direct is refused
+        self._rules_lock = threading.Lock()
 
     # ---- log ------------------------------------------------------------
     def log(self, line):
@@ -568,6 +575,165 @@ class Launcher:
                 entry['alive'] = {'value': robot.get('current_hp', 0) > 0, 'source': 'HP test value'}
             data['behavior'] = received.get('behavior')
         return data
+
+    # ---- behavior rules ----------------------------------------------------
+    def _rules_live(self):
+        """(text, revision, source from the bridge, None) or (None, reason)."""
+        result, reason = self._bridge('/rules', timeout=3.0)
+        if result is None:
+            return None, reason
+        data = json.loads(result[1])
+        if result[0] != 200:
+            return None, data.get('error', 'the rules are not available')
+        return data, None
+
+    def behavior_rules(self):
+        live, reason = self._rules_live()
+        if live is None:
+            return {'available': False, 'reason': reason, 'options': behavior_rules.OPTIONS}
+        data = dict(live, available=True, options=behavior_rules.OPTIONS, rules=None, parse_error=None, check=None)
+        try:
+            data['rules'] = behavior_rules.parse(live['xml'])
+        except behavior_rules.RulesError as error:
+            data['parse_error'] = str(error)         # the robot took a file boxes cannot show
+        else:
+            data['check'] = behavior_rules.check(data['rules'])
+        return data
+
+    def behavior_history(self):
+        run = cli.status_data(deps=False, probe=False)['run']
+        directory = os.path.join(run['dir'], 'rules') if run else None
+        if not directory or not os.path.isdir(directory):
+            return {'versions': []}
+        versions = []
+        for name in sorted(os.listdir(directory), reverse=True):
+            found = RULES_VERSION.fullmatch(name)
+            if found:
+                date, clock = found[1], found[2]
+                versions.append({'id': name, 'revision': int(found[3]), 'kind': found[4],
+                                 'time': f'{date[:4]}-{date[4:6]}-{date[6:]} {clock[:2]}:{clock[2:4]}:{clock[4:]}'})
+        return {'versions': versions}
+
+    def _rules_save(self, run, text, revision, kind):
+        directory = os.path.join(run['dir'], 'rules')
+        os.makedirs(directory, exist_ok=True)
+        now = time.time()
+        stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(now))
+        path = os.path.join(directory, f'{stamp}-{int(now * 1000) % 1000:03d}-r{revision}-{kind}.xml')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+
+    def _rules_send(self, run, text, base, kind):
+        """Give rules to the robot: (HTTP status, answer). Only what it took enters the history."""
+        with self._rules_lock:
+            live, reason = self._rules_live()
+            if live is None:
+                return 409, {'error': reason}
+            result, reason = self._bridge('/rules', timeout=3.0, body={'xml': text, 'base_revision': base})
+            if result is None:
+                return 409, {'error': reason}
+            reply = json.loads(result[1])
+            if result[0] != 200:
+                return 409, {'error': reply.get('error', 'the bridge refused the rules')}
+            answer = reply.get('reason', '')
+            if not reply.get('ok'):
+                if answer.startswith('rules changed'):
+                    return 409, {'error': 'rules changed, reload', 'stale': True, 'reason': answer}
+                return 422, {'error': answer or 'the robot refused the rules'}
+            applied = re.fullmatch(r'applied rules revision (\d+)', answer)
+            if not applied:              # identical to what is running: nothing happened
+                return 200, {'ok': True, 'changed': False, 'revision': live['revision'], 'message': answer}
+            revision = int(applied[1])
+            if not self.behavior_history()['versions']:      # so the first change can be undone
+                self._rules_save(run, live['xml'], live['revision'], 'start')
+            self._rules_save(run, text, revision, kind)
+            runsummary.add_bookmark(run['dir'], f'behavior rules: {kind} revision {revision}')
+            return 200, {'ok': True, 'changed': True, 'revision': revision, 'message': answer}
+
+    @staticmethod
+    def _rules_base(body):
+        base = body.get('base_revision')
+        if isinstance(base, bool) or not isinstance(base, int) or base < 0:
+            raise behavior_rules.RulesError('Expected the revision these rules were based on')
+        return base
+
+    @staticmethod
+    def _rules_checked(body):
+        """(the check result, None) for a draft with no errors, or (None, the 422 answer)."""
+        result = behavior_rules.check(behavior_rules.normalize(body.get('rules')))
+        if result['ok']:
+            return result, None
+        return None, (422, {'error': result['errors'][0]['message'], 'check': result})
+
+    def behavior_apply(self, body):
+        run = self._match_run()
+        base = self._rules_base(body)
+        result, refused = self._rules_checked(body)
+        return refused or self._rules_send(run, result['xml'], base, 'apply')
+
+    def behavior_revert(self, body):
+        run = self._match_run()
+        base = self._rules_base(body)
+        name = str(body.get('id', ''))
+        if not RULES_VERSION.fullmatch(name):
+            raise ActionError('unknown rules version')
+        try:
+            with open(os.path.join(run['dir'], 'rules', name), encoding='utf-8') as handle:
+                text = handle.read()
+        except OSError:
+            raise ActionError('that rules version is not saved in this run') from None
+        return self._rules_send(run, text, base, 'revert')
+
+    def behavior_export(self, body):
+        if body.get('rules') is None:
+            live, reason = self._rules_live()
+            if live is None:
+                raise ActionError(reason)
+            return 200, {'xml': live['xml'], 'filename': 'sentry_rules.xml'}
+        result, refused = self._rules_checked(body)
+        return refused or (200, {'xml': result['xml'], 'filename': 'sentry_rules.xml'})
+
+    @staticmethod
+    def behavior_import(body):
+        text = body.get('xml')
+        if not isinstance(text, str):
+            raise behavior_rules.RulesError('Expected the rules text')
+        try:
+            parsed = behavior_rules.parse(text)
+        except behavior_rules.RulesError as error:
+            return 422, {'error': str(error)}
+        return 200, {'rules': parsed, 'check': behavior_rules.check(parsed)}
+
+    def behavior_save_default(self, body):
+        result, refused = self._rules_checked(body)
+        if refused:
+            return refused
+        directory = os.path.dirname(DEFAULT_RULES_FILE)
+        descriptor, temporary = tempfile.mkstemp(dir=directory, prefix='.sentry_rules.')
+        try:
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+                handle.write(result['xml'])
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, DEFAULT_RULES_FILE)
+        except OSError as error:
+            os.unlink(temporary)
+            raise ActionError(f'could not save the default rules: {error}') from None
+        return 200, {'ok': True, 'message': 'Saved as the default. The next run starts with these rules; '
+                                            'the robot keeps its current ones until you Apply.'}
+
+    def behavior_post(self, action, body):
+        """(HTTP status, answer) for POST /api/behavior/<action>."""
+        if not isinstance(body, dict):
+            return 400, {'error': 'Expected a JSON object'}
+        try:
+            if action == 'check':
+                return 200, behavior_rules.check(behavior_rules.normalize(body.get('rules')))
+            handler = {'apply': self.behavior_apply, 'revert': self.behavior_revert,
+                       'export': self.behavior_export, 'import': self.behavior_import,
+                       'save-default': self.behavior_save_default}.get(action)
+            return handler(body) if handler else (404, {'error': 'not found'})
+        except behavior_rules.RulesError as error:
+            return 400, {'error': str(error)}
 
     def match_action(self, body):
         run = self._match_run()
@@ -911,6 +1077,10 @@ def make_handler(launcher, port_ref):
                     return self._send(404, {'error': str(error)})
             if path == '/api/match':
                 return self._send(200, launcher.match_status())
+            if path == '/api/behavior/rules':
+                return self._send(200, launcher.behavior_rules())
+            if path == '/api/behavior/history':
+                return self._send(200, launcher.behavior_history())
             if path == '/api/parity':
                 return self._send(200, launcher.parity_data())
             if path == '/api/runs':
@@ -938,6 +1108,8 @@ def make_handler(launcher, port_ref):
             try:
                 if path == '/api/control':
                     return self._send(200, launcher.operator_action(body))
+                if path.startswith('/api/behavior/'):
+                    return self._send(*launcher.behavior_post(path[len('/api/behavior/'):], body))
                 if path == '/api/start':
                     launcher.start(str(body.get('scenario', '')), str(body.get('view', 'visual')),
                                    str(body.get('source_mode', 'stable')), body.get('controls_checkout', ''),

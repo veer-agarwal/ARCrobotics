@@ -17,6 +17,7 @@ both the host tests and the real sentry_tree are run against. editor_errors()
 adds what the dashboard needs on top: unique names, because the firing box is
 found by name.
 """
+import json
 import re
 from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
@@ -28,7 +29,7 @@ NOT_WIRED_STATS = ('points', 'attacked', 'time_left')
 # loader: `box > 64` is checked before the final Decide, which counts as a box.
 MAX_BOXES = 63
 MAX_NAME = 80
-MAX_XML_BYTES = 64 * 1024
+MAX_XML_BYTES = 64 * 1024             # RULES_POST_LIMIT in dashboard_bridge.py
 
 # What the dashboard's dropdowns offer. Entries with wired False are shown greyed.
 OPTIONS = {
@@ -52,7 +53,7 @@ OPTIONS = {
 }
 
 # Kept word for word in the file, so unchanged rules write back unchanged.
-HEADER = '''<?xml version="1.0"?>
+_HEADER = '''<?xml version="1.0"?>
 <!-- Sentry rule boxes, BehaviorTree.CPP v3 format. sentry_match.xml ticks
      this tree only while the referee, clock, match and action guards pass.
      Boxes are checked top to bottom and the first match decides. Each box is
@@ -61,9 +62,14 @@ HEADER = '''<?xml version="1.0"?>
      CompareStat: subject self; stat hp (0-100), heat, or ammo (the dashboard's
      manual simulation value; an unknown ammo value never matches); op lt, le,
      eq, ge or gt; value a whole number.
-     Decide actions: patrol, retreat_home, hold_position (see RuleAction).
-     These defaults reproduce the earlier RobotHealthy(63, 350) policy. -->
-'''
+     Decide actions: patrol, retreat_home, hold_position (see RuleAction).'''
+# True only of the rules that shipped, so it is not written over edited ones.
+_SHIPPED_NOTE = '\n     These defaults reproduce the earlier RobotHealthy(63, 350) policy.'
+_SHIPPED = {'boxes': [{'name': 'Low health retreat', 'action': 'retreat_home',
+                       'conditions': [{'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': 63}]},
+                      {'name': 'Overheat retreat', 'action': 'retreat_home',
+                       'conditions': [{'subject': 'self', 'stat': 'heat', 'op': 'gt', 'value': 350}]}],
+            'default': 'patrol', 'default_name': 'Default'}
 
 _EXPLICIT_TAGS = ('Action', 'Condition', 'Control', 'Decorator')    # <Action ID="Decide"/> form
 _DIGITS = re.compile(r'[0-9]+\Z')
@@ -210,7 +216,9 @@ def to_xml(rules):
                          + f'{inner}</Sequence>\n')
         body = (f'{outer}<WhileDoElse name={quoteattr(box["name"])}>\n{condition}'
                 f'{_decide(box["name"], box["action"], inner)}{body}{outer}</WhileDoElse>\n')
-    return (f'{HEADER}<root main_tree_to_execute="Rules">\n  <BehaviorTree ID="Rules">\n'
+    shipped = (dict(rules, default_name=rules.get('default_name', 'Default')) == _SHIPPED)
+    header = f'{_HEADER}{_SHIPPED_NOTE if shipped else ""} -->\n'
+    return (f'{header}<root main_tree_to_execute="Rules">\n  <BehaviorTree ID="Rules">\n'
             f'{body}  </BehaviorTree>\n</root>\n')
 
 
@@ -509,7 +517,8 @@ def check(rules):
     xml = None
     if not errors:
         xml = to_xml(rules)
-        if len(xml.encode('utf-8')) > MAX_XML_BYTES:
+        # Measured as the bridge will receive it: the whole document in a JSON body.
+        if len(json.dumps({'xml': xml, 'base_revision': 2 ** 31}).encode()) > MAX_XML_BYTES:
             errors.append({'box': None, 'condition': None,
                            'message': f'the rules are larger than {MAX_XML_BYTES // 1024} KB'})
             xml = None

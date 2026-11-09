@@ -69,6 +69,18 @@ class RoundTrip(unittest.TestCase):
     def test_the_most_boxes_the_loader_takes(self):
         self.assert_round_trip(ruleset(*[box(f'B{i}', cond(value=i % 100)) for i in range(rules.MAX_BOXES)]))
 
+    def test_edited_rules_do_not_claim_to_be_the_old_policy(self):
+        shipped = rules.parse((TREES / 'sentry_rules.xml').read_text())
+        self.assertIn('RobotHealthy', rules.to_xml(shipped))
+        shipped['boxes'][0]['conditions'][0]['value'] = 40
+        self.assertNotIn('RobotHealthy', rules.to_xml(shipped))
+        self.assertEqual(rules.parse(rules.to_xml(shipped)), shipped)
+
+    def test_the_limit_is_the_bridges(self):
+        source = (REPO / 'simulation/arc_dashboard/dashboard_bridge.py').read_text()
+        self.assertEqual(rules.MAX_XML_BYTES, 64 * 1024)
+        self.assertIn('RULES_POST_LIMIT = 64 * 1024', source)
+
     def test_generated_text_is_accepted(self):
         self.assertEqual(verdict(rules.to_xml(ruleset(box('A', cond(), cond('heat'))))), (True, ''))
 
