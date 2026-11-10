@@ -215,6 +215,21 @@ class ShooterGate(unittest.TestCase):
             self.assertEqual(run(empty), 1)
 
 
+class GateBudgets(unittest.TestCase):
+    def gates(self, kind):
+        with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
+            return {n: (c, t) for n, c, t in gazebo.gates(scenario.load(VS))}
+
+    def test_mac_doubles_budgets_and_inner_ros2_timeouts(self):
+        linux, mac = self.gates('linux'), self.gates('macos')
+        self.assertEqual(linux.keys(), mac.keys())
+        for name in linux:
+            self.assertEqual(mac[name][1], linux[name][1] * gazebo.MACOS_GATE_SCALE, name)
+        self.assertIn('timeout 30 ros2 topic echo', linux['plates'][0])
+        self.assertIn('timeout 60 ros2 topic echo', mac['plates'][0])
+        self.assertNotIn('timeout 30 ros2', mac['plates'][0])
+
+
 class Dockerfile(unittest.TestCase):
     def test_existing_group_id_is_reused(self):
         # macOS users are in staff (gid 20), which is dialout in Ubuntu.

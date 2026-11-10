@@ -20,6 +20,7 @@ What it can run today is enforced by capability_errors().
 """
 import math
 import os
+import re
 import shlex
 
 from .. import hostgpu, contract, paths
@@ -502,12 +503,29 @@ def _echo_once(topic, timeout, msg_type=None):
             + (f' {msg_type}' if msg_type else '') + ' >/dev/null')
 
 
+# Readiness gates are wall-clock budgets around Python ros2 CLI calls. In a Mac
+# Docker VM each call takes 6-9 s and the world runs slower than real time, so
+# the plates gate (four echoes in a row) missed its 60 s. macOS doubles every
+# gate's budget and each `timeout N ros2 ...` inside it; other hosts are unchanged.
+MACOS_GATE_SCALE = 2
+_ROS_CALL_TIMEOUT = re.compile(r'\btimeout (\d+) ros2 ')
+
+
 def gates(scenario):
     """Readiness gates, in order: (name, shell command run in the container, timeout s).
 
     Each must exit 0. They prove the world is up and data flows, not just that
     a process started.
     """
+    out = _gates(scenario)
+    if hostgpu.host_kind() != 'macos':
+        return out
+    scale = MACOS_GATE_SCALE
+    return [(name, _ROS_CALL_TIMEOUT.sub(lambda m: f'timeout {int(m.group(1)) * scale} ros2 ', shell),
+             timeout * scale) for name, shell, timeout in out]
+
+
+def _gates(scenario):
     robot = sentry(scenario)
     topics = ' '.join(shlex.quote(t) for t in required_topics(scenario))
     out = [
