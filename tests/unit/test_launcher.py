@@ -337,25 +337,73 @@ class Launcher(StandIns):
         self.assertIn('Headless / Testing', body['error'])
         self.assertEqual(self.call('POST', '/api/start', {'scenario': 'x.yaml', 'view': 'gui'})[0], 409)
 
-    def test_macos_visual_run_opens_windows_through_xquartz(self):
-        self.launch(env={'ARC_HOST_KIND': 'macos',
-                         'DISPLAY': '/private/tmp/com.apple.launchd.X1/org.xquartz:0'})
+    def test_macos_visual_run_opens_windows_over_vnc(self):
+        # No XQuartz (DISPLAY unset): a Mac shows each window over VNC instead.
+        self.launch(env={'ARC_HOST_KIND': 'macos'})
         self.call('POST', '/api/start', {'scenario': 'sentry_vs_opponent.yaml'})
         s = self.wait_job('start')
         self.assertEqual(s['job']['rc'], 0, self.log())
         with open(os.path.join(self.state, 'docker.log')) as handle:
             log = handle.read()
-        self.assertIn('DISPLAY=host.docker.internal:0', log)               # XQuartz over TCP
         self.assertNotIn('X11-unix', log)                                   # no socket to share
         self.assertIn('gpu-macos.yaml', log)
         self.assertTrue(s['views']['available'], s['views'])
         self.assertEqual(self.call('POST', '/api/view', {'which': 'rviz'})[0], 200)
+        with open(os.path.join(self.state, 'opened')) as handle:
+            self.assertRegex(handle.read(), r'vnc://:[0-9a-f]{8}@127\.0\.0\.1:5901')
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'xhost')))
+        self.call('POST', '/api/stop', {})
+        self.wait_job('stop')
+
+    @unittest.skipUnless(os.path.isdir('/tmp/.X11-unix'), 'no X11 socket directory here (Linux desktop only)')
+    def test_open_gazebo_and_rviz_on_a_visual_run(self):
+        self.launch(env={'DISPLAY': ':99'})
+        self.assertEqual(self.call('POST', '/api/view', {'which': 'gazebo'})[0], 409)   # nothing runs
+        self.call('POST', '/api/start', {'scenario': 'sentry_vs_opponent.yaml'})
+        s = self.wait_job('start')
+        self.assertEqual(s['job']['rc'], 0, self.log())
+        with open(os.path.join(self.state, 'args')) as handle:
+            self.assertIn('headless:=true', handle.read())                 # headless world
+        self.assertEqual(s['views'], {'available': True, 'gazebo': False, 'rviz': False,
+                                      'reason': None})
+        for which in ('gazebo', 'rviz'):
+            code, body = self.call('POST', '/api/view', {'which': which})
+            self.assertEqual(code, 200, body)
+        self.assertIn('already open', json.dumps(self.call('POST', '/api/view', {'which': 'rviz'})[1]))
+        time.sleep(3.2)                                                     # the status cache
+        views = self.status()['views']
+        self.assertTrue(views['gazebo'] and views['rviz'], views)
         with open(os.path.join(self.state, 'xhost')) as handle:
-            self.assertIn('+localhost', handle.read())
+            self.assertIn('+SI:localuser:', handle.read())                  # granted on first use
+        self.assertEqual(self.call('POST', '/api/view', {'which': 'blender'})[0], 409)
         self.call('POST', '/api/stop', {})
         self.wait_job('stop')
         with open(os.path.join(self.state, 'xhost')) as handle:
-            self.assertIn('-localhost', handle.read())
+            self.assertIn('-SI:localuser:', handle.read())                  # revoked at stop
+
+    def test_no_windows_for_a_run_without_a_display(self):
+        self.launch()                                                       # no DISPLAY
+        self.call('POST', '/api/start', {'scenario': 'check_opponent_spin.yaml', 'view': 'visual'})
+        s = self.wait_job('start')
+        self.assertFalse(s['views']['available'])
+        self.assertIn('without a desktop display', s['views']['reason'])
+        code, body = self.call('POST', '/api/view', {'which': 'gazebo'})
+        self.assertEqual(code, 409)
+        self.assertIn('no desktop display', body['error'])
+
+    def test_headless_runs_never_open_windows(self):
+        self.launch(env={'DISPLAY': ':99'})                                  # a desktop is there
+        self.call('POST', '/api/start', {'scenario': 'opponent_spin.yaml', 'view': 'headless'})
+        s = self.wait_job('start')
+        self.assertEqual(s['job']['rc'], 0, self.log())
+        with open(os.path.join(self.state, 'docker.log')) as handle:
+            self.assertNotIn('DISPLAY=', handle.read())                      # no X11 at all
+        self.assertFalse(s['views']['available'])
+        self.assertIn('Headless / Testing', s['views']['reason'])
+        code, body = self.call('POST', '/api/view', {'which': 'rviz'})
+        self.assertEqual(code, 409)
+        self.assertIn('Headless / Testing', body['error'])
+        self.assertEqual(self.call('POST', '/api/start', {'scenario': 'x.yaml', 'view': 'gui'})[0], 409)
 
     @unittest.skipUnless(os.path.isdir('/tmp/.X11-unix'), 'no X11 socket directory here (Linux desktop only)')
     def test_any_scenario_can_open_windows_in_visual_mode(self):

@@ -735,7 +735,8 @@ class Launcher:
         views = {'available': False, 'gazebo': False, 'rviz': False, 'reason': None}
         if active and run['state'] == 'ready' and loaded:
             raw = runs.read(run['dir']) or {}
-            views['available'] = bool(raw.get('display')) and run['view'] != 'headless'
+            views['available'] = ((bool(raw.get('display')) or hostgpu.host_kind() == 'macos')
+                                  and run['view'] != 'headless')
             if run['view'] == 'headless':
                 views['reason'] = ('Headless / Testing mode: no windows in this run. Start it in '
                                    'Visual / Interactive mode to open Gazebo or RViz.')

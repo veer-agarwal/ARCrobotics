@@ -248,5 +248,80 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
 
+class VncViews(unittest.TestCase):
+    """macOS windows: a virtual display per view, served over VNC."""
+
+    def setUp(self):
+        self.loaded = scenario.load(VS)
+
+    def test_patterns_never_match_the_script_itself(self):
+        # pgrep/pkill -f see the whole `bash -c` text; a pattern that matches it
+        # kills the script (exit 143) or finds a server that is not there.
+        import re
+        for which in gazebo.VIEWS:
+            number = gazebo.VNC_DISPLAYS[which][0]
+            script = gazebo.view_shell(self.loaded, which, '/runs/x/log', vnc_password='abcd1234')
+            patterns = [gazebo.VIEW_PATTERNS[which], f'[X]vfb :{number} ',
+                        f'[m]atchbox-window-manager -display :{number}',
+                        f'[x]11vnc -display :{number} ']
+            for pattern in patterns:
+                self.assertIn(pattern, script)
+                self.assertIsNone(re.search(pattern, script), (which, pattern))
+
+    def test_each_view_has_its_own_display_and_port(self):
+        rviz = gazebo.view_shell(self.loaded, 'rviz', '/runs/x/log', vnc_password='abcd1234')
+        gz = gazebo.view_shell(self.loaded, 'gazebo', '/runs/x/log', vnc_password='abcd1234')
+        self.assertIn('export DISPLAY=:91;', rviz)
+        self.assertIn('-rfbport 5901 -localhost', rviz)
+        self.assertIn('export DISPLAY=:92;', gz)
+        self.assertIn('-rfbport 5902 -localhost', gz)
+        self.assertIn('-passwd abcd1234', rviz)
+
+    def test_linux_views_are_unchanged(self):
+        script = gazebo.view_shell(self.loaded, 'rviz', '/runs/x/log')
+        self.assertNotIn('Xvfb', script)
+        self.assertNotIn('DISPLAY=', script)
+
+    def test_the_image_has_the_display_tools(self):
+        with open(os.path.join(paths.REPO_ROOT, 'docker', 'Dockerfile')) as handle:
+            text = handle.read()
+        for package in ('xvfb', 'x11vnc', 'matchbox-window-manager'):
+            self.assertIn(package, text)
+
+
+class StreamRelay(unittest.TestCase):
+    def test_bytes_cross_both_ways(self):
+        import socket
+        import sys
+        import threading
+        from arc_sim import stream_relay
+        server = socket.socket()
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        target = server.getsockname()[1]
+
+        def echo():
+            peer, _ = server.accept()
+            peer.sendall(b'RFB 003.008\n')
+            peer.sendall(peer.recv(64).upper())
+            peer.close()
+        threading.Thread(target=echo, daemon=True).start()
+        argv = [sys.executable, os.path.join(paths.REPO_ROOT, 'arc_sim', 'stream_relay.py'),
+                '--connect', str(target)]
+        ready = []
+        threading.Thread(target=stream_relay.serve, args=(0, argv, ready.append),
+                         daemon=True).start()
+        for _ in range(50):
+            if ready:
+                break
+            __import__('time').sleep(0.05)
+        client = socket.create_connection(('127.0.0.1', ready[0]), timeout=10)
+        self.assertEqual(client.recv(12), b'RFB 003.008\n')
+        client.sendall(b'hello')
+        self.assertEqual(client.recv(5), b'HELLO')
+        client.close()
+        server.close()
+
+
 if __name__ == '__main__':
     unittest.main()

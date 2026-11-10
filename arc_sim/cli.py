@@ -279,6 +279,11 @@ def _stop(backend, run_dir, process=None, dry_run=False):
                 time.sleep(0.1)
     if state.get('display_granted'):
         hostgpu.revoke_display(state['display_granted'])
+    for pid in (state.get('vnc_relays') or {}).values():
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
     runs.write(run_dir, state='stopped', stopped_at=time.time())
     try:
         runsummary.write(run_dir)
@@ -614,33 +619,70 @@ def cmd_view(args):
     run_dir, state = _current_run_scenario()
     loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
     log = f'{backend.RUNS_MOUNT}/{os.path.basename(run_dir)}/{args.which}_window.log'
+    # A Mac shows the window over VNC (no XQuartz): see _open_vnc_view.
+    vnc = hostgpu.host_kind() == 'macos'
+    password = (state.get('vnc_password') or __import__('secrets').token_hex(4)) if vnc else None
     argv = backend.exec_command(['docker'] if args.dry_run else docker.command(),
-                                backend.view_shell(loaded, args.which, log))
+                                backend.view_shell(loaded, args.which, log, vnc_password=password))
     if args.dry_run:
         say(f'  $ {_quote(argv)}')
         return 0
-    if not os.environ.get('DISPLAY'):
+    if not vnc and not os.environ.get('DISPLAY'):
         raise Abort('There is no desktop display here (DISPLAY is not set), so no window can open.')
     if state.get('state') != 'ready':
         raise Abort(f'The run {os.path.basename(run_dir)} is {state.get("state")}, not ready yet.')
     if state.get('view') == 'headless':
         raise Abort('This run is in Headless / Testing mode, so no window can open. Start it '
                     'in Visual mode to use Gazebo or RViz.')
-    if not state.get('display'):
+    if not vnc and not state.get('display'):
         raise Abort('This run was started without a desktop display, so it cannot open windows. '
                     'Stop it and start it again from your desktop session.')
     if not docker.ensure_access(say):
         return 1
-    user = __import__('getpass').getuser()
-    if not state.get('display_granted') and hostgpu.grant_display(user):
-        runs.write(run_dir, display_granted=user)
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    if vnc:
+        runs.write(run_dir, vnc_password=password)
+    else:
+        user = __import__('getpass').getuser()
+        if not state.get('display_granted') and hostgpu.grant_display(user):
+            runs.write(run_dir, display_granted=user)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=90)
     text = (result.stdout + result.stderr).strip()
     if result.returncode != 0:
         raise Abort(f'{args.which} did not open: {text or f"exit code {result.returncode}"}')
     name = {'gazebo': 'Gazebo', 'rviz': 'RViz'}[args.which]
+    if vnc:
+        _open_vnc_view(run_dir, backend, args.which, password)
     say(f'{name} is already open.' if 'already open' in text else f'{name} opened.')
     return 0
+
+
+def _open_vnc_view(run_dir, backend, which, password):
+    """macOS: forward the view's VNC port to 127.0.0.1 and open it in Screen Sharing.
+
+    One stream_relay process per port, kept until the run stops (_stop ends it)."""
+    import socket
+    from . import stream_relay
+    port = backend.VNC_DISPLAYS[which][1]
+    with socket.socket() as probe:
+        listening = probe.connect_ex(('127.0.0.1', port)) == 0
+    if not listening:
+        relay = subprocess.Popen(
+            [sys.executable, '-m', 'arc_sim.stream_relay', '--listen', str(port), '--']
+            + docker.command() + ['exec', '-i', backend.CONTAINER, 'python3', stream_relay.SCRIPT,
+                                  '--connect', str(port)],
+            cwd=paths.REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        pids = dict(runs.read(run_dir).get('vnc_relays') or {})
+        pids[which] = relay.pid
+        runs.write(run_dir, vnc_relays=pids)
+        for _ in range(50):
+            with socket.socket() as probe:
+                if probe.connect_ex(('127.0.0.1', port)) == 0:
+                    break
+            time.sleep(0.1)
+    url = f'vnc://:{password}@127.0.0.1:{port}'
+    subprocess.run([os.environ.get('ARC_XDG_OPEN_BIN') or 'open', url], check=False)
+    say(f'Showing it in Screen Sharing (vnc://127.0.0.1:{port}, password {password}).')
 
 
 def _ready_run():

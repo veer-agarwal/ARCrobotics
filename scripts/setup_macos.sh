@@ -91,15 +91,6 @@ else
     rm -rf "${probe}"
 fi
 
-echo "Windows (optional: Gazebo and RViz; the dashboard needs none)"
-if [[ -x /opt/X11/bin/xhost ]] || command -v xhost >/dev/null; then
-    ok "XQuartz is installed. In XQuartz > Settings > Security, tick"
-    echo "        'Allow connections from network clients', then log out and back in."
-else
-    warn "XQuartz not installed: Open Gazebo / Open RViz will not work."
-    echo "        Optional: brew install --cask xquartz (see docs/MACOS.md)"
-fi
-
 echo
 if (( problems )); then
     echo "${problems} problem(s) above. Fix them and run this script again."
@@ -109,5 +100,5 @@ cat <<'EOF'
 Ready. Next:
   ./arc bootstrap    first time: fetches deps and builds the image (ros_gz is
                      compiled from source on arm64, so this takes a while)
-  ./arc              opens the dashboard; Headless / Testing mode works best on a Mac
+  ./arc              opens the dashboard (Gazebo/RViz windows open in Screen Sharing)
 EOF

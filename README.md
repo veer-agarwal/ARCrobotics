@@ -39,8 +39,8 @@ Your browser opens the dashboard. Pick a scenario, pick how to run it, and press
 **How to run it:**
 
 - **Visual / Interactive**: watch and drive. Gazebo and RViz windows can be opened
-  from the page.
-- **Headless / Testing**: no windows. Faster, and the right choice on a Mac or
+  from the page (on a Mac they open in Screen Sharing).
+- **Headless / Testing**: no windows. Faster, and the right choice for checks or
   over SSH.
 
 **What to run:**

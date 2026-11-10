@@ -409,7 +409,38 @@ VIEW_PATTERNS = {'gazebo': '[g]z sim -g', 'rviz': '[r]viz2 -d'}
 SERVER_PATTERN = '[ ]-s .*[.]sdf'
 
 
-def view_shell(scenario, which, log_path):
+# macOS: each window gets its own virtual display and VNC port in the container
+# (stream_relay carries the port to the Mac). Fixed numbers: one run at a time.
+VNC_DISPLAYS = {'rviz': (91, 5901), 'gazebo': (92, 5902)}
+VNC_SCREEN = '1600x1000x24'
+
+
+def vnc_display_shell(which, password):
+    """Start (or restart) the virtual display, window manager and VNC server for a view.
+
+    matchbox makes the window fill the display. x11vnc restarts on every call so
+    the password always matches the one ./arc just generated. As in view_shell,
+    program names go through variables so the script never matches its own pgrep."""
+    number, port = VNC_DISPLAYS[which]
+    display = f':{number}'
+    xvfb, wm, vnc = (shlex.quote(p) for p in (f'[X]vfb {display} ',
+                                              f'[m]atchbox-window-manager -display {display}',
+                                              f'[x]11vnc -display {display} '))
+    return ('X=Xvfb; M=matchbox-window-manager; V=x11vnc; '
+            f'if ! pgrep -f -- {xvfb} >/dev/null; then '
+            f'rm -f /tmp/.X{number}-lock /tmp/.X11-unix/X{number}; '
+            f'nohup $X {display} -screen 0 {VNC_SCREEN} -nolisten tcp >/tmp/arc_xvfb{number}.log 2>&1 </dev/null & '
+            f'for i in $(seq 50); do [[ -e /tmp/.X11-unix/X{number} ]] && break; sleep 0.1; done; fi; '
+            f'if ! pgrep -f -- {wm} >/dev/null; then '
+            f'nohup $M -display {display} -use_titlebar no >/tmp/arc_wm{number}.log 2>&1 </dev/null & fi; '
+            f'pkill -f -- {vnc}; sleep 0.3; '
+            f'$V -display {display} -rfbport {port} -localhost -passwd {shlex.quote(password)} '
+            f'-forever -shared -noxdamage -quiet -bg -o /tmp/arc_vnc{number}.log >/dev/null 2>&1 '
+            '|| { echo "the VNC server did not start"; exit 1; }; '
+            f'export DISPLAY={display}; ')
+
+
+def view_shell(scenario, which, log_path, vnc_password=None):
     """Open the Gazebo GUI or RViz on the running (possibly headless) world.
 
     Gazebo: a second `gz sim -g`, as sim.launch.py starts it, with the same
@@ -437,10 +468,15 @@ def view_shell(scenario, which, log_path):
                    f'r=rviz2; exec ros2 run $r $r -d /tmp/arc_view_{config} '
                    '--ros-args -p use_sim_time:=true')
     pattern = shlex.quote(VIEW_PATTERNS[which])
-    return (f'if pgrep -f -- {pattern} >/dev/null; then echo "already open"; exit 0; fi; '
+    # Wait until the window's process is up or its launcher has died: one ros2
+    # CLI call alone takes several seconds in a Mac's Docker VM.
+    return ((vnc_display_shell(which, vnc_password) if vnc_password else '') +
+            f'if pgrep -f -- {pattern} >/dev/null; then echo "already open"; exit 0; fi; '
             f'nohup bash -c {shlex.quote(command)} >{shlex.quote(log_path)} 2>&1 </dev/null & '
-            'sleep 3; '
-            f'if pgrep -f -- {pattern} >/dev/null; then echo opened; exit 0; fi; '
+            'launcher=$!; for i in $(seq 60); do sleep 0.5; '
+            f'pgrep -f -- {pattern} >/dev/null && {{ echo opened; exit 0; }}; '
+            'kill -0 $launcher 2>/dev/null || break; done; '
+            'kill -0 $launcher 2>/dev/null && { echo opened; exit 0; }; '
             f'echo "it exited at once:"; tail -n 5 {shlex.quote(log_path)}; exit 1')
 
 

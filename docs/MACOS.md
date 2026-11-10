@@ -14,7 +14,7 @@ What is different on a Mac:
 | GPU | NVIDIA runtime / CDI / WSL overlay | none: the Mac's Docker VM passes no GPU to Linux containers. `docker/gpu-macos.yaml` selects Mesa llvmpipe |
 | Real-time factor | about 1.0 with a GPU | 0.3-1.0 (measured below): sensors render on the CPU. Results are correct in sim time, only slower |
 | Docker access | sudo | Docker/Rancher Desktop, no sudo |
-| Gazebo / RViz windows | X11 socket | optional XQuartz over TCP (`host.docker.internal:0`) |
+| Gazebo / RViz windows | X11 socket | rendered in the container, shown in macOS Screen Sharing (VNC); no XQuartz |
 | Dashboard to bridge | direct on 127.0.0.1 | through `bridge_relay` (`docker exec`), unless Docker Desktop host networking is on |
 | Compiler jobs | up to 8 (amd64), 2 (arm64) | 1 when the Docker VM has under 8 GB, else 2 |
 
@@ -72,24 +72,27 @@ ARC_BUILD_JOBS=4 ./arc bootstrap
 After a `git pull`, run `./arc bootstrap` again: it reuses the image and
 rebuilds only the changed packages (about 2 minutes on a Mac).
 
-In the dashboard, prefer **Headless / Testing**. Visual mode works too, but the
-**Open Gazebo** / **Open RViz** buttons need XQuartz (below).
+In the dashboard, prefer **Headless / Testing** for speed. Pick **Visual /
+Interactive** when you want the Gazebo or RViz window (below).
 
-## 3. Optional: Gazebo and RViz windows (XQuartz)
+## 3. Gazebo and RViz windows
 
-1. `brew install --cask xquartz`, then log out and back in.
-2. XQuartz > Settings > Security: tick **Allow connections from network
-   clients**. Restart XQuartz.
-3. Start `./arc` from a terminal where `echo $DISPLAY` prints something.
+Start the run in **Visual / Interactive** mode, then press **Open Gazebo** or
+**Open RViz** in the dashboard (or `./arc view gazebo`, `./arc view rviz`).
+The window opens in **Screen Sharing**, the VNC viewer built into macOS. It
+connects to a password ./arc prints, which is new for every run. Nothing to
+install: no XQuartz.
 
-`./arc` then passes `DISPLAY=host.docker.internal:0` into the container and
-runs `xhost +localhost` for the run (and `-localhost` when it ends).
+How it works: XQuartz cannot give a container OpenGL above 1.4 (RViz needs 1.5,
+the Gazebo GUI 3.3), so each window renders inside the container instead, on a
+virtual display (Xvfb, Mesa llvmpipe, OpenGL 4.5) of its own: RViz on `:91`,
+served over VNC on port 5901, Gazebo on `:92`, port 5902. The VNC servers
+listen on the container's loopback only. Rancher Desktop forwards those ports
+to the Mac by itself; elsewhere `./arc` forwards them through `docker exec`
+(`arc_sim/stream_relay.py`). Stopping the run closes everything.
 
-This is **experimental and not yet tried on a Mac**: the display path is
-covered by unit tests only. RViz renders in software inside the container, so
-it should work. The Gazebo GUI (Ogre 2) needs OpenGL 3.3, which XQuartz's GLX
-does not provide, so expect **Open Gazebo** to fail. Use the dashboard's tactical map
-and robot POV instead, or Foxglove with host networking on.
+Both windows render on the CPU, like the sensors, so they redraw slowly and take
+CPU from the simulation. Close them when you don't need them.
 
 ## Measured on a Mac
 
@@ -122,6 +125,7 @@ Each applies only when `./arc` runs on a Mac (`arc_sim/hostgpu.py` host kind
 | ROS CLI probe timeouts at least 20 s | one `ros2` CLI call takes 6-9 s in the VM | none |
 | Speed floor in `./arc check --live` 0.1 (not 0.8) | no GPU; the floor still catches a stalled world | `--min-rtf` |
 | Compiler jobs 1 below 8 GB of VM memory | a `ros_gz_bridge` job peaks near 3 GB, no swap | `ARC_BUILD_JOBS` |
+| Gazebo / RViz windows over VNC (section 3) | XQuartz's OpenGL is too old for both | none |
 
 The adapter limits are the one setting that touches production behavior: on a
 Mac the safety gate tolerates older clouds than on the robot. Don't use a Mac
@@ -149,5 +153,6 @@ run to judge that gate.
 | bootstrap sits at `Starting >>> ros_gz_bridge` for hours, or is killed | the Docker VM is out of memory (no swap) | more VM memory, stop other containers, or `ARC_BUILD_JOBS=1` |
 | RTF far below 1, gates time out | CPU rendering with few CPUs, or CAD visuals on | more CPUs for the Docker VM; leave `ARC_CAD_VISUALS` unset; Headless mode |
 | a run is much slower than usual | something else on the Mac is busy (a big build, another test suite) | let it finish; the VM shares the Mac's cores |
-| Open RViz: `cannot open display` | XQuartz not running or not accepting network clients | section 3 |
+| Open RViz / Open Gazebo: `This run is in Headless / Testing mode` | windows need a Visual run | stop it, start it in Visual / Interactive |
+| Screen Sharing asks for a password | the one for this run | the password `./arc view` printed (also in `runs/<run>/run.json`, `vnc_password`) |
 | Foxglove cannot connect | host networking is off | Docker Desktop > Settings > Resources > Network. Rancher Desktop: not available yet |
