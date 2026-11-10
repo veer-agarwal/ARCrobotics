@@ -241,8 +241,9 @@ The dashboard reports the active source path, commit and tracked dirty state.
 parameter. Local mode is intentionally mutable and is not called reproducible;
 keep the saved hashes with test results. Stable builds stay separate. Legacy CLI
 `ARC_DEP_CONTROLS_ODIN1_NAV` overrides still exist, but are not the dashboard's
-Stable mode. Rebuild the Docker image with `./arc bootstrap --rebuild` only when
-image dependencies change; choosing Local Development does not rebuild the image.
+Stable mode. `./arc bootstrap` brings the Docker image up to date (unchanged
+layers are reused, so it takes seconds); choosing Local Development does not
+rebuild the image.
 
 ## Jetson AGX Orin: native ARM64 setup
 

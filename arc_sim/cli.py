@@ -91,12 +91,13 @@ def cmd_bootstrap(args):
         for directory in backend.host_dirs():
             os.makedirs(directory, exist_ok=True)
     dock_env, gpu_file = _docker_for(backend, None, args.dry_run)
-    image = True if args.dry_run else docker.image_exists(backend.IMAGE)
-    # The workspace build always runs. colcon is incremental, so an unchanged
-    # workspace takes about a minute, and a `git pull` that changes simulation/
-    # or a pin is picked up. Checking only that install/ existed left stale
-    # packages behind (a new module failed to import at launch).
-    steps = backend.prepare_commands(dock_env, image_present=image and not args.rebuild and not args.shooter,
+    # The image build and the workspace build always run. Docker reuses every
+    # unchanged layer, so an unchanged image takes seconds, and a `git pull`
+    # that changes docker/Dockerfile is picked up (skipping the build when the
+    # image existed left new packages out). colcon is incremental too: an
+    # unchanged workspace takes about a minute; checking only that install/
+    # existed left stale packages behind (a new module failed to import).
+    steps = backend.prepare_commands(dock_env, image_present=False,
                                      workspace_built=False, gpu_file=gpu_file, shooter=args.shooter)
     for step in steps:
         if _run(step, args.dry_run) != 0:
@@ -1499,7 +1500,8 @@ def main(argv=None):
     p = sub.add_parser('bootstrap', help='fetch pinned repositories and build what runs need')
     p.add_argument('--only', nargs='+', metavar='REPO', help='fetch only these repositories')
     p.add_argument('--fetch-only', action='store_true', help='do not build the image or workspace')
-    p.add_argument('--rebuild', action='store_true', help='rebuild the image and workspace')
+    p.add_argument('--rebuild', action='store_true',
+                   help='kept for old scripts: bootstrap always updates the image and workspace')
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--shooter', action='store_true', help='build the optional native RMOSS practice shooter')
     p.set_defaults(func=cmd_bootstrap)
