@@ -36,7 +36,8 @@ cd arc-sim
 3. Builds the simulator, CV packages, and pinned Jetson-side autonomy packages.
 
 The first run takes a while (the image build is the long part). Later runs
-take seconds.
+reuse the image and rebuild only what changed, about a minute. Run
+`./arc bootstrap` again after every `git pull`.
 
 Expected result: `Bootstrap finished.`
 

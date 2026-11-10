@@ -92,11 +92,12 @@ def cmd_bootstrap(args):
             os.makedirs(directory, exist_ok=True)
     dock_env, gpu_file = _docker_for(backend, None, args.dry_run)
     image = True if args.dry_run else docker.image_exists(backend.IMAGE)
+    # The workspace build always runs. colcon is incremental, so an unchanged
+    # workspace takes about a minute, and a `git pull` that changes simulation/
+    # or a pin is picked up. Checking only that install/ existed left stale
+    # packages behind (a new module failed to import at launch).
     steps = backend.prepare_commands(dock_env, image_present=image and not args.rebuild and not args.shooter,
-                                     workspace_built=backend.built() and not args.rebuild and not args.shooter,
-                                     gpu_file=gpu_file, shooter=args.shooter)
-    if not steps:
-        say('  image and workspace already built (use --rebuild to force)')
+                                     workspace_built=False, gpu_file=gpu_file, shooter=args.shooter)
     for step in steps:
         if _run(step, args.dry_run) != 0:
             say(f'FAILED: {_quote(step)}')

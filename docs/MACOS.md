@@ -69,6 +69,9 @@ raise it only if the VM has about 3 GB free per job:
 ARC_BUILD_JOBS=4 ./arc bootstrap
 ```
 
+After a `git pull`, run `./arc bootstrap` again: it reuses the image and
+rebuilds only the changed packages (about 2 minutes on a Mac).
+
 In the dashboard, prefer **Headless / Testing**. Visual mode works too, but the
 **Open Gazebo** / **Open RViz** buttons need XQuartz (below).
 
