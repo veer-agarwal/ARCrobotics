@@ -91,8 +91,11 @@ listen on the container's loopback only. Rancher Desktop forwards those ports
 to the Mac by itself; elsewhere `./arc` forwards them through `docker exec`
 (`arc_sim/stream_relay.py`). Stopping the run closes everything.
 
-Both windows render on the CPU, like the sensors, so they redraw slowly and take
-CPU from the simulation. Close them when you don't need them.
+Both windows render on the CPU, like the sensors: each takes one to two of the
+VM's CPUs and redraws at a few frames per second. With both open the Battle
+Practice world slowed to about 5% of real time on an 8-CPU VM (Gazebo's corner
+readout shows it). Open one when you need to look, and close it after
+(File > Quit in RViz, the menu in Gazebo).
 
 ## Measured on a Mac
 
@@ -108,6 +111,7 @@ Apple silicon (10 cores, 24 GB), Rancher Desktop QEMU VM with 8 CPUs and 12 GB,
 | Dashboard: Battle Practice, Manual WASD | ready in about 4 min (first start also builds the shooter); holding W drove the Sentry 0.56 m through the production MCU adapter; Stop Simulation cleans up |
 | Fresh clone: `setup_macos.sh`, `./arc bootstrap`, headless start | all pass; workspace built in 7.5 min (image reused) |
 | `jetson_autonomy` real-time factor | 0.55 with box visuals (0.1 with the CAD meshes) |
+| Open RViz / Open Gazebo (Visual Battle Practice) | both render (OpenGL 4.5, llvmpipe) and show in Screen Sharing; each window costs 1-2 CPUs |
 
 With 6 CPUs the auto-aim check ran at 0.27. More CPUs for the VM help directly.
 
