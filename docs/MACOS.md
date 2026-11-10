@@ -102,6 +102,8 @@ Apple silicon (10 cores, 24 GB), Rancher Desktop QEMU VM with 8 CPUs and 12 GB,
 | Host unit tests | all pass (Linux-desktop and GNU-only tests skipped) |
 | `./arc check --live scenarios/check_opponent_spin.yaml` | ALL CHECKS PASSED; RTF 0.46 (Odin1 cloud 10.0 Hz, IMU 400.1 Hz in sim time) |
 | `./arc check --autonomy` | PASS: production Nav2, mapping and MCU adapter drove the patrol; 0 safety-gate closures |
+| Dashboard: Battle Practice, Manual WASD | ready in about 4 min (first start also builds the shooter); holding W drove the Sentry 0.56 m through the production MCU adapter; Stop Simulation cleans up |
+| Fresh clone: `setup_macos.sh`, `./arc bootstrap`, headless start | all pass; workspace built in 7.5 min (image reused) |
 | `jetson_autonomy` real-time factor | 0.55 with box visuals (0.1 with the CAD meshes) |
 
 With 6 CPUs the auto-aim check ran at 0.27. More CPUs for the VM help directly.
