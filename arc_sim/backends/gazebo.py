@@ -520,9 +520,12 @@ def gates(scenario):
         ('odometry', _echo_once('/robot/odometry', 30, 'nav_msgs/msg/Odometry'), 45),
     ]
     if robot.get('shooter'):
+        # The same lookup as `ros2 pkg prefix`, without the ROS CLI: one Python ros2
+        # call took longer than this gate's 10 s in a Mac Docker VM.
         out.append(('shooter_library',
-                    'test -f "$(ros2 pkg prefix sentry_sim)/lib/libProjectileShooter.so" || '
-                    '{ echo "Optional shooter is not built: run ./arc check --hardware"; exit 1; }', 10))
+                    'for p in ${AMENT_PREFIX_PATH//:/ }; do '
+                    'test -f "$p/lib/libProjectileShooter.so" && exit 0; done; '
+                    'echo "Optional shooter is not built: run ./arc check --hardware"; exit 1', 10))
     if robot['sensors']['odin1_lidar']:
         out.append(('lidar', 'timeout 30 ros2 topic echo --once --field header /odin1/cloud_raw '
                              'sensor_msgs/msg/PointCloud2 >/dev/null', 45))

@@ -9,6 +9,13 @@
 # port is not forwarded to the Mac.
 services:
   sim:
+    # Private shared memory, freed when the container exits. With ipc: host
+    # (compose.yaml) Fast DDS segments left by killed runs stayed in the VM's
+    # /dev/shm; with 16 MB segments it filled (5.8 GB, 962 files) and new
+    # processes fell back to UDP. No ROS runs on the Mac itself, so nothing
+    # outside the container needs host IPC; docker exec shares this namespace.
+    ipc: private
+    shm_size: "2gb"
     environment:
       LIBGL_ALWAYS_SOFTWARE: "1"
       GALLIUM_DRIVER: llvmpipe

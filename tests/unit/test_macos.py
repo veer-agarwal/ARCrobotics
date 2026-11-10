@@ -172,6 +172,13 @@ class LargeDataTransport(unittest.TestCase):
         participant = root.find('.//p:participant', ns)
         self.assertEqual(participant.get('is_default_profile'), 'true')
 
+    def test_overlay_uses_private_shared_memory(self):
+        import yaml
+        with open(os.path.join(paths.REPO_ROOT, 'docker', 'gpu-macos.yaml')) as handle:
+            sim = yaml.safe_load(handle)['services']['sim']
+        self.assertEqual(sim['ipc'], 'private')
+        self.assertTrue(str(sim['shm_size']).endswith('gb'))
+
 
 class CadVisuals(unittest.TestCase):
     def args(self, env):
@@ -187,6 +194,25 @@ class CadVisuals(unittest.TestCase):
                              self.args({'ARC_HOST_KIND': 'linux', 'ARC_CAD_VISUALS': ''})))
         with self.assertRaises(ValueError):
             self.args({'ARC_HOST_KIND': 'linux', 'ARC_CAD_VISUALS': 'maybe'})
+
+
+class ShooterGate(unittest.TestCase):
+    def test_finds_the_library_without_the_ros2_cli(self):
+        import tempfile
+        s = scenario.load(VS)
+        s['robots'][0]['shooter'] = True
+        command = dict((n, c) for n, c, _ in gazebo.gates(s)).get('shooter_library')
+        self.assertIsNotNone(command)
+        self.assertNotIn('ros2', command)
+        with tempfile.TemporaryDirectory() as root:
+            empty, built = os.path.join(root, 'a'), os.path.join(root, 'b')
+            os.makedirs(os.path.join(built, 'lib'))
+            os.makedirs(empty)
+            open(os.path.join(built, 'lib', 'libProjectileShooter.so'), 'w').close()
+            run = lambda prefixes: subprocess.run(['bash', '-c', command], capture_output=True,
+                                                 env=dict(os.environ, AMENT_PREFIX_PATH=prefixes)).returncode
+            self.assertEqual(run(f'{empty}:{built}'), 0)
+            self.assertEqual(run(empty), 1)
 
 
 class Dockerfile(unittest.TestCase):
