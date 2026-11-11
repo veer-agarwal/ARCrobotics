@@ -250,7 +250,9 @@ class Launcher:
         self.metrics = metrics.RunMetrics()
         self._views = (0.0, None, {})     # (when, run id, {gazebo, rviz})
         self._health_lock = threading.Lock()
-        self._health = (0.0, None, None)
+        # (time, run id, run state, container running). Keyed by state too: a probe
+        # made while a run was starting must not answer for it once it is ready.
+        self._health = (0.0, None, None, None)
         self._relay = (None, None)        # (run id, bridge_relay.Relay) when direct is refused
 
     # ---- log ------------------------------------------------------------
@@ -674,9 +676,10 @@ class Launcher:
             if current and current['id'] == run['id']:
                 if current['container_running'] and current['view'] != 'headless':
                     self._open_views(current, get_backend(current['backend']))
-                self._health = (time.monotonic(), run['id'], current['container_running'])
+                self._health = (time.monotonic(), run['id'], run['state'],
+                                current['container_running'])
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            self._health = (time.monotonic(), run['id'], None)
+            self._health = (time.monotonic(), run['id'], run['state'], None)
         finally:
             self._health_lock.release()
 
@@ -689,10 +692,11 @@ class Launcher:
         run = data['run']
         active = run is not None and run['state'] in ('starting', 'ready')
         if active:
-            stamp, run_id, alive = self._health
-            if run_id == run['id'] and time.monotonic() - stamp < 10:
+            stamp, run_id, state, alive = self._health
+            same = run_id == run['id'] and state == run['state']
+            if same and time.monotonic() - stamp < 10:
                 run['container_running'] = alive
-            if (run_id != run['id'] or time.monotonic() - stamp >= 3) and self._health_lock.acquire(blocking=False):
+            if (not same or time.monotonic() - stamp >= 3) and self._health_lock.acquire(blocking=False):
                 threading.Thread(target=self._refresh_health, args=(run,), daemon=True).start()
         start_failed = (self.last_start is not None and not self.last_start.running()
                         and self.last_start.rc not in (0, None))
