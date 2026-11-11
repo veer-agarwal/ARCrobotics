@@ -746,7 +746,10 @@ function drawMap() {
     ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), (capture ? 0.5 : 0.3) * k, 0, 2 * Math.PI); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = css("--muted");
-    ctx.fillText(ZONE_LABELS[z.name] || z.name, X(z.x) + 0.35 * k, Y(z.y) - 0.35 * k);
+    // Labels go to the right of the mark, or to its left where they would leave the map.
+    const label = ZONE_LABELS[z.name] || z.name, width = ctx.measureText(label).width;
+    const right = X(z.x) + 0.35 * k;
+    ctx.fillText(label, right + width > W ? X(z.x) - 0.35 * k - width : right, Y(z.y) - 0.35 * k);
   }
   if (!live || !live.available) return;
   if (navigationGoal) {
