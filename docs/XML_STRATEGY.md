@@ -26,7 +26,7 @@ Nav2-equipped images already contain this dependency.
 
 In the dashboard select **Match Autonomy**, start the simulation, and start
 the match. Robot movement is simulated. At the current reference thresholds,
-HP 25 requests retreat, and HP 100 requests healthy-match patrol when heat
+HP 100 requests retreat, and HP 400 requests healthy-match patrol when heat
 is within its limit. Match stop cancels motion. The dashboard shows mission,
 action mode, XML filename, and the running node path from `/behavior/state`.
 
@@ -55,7 +55,7 @@ uses wall time so slow physics does not create fictitious referee dropouts.
 The XML owns:
 
 - Match phase and remaining-time conditions.
-- The rule boxes and their thresholds (defaults: HP below 63 or heat above 350
+- The rule boxes and their thresholds (defaults: HP below 252 of 400 or heat above 350
   retreats home; otherwise patrol).
 - Referee and simulation-clock freshness limits.
 - Priority and branch structure, including stop versus the rule-chosen action.
@@ -70,15 +70,20 @@ rules and control flow remain in the source XML; the rules file has no poses
 and is never rewritten. Generated XML lives in the run's
 temporary launch directory; edit the source or deployment, not that copy.
 
-Simulation HP uses whole numbers from 0 to 100, starting at 100. The retreat
-boundary preserves the old 250/400 ratio (62.5%): the default rules send
-HP 0–62 home,
-and HP 63–100 permits patrol when the match and heat conditions also pass.
-Dashboard and server inputs reject HP outside this range. Heat/ammo units
-are unchanged. The Navigation validation policy receives the same normalized
-HP threshold as a simulation parameter override; its production source is
-unchanged. Restart the simulation after changing scales; old running processes
-and historical logs may still contain HP on the previous 0–400 scale.
+Simulation HP is real competition HP: whole numbers from 0 to 400, starting
+at 400 (the Sentry's HP in ARCC Season 2). The referee's `current_hp` reaches
+the tree unscaled. The default rules send HP 0–251 home (`hp lt 252`, 63 % of
+full health, as the earlier `hp lt 63` was of 100), and HP 252–400 permits
+patrol when the match and heat conditions also pass. Dashboard and server
+inputs reject HP outside 0–400. Heat/ammo units are unchanged. The Navigation
+validation policy receives the same threshold, 252, as a simulation parameter
+override; its production source is unchanged.
+
+The scale is `SENTRY_MAX_HP` in `sentry_sim/health.py` and `kSentryMaxHp` in
+`strategy.hpp`. From 2026-11-05 (7eb9f0f) to 2026-11-11 HP was normalized to 0–100; a
+rules file from then says `stat hp (0-100)` in its header. Its hp values are
+not converted: `sentry_tree` logs a warning when it loads one, and the dashboard
+says so on import. Multiply them by 4 to keep their meaning.
 
 ## Rule boxes
 
@@ -96,7 +101,7 @@ decides. The last entry is a default `Decide`, so every tick has one action:
 
 ```xml
 <WhileDoElse name="Low health retreat">
-  <CompareStat subject="self" stat="hp" op="lt" value="63"/>
+  <CompareStat subject="self" stat="hp" op="lt" value="252"/>
   <Decide name="Low health retreat" action="retreat_home"/>
   <!-- next box, or the default: -->
   <Decide name="Default" action="patrol"/>
@@ -112,7 +117,7 @@ when the rules load, so a bad box stops startup instead of the running match.
 
 | Stat | Source | Range |
 |---|---|---|
-| `hp` | `/robot_status` current HP | whole number 0–100 |
+| `hp` | `/robot_status` current HP, real HP | whole number 0–400 |
 | `heat` | `/robot_status` shooter heat | whole number 0–65535 |
 | `ammo` | `/arc/referee/ammo`, the dashboard's manual simulation value | whole number 0–65535 |
 
@@ -292,8 +297,8 @@ unnoticed. The editor is deliberately stricter on a few documents the loader
 accepts (`EDITOR_STRICTER` in that file): a leaf node with children, which the loader
 ignores and a box cannot show, and XML the loader's parser tolerates.
 
-On 2026-11-05, before HP normalization, the operator reported successful Gazebo
-patrol, HP-100 retreat, and HP-400 patrol resumption on the former 0–400 scale,
+On 2026-11-05, on the same 0–400 scale as now (just before the 0–100 period), the
+operator reported successful Gazebo patrol, HP-100 retreat, and HP-400 patrol resumption,
 with the XML filename and running branches
 visible. The supplied dashboard text independently confirms
 `APPROACH_OBJECTIVE`, `spin`, and acceptance of `patrol_0_spin`, with scanning

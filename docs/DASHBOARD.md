@@ -20,8 +20,10 @@ CLI lifecycle commands. The browser needs no ROS installation or third-party acc
   Match controls inject simulated referee state; low HP/overheat selects retreat.
   Behavior shows the XML filename and running branches. Manual map goals are
   available in Navigation mode rather than alongside the autonomous tree.
-  HP uses a normalized 0–100 scale: 100 is full health, below 63 requests
-  retreat, and 63 or more permits patrol when the other match conditions pass.
+  HP is real competition HP, 0–400 (the Sentry's 400 in ARCC Season 2): 400 is
+  full health, below 252 requests retreat with the default rules, and 252 or more
+  permits patrol when the other match conditions pass. The HP field, its label
+  and its error message all say 0–400.
 - **Controls source:** Stable enforces clean pinned dependencies. Local Development
   accepts an existing Controls checkout and builds it separately. See
   [Local Development](../QUICKSTART.md#test-an-existing-controls-checkout).
