@@ -174,6 +174,19 @@ inline std::string literal_port(const BT::TreeNode& node, const char* key)
   return found->second;
 }
 
+// The Sentry's health scale: real competition HP, 0 to kSentryMaxHp (ARCC Season 2:
+// 400 in the Sentry Tournament and 3v3). RobotStatus.current_hp is used as received,
+// never rescaled. The Python copy is SENTRY_MAX_HP in sentry_sim/health.py, and
+// tests/unit/test_hp_scale.py checks that the two agree.
+constexpr int kSentryMaxHp = 400;
+
+// The header line ArcSim wrote into rules files while HP was 0-100. Such a file's hp
+// values were meant on that scale; they now read as real HP, so loading one warns.
+inline bool says_old_hp_scale(const std::string& text)
+{
+  return text.find("stat hp (0-100)") != std::string::npos;
+}
+
 // One box condition: "<subject> <stat> <op> <value>". Only stats with a live
 // simulation source are accepted. The stage time left is not: the fake
 // referee publishes a constant, so a rule on it would never change.
@@ -190,7 +203,7 @@ public:
       throw BT::RuntimeError(name, ": subject ", subject, " has no simulation source; use self");
     const auto stat = literal_port(*this, "stat");
     int maximum = 65535;
-    if (stat == "hp") { stat_ = Stat::Hp; maximum = 100; }  // simulation HP scale is 0-100
+    if (stat == "hp") { stat_ = Stat::Hp; maximum = kSentryMaxHp; }  // real HP
     else if (stat == "heat") stat_ = Stat::Heat;
     else if (stat == "ammo") stat_ = Stat::Ammo;
     else if (stat == "points" || stat == "attacked" || stat == "time_left")
@@ -216,7 +229,7 @@ public:
     return {BT::InputPort<std::string>("subject", "self", "self"),
             BT::InputPort<std::string>("stat", "hp, heat or ammo"),
             BT::InputPort<std::string>("op", "lt, le, eq, ge or gt"),
-            BT::InputPort<int>("value", "whole number; HP uses 0-100")};
+            BT::InputPort<int>("value", "whole number; HP is 0-" + std::to_string(kSentryMaxHp))};
   }
   BT::NodeStatus tick() override
   {
