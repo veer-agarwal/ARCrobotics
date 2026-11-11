@@ -1064,7 +1064,14 @@ function ruleCondition(box, index) {
   value.type = "text"; value.inputMode = "numeric"; value.value = String(condition.value);
   value.setAttribute("aria-label", "Value");
   value.addEventListener("input", () => set("value")(value.value));
-  row.append(value, ruleSelect(o.stats, condition.stat, set("stat"), "Stat"));
+  // The stat's range (health is real HP, 0-400) as the field's placeholder and tooltip.
+  const range = () => {
+    const stat = o.stats.find((s) => s.value === condition.stat), max = stat && stat.max;
+    value.placeholder = max ? `0\u2013${max}` : "";
+    value.title = max ? `A whole number from 0 to ${max}` : "";
+  };
+  range();
+  row.append(value, ruleSelect(o.stats, condition.stat, (stat) => { set("stat")(stat); range(); }, "Stat"));
   if (index) {
     const remove = rulesEl("button", "rule-small dev", "Remove");
     remove.addEventListener("click", () => { box.conditions.splice(index, 1); rulesEdited(true); });
@@ -1199,6 +1206,7 @@ function paintRules() {
   else if (rulesLive.parse_error && !rules) line = `The robot is running rules these boxes cannot show (${rulesLive.parse_error}).`;
   else line = developer ? "Checked top to bottom; the first box whose conditions all hold decides." :
     "The rules the robot is running. Switch to Developer to edit them.";
+  if (rulesLive && rulesLive.scale_warning) line += ` The running rules: ${rulesLive.scale_warning}`;
   $("rules-status").textContent = line;
   $("rules-source").textContent = rulesAvailable() ?
     `revision ${rulesLive.revision} · ${rulesLive.source === "live" ? "applied live" : "from the file"}` : "";
@@ -1220,7 +1228,7 @@ function paintRules() {
 
 function rulesSay(text, bad) {
   $("rules-notice").textContent = text;
-  $("rules-notice").style.color = bad ? "var(--danger)" : "";
+  $("rules-notice").style.color = bad === "warn" ? "var(--pending)" : bad ? "var(--danger)" : "";
 }
 
 function rulesEdited(structural) {
@@ -1352,7 +1360,8 @@ async function importRules(file) {
     const result = await api("/api/behavior/import", { xml: await file.text() });
     rulesDraft = draftFrom(result.rules);
     rulesEdited(true);
-    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.`);
+    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.` +
+             (result.scale_warning ? ` ${result.scale_warning}` : ""), result.scale_warning ? "warn" : false);
   } catch (error) { rulesFailed(error); }
 }
 

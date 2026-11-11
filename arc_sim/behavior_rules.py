@@ -22,9 +22,11 @@ import re
 from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
+from .sources.sentry_health import MAX_HP, VALIDATION_MINIMUM_HP
+
 ACTIONS = ('patrol', 'retreat_home', 'hold_position')     # the ActionIs branches of sentry_match.xml
 OPS = ('lt', 'le', 'eq', 'ge', 'gt')
-STAT_MAX = {'hp': 100, 'heat': 65535, 'ammo': 65535}
+STAT_MAX = {'hp': MAX_HP, 'heat': 65535, 'ammo': 65535}     # hp: real HP (sentry_sim/health.py)
 NOT_WIRED_STATS = ('points', 'attacked', 'time_left')
 # loader: `box > 64` is checked before the final Decide, which counts as a box.
 MAX_BOXES = 63
@@ -41,7 +43,7 @@ OPTIONS = {
     'ops': [{'value': 'lt', 'label': 'is below'}, {'value': 'le', 'label': 'at or below'},
             {'value': 'eq', 'label': 'is at'}, {'value': 'ge', 'label': 'at or above'},
             {'value': 'gt', 'label': 'is above'}],
-    'stats': [{'value': 'hp', 'label': 'health', 'wired': True, 'max': 100},
+    'stats': [{'value': 'hp', 'label': f'health (0\u2013{MAX_HP})', 'wired': True, 'max': MAX_HP},
               {'value': 'heat', 'label': 'heat', 'wired': True, 'max': 65535},
               {'value': 'ammo', 'label': 'ammo', 'wired': True, 'max': 65535},
               {'value': 'time_left', 'label': 'time left in stage', 'wired': False},
@@ -53,20 +55,21 @@ OPTIONS = {
 }
 
 # Kept word for word in the file, so unchanged rules write back unchanged.
-_HEADER = '''<?xml version="1.0"?>
+_HEADER = f'''<?xml version="1.0"?>
 <!-- Sentry rule boxes, BehaviorTree.CPP v3 format. sentry_match.xml ticks
      this tree only while the referee, clock, match and action guards pass.
      Boxes are checked top to bottom and the first match decides. Each box is
      WhileDoElse(condition, Decide, next box); a Sequence of CompareStat nodes
      ANDs several conditions. The final Decide is the default.
-     CompareStat: subject self; stat hp (0-100), heat, or ammo (the dashboard's
-     manual simulation value; an unknown ammo value never matches); op lt, le,
-     eq, ge or gt; value a whole number.
+     CompareStat: subject self; stat hp (0-{MAX_HP}, real HP), heat, or ammo (the
+     dashboard's manual simulation value; an unknown ammo value never matches);
+     op lt, le, eq, ge or gt; value a whole number.
      Decide actions: patrol, retreat_home, hold_position (see RuleAction).'''
 # True only of the rules that shipped, so it is not written over edited ones.
-_SHIPPED_NOTE = '\n     These defaults reproduce the earlier RobotHealthy(63, 350) policy.'
+_SHIPPED_NOTE = (f'\n     These defaults keep the earlier RobotHealthy(63, 350) policy on real HP:'
+                 f'\n     {VALIDATION_MINIMUM_HP} is 63 % of the Sentry\'s {MAX_HP}.')
 _SHIPPED = {'boxes': [{'name': 'Low health retreat', 'action': 'retreat_home',
-                       'conditions': [{'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': 63}]},
+                       'conditions': [{'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': VALIDATION_MINIMUM_HP}]},
                       {'name': 'Overheat retreat', 'action': 'retreat_home',
                        'conditions': [{'subject': 'self', 'stat': 'heat', 'op': 'gt', 'value': 350}]}],
             'default': 'patrol', 'default_name': 'Default'}
@@ -78,6 +81,20 @@ _MAX_REGIONS = 5000
 
 class RulesError(ValueError):
     """Rules text or data that cannot be read as rule boxes at all."""
+
+
+# The header line ArcSim wrote into rules files while HP was 0-100 (says_old_hp_scale in strategy.hpp).
+OLD_HP_SCALE_MARK = 'stat hp (0-100)'
+
+
+def scale_warning(text):
+    """A warning for rules text whose header says hp is 0-100, or None. Its hp values are
+    read as real HP, 0 to MAX_HP, unconverted: hp lt 63 now means below 63 of 400."""
+    if OLD_HP_SCALE_MARK not in text:
+        return None
+    return (f'This file says hp is 0-100. HP is now real HP, 0-{MAX_HP}, and its hp values were not '
+            f'converted: multiply them by {MAX_HP // 100} to keep their meaning '
+            f'(hp lt 63 becomes hp lt {63 * MAX_HP // 100}).')
 
 
 # ---------------------------------------------------------------- XML to boxes
@@ -360,7 +377,7 @@ def editor_errors(rules):
 
 # Unknown ammo is -1 here: it is a state a box can see, and no ammo condition matches it.
 _UNKNOWN_AMMO = -1
-_DOMAIN = {'hp': (0, 100), 'heat': (0, 65535), 'ammo': (_UNKNOWN_AMMO, 65535)}
+_DOMAIN = {'hp': (0, MAX_HP), 'heat': (0, 65535), 'ammo': (_UNKNOWN_AMMO, 65535)}
 _LABEL = {'hp': 'health', 'heat': 'heat', 'ammo': 'ammo'}
 
 

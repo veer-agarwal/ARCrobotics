@@ -591,7 +591,8 @@ class Launcher:
         live, reason = self._rules_live()
         if live is None:
             return {'available': False, 'reason': reason, 'options': behavior_rules.OPTIONS}
-        data = dict(live, available=True, options=behavior_rules.OPTIONS, rules=None, parse_error=None, check=None)
+        data = dict(live, available=True, options=behavior_rules.OPTIONS, rules=None, parse_error=None, check=None,
+                    scale_warning=behavior_rules.scale_warning(live['xml']))
         try:
             data['rules'] = behavior_rules.parse(live['xml'])
         except behavior_rules.RulesError as error:
@@ -705,7 +706,8 @@ class Launcher:
             parsed = behavior_rules.parse(text)
         except behavior_rules.RulesError as error:
             return 422, {'error': str(error)}
-        return 200, {'rules': parsed, 'check': behavior_rules.check(parsed)}
+        return 200, {'rules': parsed, 'check': behavior_rules.check(parsed),
+                     'scale_warning': behavior_rules.scale_warning(text)}
 
     def behavior_save_default(self, body):
         result, refused = self._rules_checked(body)
