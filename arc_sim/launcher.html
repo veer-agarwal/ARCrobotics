@@ -691,14 +691,19 @@ function togglePlay() {
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
 let navigationGoal = null;
 let navigationPending = false;
-const FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
+// The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
+const DEFAULT_FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
+let FIELD = DEFAULT_FIELD;
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
 const TEAM = { red: "#d0473f", blue: "#3b6fd6" };
 const ZONE_LABELS = { red_start: "Red start", blue_start: "Blue start", red_aim_layout: "Red aim spot",
-                      blue_aim_layout: "Blue aim spot", capture_point: "Capture point" };
+                      blue_aim_layout: "Blue aim spot", capture_point: "Capture point",
+                      red_cover: "Red cover", blue_cover: "Blue cover" };
 
 async function loadScene() {
   try { sceneData = await api("/api/scene"); } catch (error) { sceneData = null; }
+  FIELD = (sceneData && sceneData.bounds) || DEFAULT_FIELD;
+  $("map").style.aspectRatio = `${FIELD.xmax - FIELD.xmin} / ${FIELD.ymax - FIELD.ymin}`;
   drawMap();
 }
 
@@ -720,6 +725,11 @@ function drawMap() {
     ctx.save(); ctx.translate(X(x), Y(y)); ctx.rotate(-yaw);
     ctx.beginPath(); ctx.rect(-length * k / 2, -width * k / 2, length * k, width * k); ctx.restore();
   };
+  // Floor markings (Starting Zones) of worlds that list them, under everything else.
+  for (const m of sceneData.markings || []) {
+    box(m.x, m.y, m.length, m.width, m.yaw);
+    ctx.fillStyle = m.color; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+  }
   // Arena: the structural boxes Gazebo loads.
   for (const b of sceneData.boxes) {
     box(b.x, b.y, b.length, b.width, b.yaw);
