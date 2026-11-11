@@ -166,7 +166,9 @@ def main():
                     return jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000
                 except Exception:
                     return False
-            wait(camera_ready, 5, 'No live robot POV')
+            # A GPU host serves the first frame within a second. A Mac renders the
+            # camera on the CPU, and each try can spend up to 3 s on the request.
+            wait(camera_ready, 30, 'No live robot POV')
         def referee(command, topic, field, expected_value):
             accepted = False
             deadline = time.monotonic() + 5
