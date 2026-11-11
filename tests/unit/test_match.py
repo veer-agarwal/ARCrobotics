@@ -88,15 +88,22 @@ class StateMachine(unittest.TestCase):
             with self.assertRaises(match.MatchError):
                 match.set_value(self.run, *bad)
 
-    def test_normalized_hp_range_is_enforced_without_changing_ammo_or_heat(self):
-        for value in (0, 62, 63, 100):
+    def test_real_hp_range_is_enforced_without_changing_ammo_or_heat(self):
+        self.assertEqual(match.HP_MAX, 400)
+        for value in (0, 100, 251, 252, 400):
             match.set_value(self.run, 'red_sentry', 'hp', value)
             self.assertEqual(match.load(self.run)['manual']['red_sentry']['hp'], value)
-        for value in (-1, 101, 400, True, 100.5):
+        for value in (-1, 401, 1000, True, 100.5):
             with self.assertRaises(match.MatchError):
                 match.set_value(self.run, 'red_sentry', 'hp', value)
         match.set_value(self.run, 'red_sentry', 'heat', 350)
         match.set_value(self.run, 'red_sentry', 'ammo', 65535)
+
+    def test_hp_messages_and_the_page_use_the_real_scale(self):
+        with self.assertRaises(match.MatchError) as caught:
+            match.set_value(self.run, 'red_sentry', 'hp', 401)
+        self.assertEqual(str(caught.exception), 'HP must be a whole number from 0 to 400')
+        self.assertEqual(match.status(self.run, None)['hp_max'], 400)
 
     def test_values_come_from_the_rules_file_when_it_has_them(self):
         rules = match.rules()

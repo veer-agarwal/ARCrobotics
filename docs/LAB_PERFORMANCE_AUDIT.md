@@ -161,8 +161,8 @@ explains the Ogre2 EGL path: headless still renders camera and GPU LiDAR.
 
 In the launcher terminal, run `sudo -v` before `./arc`. In the dashboard choose
 Autonomy Practice, Match Autonomy, Practice runtime. Start Simulation and then
-Start Match. With the current normalized 0–100 HP scale, test HP 25, then 100.
-The XML strategy uses minimum HP 63; low HP requests `RECOVER_HOME`, and a healthy running match can request
+Start Match. HP is real HP, 0–400: test HP 100, then 400.
+The default rules retreat below HP 252; low HP requests `RECOVER_HOME`, and a healthy running match can request
 `APPROACH_OBJECTIVE`. Check behavior detail and actual robot motion as well as
 the HP number. A requested goal does not prove successful navigation.
 

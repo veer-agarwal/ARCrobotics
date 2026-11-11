@@ -14,6 +14,8 @@ import tempfile
 
 import yaml
 
+from sentry_sim.health import SENTRY_MAX_HP, VALIDATION_MINIMUM_HP
+
 
 def load_module(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -56,7 +58,7 @@ def referee_actions(root=None):
             # Its consumers expire receipt using monotonic wall time. Publishing
             # on sim time made healthy state go stale whenever RTF fell below 1/3.
             {'use_sim_time': False, 'publish_rate_hz': 5.0,
-             'robot_id': 7, 'current_hp': 100, 'stage_remain_time': 180}])]
+             'robot_id': 7, 'current_hp': SENTRY_MAX_HP, 'stage_remain_time': 180}])]
 
 
 def actions(profile='validation', mapping_only=False, behavior=False, behavior_aim=True,
@@ -152,7 +154,7 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
             name='mission_manager', output='screen', parameters=[
                 str(Path(get_package_share_directory('ultraviolet_mission_manager')) /
                     'config/mission_manager.yaml'),
-                {'use_sim_time': True, 'enabled': True, 'minimum_hp': 63}]))
+                {'use_sim_time': True, 'enabled': True, 'minimum_hp': VALIDATION_MINIMUM_HP}]))
     if (behavior or referee) and not mapping_only:
         # Reuse Controls' state-only test source. It rejects duplicate publishers.
         result += referee_actions(root)
@@ -172,6 +174,8 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
                  name='sentry_behavior', output='screen', parameters=[{
                      'tree_file': str(behavior_config),
                      'config_source': behavior_source,
+                     # Simulation only: rule boxes may be replaced while it runs.
+                     'allow_live_reload': True,
                      'publish_aim': behavior_aim, 'use_sim_time': True}],
                  on_exit=Shutdown(reason='Sentry XML tree stopped')),
         ]

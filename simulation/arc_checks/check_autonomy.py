@@ -13,6 +13,7 @@ from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
 from rclpy.time import Time
 from action_msgs.msg import GoalStatusArray
 from action_msgs.srv import CancelGoal
+from sentry_sim.health import SENTRY_MAX_HP
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
 from sensor_msgs.msg import PointCloud2
@@ -272,7 +273,7 @@ def main():
         assert math.dist(start, (-1.8, -1.5)) < 0.5, ('Unexpected acceptance spawn', start)
         snapshot()
         if args.behavior:
-            assert latest['/robot_status'].current_hp == 100
+            assert latest['/robot_status'].current_hp == SENTRY_MAX_HP     # full health, real HP
             referee({'action': 'set', 'field': 'heat', 'value': 50},
                     '/robot_status', 'shooter_heat', 50)
             referee({'action': 'start'}, '/game_status', 'game_progress', 4)
@@ -296,8 +297,9 @@ def main():
                     gimbal_samples.append(latest['/gimbal/attitude'].yaw)
             assert gimbal_samples and max(gimbal_samples) - min(gimbal_samples) > math.radians(10), \
                 'Gimbal did not sweep through production serial bridge'
-            referee({'action': 'set', 'field': 'hp', 'value': 25},
-                    '/robot_status', 'current_hp', 25)
+            # A quarter of full health, below the default rules' 252.
+            referee({'action': 'set', 'field': 'hp', 'value': 100},
+                    '/robot_status', 'current_hp', 100)
             wait(lambda: behavior().get('mission') == 'RECOVER_HOME', 10,
                  'Low HP did not select retreat')
             wait(lambda: math.dist(trajectory[-1], (-1.8, -1.5)) < .35, 180,

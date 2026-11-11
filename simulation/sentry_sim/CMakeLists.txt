@@ -66,7 +66,9 @@ if(BUILD_TESTING)
   target_include_directories(test_strategy PRIVATE include)
   ament_target_dependencies(test_strategy behaviortree_cpp_v3)
   add_test(NAME test_strategy COMMAND test_strategy
-    ${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees/sentry_match.xml)
+    ${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees/sentry_match.xml
+    ${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees/sentry_rules.xml
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/sentry_match_before_rules.xml)
   ament_add_pytest_test(test_strategy_config test/test_strategy_config.py TIMEOUT 60)
   ament_add_pytest_test(test_strategy_ros test/test_strategy_ros.py TIMEOUT 90
     ENV SENTRY_TREE_BIN=$<TARGET_FILE:sentry_tree>)

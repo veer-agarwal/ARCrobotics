@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- Sentry rule boxes, BehaviorTree.CPP v3 format. sentry_match.xml ticks
+     this tree only while the referee, clock, match and action guards pass.
+     Boxes are checked top to bottom and the first match decides. Each box is
+     WhileDoElse(condition, Decide, next box); a Sequence of CompareStat nodes
+     ANDs several conditions. The final Decide is the default.
+     CompareStat: subject self; stat hp (0-400, real HP), heat, or ammo (the
+     dashboard's manual simulation value; an unknown ammo value never matches);
+     op lt, le, eq, ge or gt; value a whole number.
+     Decide actions: patrol, retreat_home, hold_position (see RuleAction).
+     These defaults keep the earlier RobotHealthy(63, 350) policy on real HP:
+     252 is 63 % of the Sentry's 400. -->
+<root main_tree_to_execute="Rules">
+  <BehaviorTree ID="Rules">
+    <WhileDoElse name="Low health retreat">
+      <CompareStat subject="self" stat="hp" op="lt" value="252"/>
+      <Decide name="Low health retreat" action="retreat_home"/>
+      <WhileDoElse name="Overheat retreat">
+        <CompareStat subject="self" stat="heat" op="gt" value="350"/>
+        <Decide name="Overheat retreat" action="retreat_home"/>
+        <Decide name="Default" action="patrol"/>
+      </WhileDoElse>
+    </WhileDoElse>
+  </BehaviorTree>
+</root>

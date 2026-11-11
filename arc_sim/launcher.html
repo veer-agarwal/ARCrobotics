@@ -117,6 +117,32 @@
                                   letter-spacing: .06em; }
   details.card.compact[open] > summary { border-bottom: 1px solid var(--line); }
   details.card.compact > .compact-body { padding: 12px 14px 14px; }
+  .rule-box, .rule-otherwise { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .rule-box { margin-bottom: 8px; }
+  .rule-box.invalid, .rule-otherwise.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
+  .rule-box.firing, .rule-otherwise.firing { border-color: var(--ok); box-shadow: inset 4px 0 0 var(--ok); }
+  .rule-box.drop-before { border-top: 3px solid var(--accent); }
+  .rule-box.drop-after { border-bottom: 3px solid var(--accent); }
+  .rule-head { display: flex; gap: 8px; align-items: center; }
+  .rule-head input[type=text] { flex: 1; width: auto; min-width: 0; font-weight: 600; padding: 5px 7px; }
+  .rule-head .rule-title { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .rule-grip { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; font-size: 18px; line-height: 1; }
+  .rule-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .rule-row > b { width: 68px; flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .rule-row select, .rule-row input[type=text] { width: auto; max-width: 100%; padding: 5px 7px; font-size: 13px; }
+  .rule-row input.rule-value { width: 76px; font-variant-numeric: tabular-nums; }
+  .rule-row.bad select, .rule-row.bad input { border-color: var(--danger); }
+  .rule-small { padding: 3px 9px; font-size: 12px; font-weight: 500; }
+  .rule-reason { color: var(--danger); font-size: 13px; margin-top: 6px; }
+  .rule-reason:empty { display: none; }
+  .rule-warn { background: rgba(217, 154, 0, .16); border-left: 3px solid var(--pending); border-radius: 4px;
+               padding: 5px 9px; margin-top: 6px; font-size: 13px; }
+  .rule-note { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .rule-dirty { color: var(--pending); font-weight: 600; font-size: 13px; }
+  .rule-firing[hidden] { display: none; }
+  .rule-history { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+  .rule-history li { display: flex; gap: 8px; align-items: center; justify-content: space-between;
+                     padding: 4px 0; border-top: 1px solid var(--line); }
 </style>
 </head>
 <body class="mode-operator">
@@ -193,8 +219,8 @@
         <table class="game" id="match-robots"></table>
         <div class="set-row">
           <select id="set-robot" aria-label="Robot"></select>
-          <select id="set-field" aria-label="Value"><option value="hp">HP (0–100)</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="number" id="set-value" size="5" min="0" max="100" step="1" placeholder="value" aria-label="Manual value">
+          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
@@ -294,6 +320,37 @@
     </div>
   </div>
 
+  <section class="card wide" id="rules-card">
+    <h2>Behavior rules <small id="rules-source"></small></h2>
+    <div class="desc" id="rules-status"></div>
+    <div id="rules-boxes"></div>
+    <div class="row dev"><button id="rules-add" class="rule-small">Add box</button></div>
+    <div id="rules-otherwise" class="rule-otherwise" hidden style="margin-top:8px"></div>
+    <div id="rules-general" class="rule-reason"></div>
+    <div id="rules-warnings" class="dev"></div>
+    <div id="rules-notes" class="dev"></div>
+    <div class="row dev" style="margin-top:12px">
+      <button id="rules-apply" class="primary">Apply</button>
+      <button id="rules-discard" hidden>Discard changes</button>
+      <span id="rules-dirty" class="rule-dirty" hidden>unapplied changes</span>
+      <span class="muted" style="font-size:13px">The current goal restarts only if the chosen action changes.</span>
+    </div>
+    <div id="rules-conflict" class="rule-reason dev" hidden>
+      <span id="rules-conflict-text"></span> <button id="rules-reload" class="rule-small">Reload</button>
+    </div>
+    <div id="rules-notice" class="notice dev"></div>
+    <div class="row dev" style="margin-top:10px">
+      <button id="rules-export" class="rule-small">Export XML</button>
+      <button id="rules-import" class="rule-small">Import XML</button>
+      <input type="file" id="rules-file" accept=".xml,text/xml,application/xml" hidden>
+      <button id="rules-save-default" class="rule-small">Save as default</button>
+    </div>
+    <details class="dev" id="rules-history-box" style="margin-top:10px">
+      <summary>History of this run</summary>
+      <ul class="rule-history" id="rules-history"></ul>
+    </details>
+  </section>
+
   <section class="card wide dev">
     <h2>Saved runs</h2>
     <div class="row">
@@ -346,7 +403,7 @@ async function api(path, body) {
   }
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { data });
   return data;
 }
 
@@ -357,6 +414,7 @@ function setMode(mode) {
   storageSet("arcMode", mode);
   $("simulation-title").textContent = mode === "developer" ? "Scenario" : "Battle Practice";
   if (scenarios.length) renderScenarioOptions();
+  renderRules();
 }
 
 function showError(title, text) {
@@ -900,7 +958,9 @@ function renderMatch() {
   $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
   for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
   if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
-  $("set-value").max = matchValueLimit($("set-field").value);
+  // HP is real HP: the range comes from the server (hp_max, sentry_sim/health.py).
+  $("set-field").querySelector('option[value="hp"]').textContent = `HP (0\u2013${m.hp_max})`;
+  setValueRange();
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
@@ -911,7 +971,7 @@ function renderMatch() {
   const table = $("match-robots");
   table.textContent = "";
   const head = document.createElement("tr");
-  for (const h of ["Robot", "Team", "HP (0–100)", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  for (const h of ["Robot", "Team", `HP (0\u2013${m.hp_max})`, "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
   table.append(head);
   const select = $("set-robot"), keep = select.value;
   select.textContent = "";
@@ -946,7 +1006,391 @@ async function pollMatch() {
   try { matchData = await api("/api/match"); } catch { matchData = null; }
   renderMatch();
   renderPractice();
+  syncRules();
 }
+
+// ---- behavior rule boxes -------------------------------------------------------
+// The launcher validates everything (arc_sim/behavior_rules.py), so there is one validator.
+// Developer mode edits a draft; Operator mode shows the rules the robot is running.
+let rulesOptions = null, rulesLive = null, rulesDraft = null, rulesDirty = false, rulesBase = null;
+let rulesCheck = null, rulesCheckPending = false, rulesCheckTimer = null, rulesCheckSeq = 0, rulesLoadSeq = 0;
+let rulesConflict = false, rulesKey = null, rulesSeen = null, rulesAppliedAt = 0, rulesDrag = null, rulesHistory = [];
+
+const isDeveloper = () => !document.body.classList.contains("mode-operator");
+const rulesAvailable = () => !!(rulesLive && rulesLive.available);
+const rulesEditable = () => isDeveloper() && rulesAvailable();
+const rulesShown = () => isDeveloper() ? rulesDraft : (rulesLive && rulesLive.rules) || null;
+const newCondition = () => ({ subject: "self", stat: "hp", op: "lt", value: "50" });
+const rulesCanon = (r) => JSON.stringify([r.default, r.default_name, r.boxes.map((b) => [b.name, b.action,
+  b.conditions.map((c) => [c.subject, c.stat, c.op, String(c.value)])])]);
+
+function draftFrom(rules) {
+  return { default: rules.default, default_name: rules.default_name, boxes: rules.boxes.map((b) => ({
+    name: b.name, action: b.action, conditions: b.conditions.map((c) => ({ ...c, value: String(c.value) })) })) };
+}
+
+function rulesEl(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function ruleSelect(list, value, change, label) {
+  const select = rulesEl("select");
+  select.setAttribute("aria-label", label);
+  for (const item of list) {
+    const option = new Option(item.wired === false ? `${item.label} (not wired yet)` : item.label, item.value);
+    option.disabled = item.wired === false;
+    select.append(option);
+  }
+  if (!list.some((item) => item.value === value)) {       // from an imported file; the check says why
+    const option = new Option(`${value || "(empty)"} (unknown)`, value);
+    option.disabled = true;
+    select.append(option);
+  }
+  select.value = value;
+  select.addEventListener("change", () => change(select.value));
+  return select;
+}
+
+function ruleCondition(box, index) {
+  const condition = box.conditions[index], o = rulesOptions;
+  const set = (key) => (value) => { condition[key] = value; rulesEdited(); };
+  const row = rulesEl("div", "rule-row");
+  row.dataset.condition = index;
+  row.append(rulesEl("b", "", index ? "and" : "When"),
+    ruleSelect(o.subjects, condition.subject, set("subject"), "Subject"),
+    ruleSelect(o.ops, condition.op, set("op"), "Comparison"));
+  const value = rulesEl("input", "rule-value");
+  value.type = "text"; value.inputMode = "numeric"; value.value = String(condition.value);
+  value.setAttribute("aria-label", "Value");
+  value.addEventListener("input", () => set("value")(value.value));
+  // The stat's range (health is real HP, 0-400) as the field's placeholder and tooltip.
+  const range = () => {
+    const stat = o.stats.find((s) => s.value === condition.stat), max = stat && stat.max;
+    value.placeholder = max ? `0\u2013${max}` : "";
+    value.title = max ? `A whole number from 0 to ${max}` : "";
+  };
+  range();
+  row.append(value, ruleSelect(o.stats, condition.stat, (stat) => { set("stat")(stat); range(); }, "Stat"));
+  if (index) {
+    const remove = rulesEl("button", "rule-small dev", "Remove");
+    remove.addEventListener("click", () => { box.conditions.splice(index, 1); rulesEdited(true); });
+    row.append(remove);
+  }
+  return row;
+}
+
+function moveRuleBox(from, to) {
+  const boxes = rulesDraft.boxes;
+  if (to < 0 || to > boxes.length || to === from || to === from + 1) return false;
+  const [box] = boxes.splice(from, 1);
+  boxes.splice(to > from ? to - 1 : to, 0, box);
+  rulesEdited(true);
+  return true;
+}
+
+function clearRuleDrops() {
+  for (const element of $("rules-boxes").children) element.classList.remove("drop-before", "drop-after");
+}
+
+function ruleBox(box, index, editable) {
+  const element = rulesEl("div", "rule-box"), head = rulesEl("div", "rule-head");
+  if (editable) {
+    const grip = rulesEl("span", "rule-grip dev", "\u2807");
+    grip.draggable = true; grip.tabIndex = 0; grip.title = "Drag to reorder; the top box wins";
+    grip.setAttribute("aria-label", `Move ${box.name}; use the up and down arrow keys`);
+    grip.addEventListener("dragstart", (event) => {
+      rulesDrag = index;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", box.name);
+      event.dataTransfer.setDragImage(element, 12, 12);
+    });
+    grip.addEventListener("dragend", () => { rulesDrag = null; clearRuleDrops(); });
+    grip.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const up = event.key === "ArrowUp";
+      if (moveRuleBox(index, up ? index - 1 : index + 2)) {
+        $("rules-boxes").children[up ? index - 1 : index + 1].querySelector(".rule-grip").focus();
+      }
+    });
+    const name = rulesEl("input");
+    name.type = "text"; name.value = box.name; name.setAttribute("aria-label", "Box name");
+    name.addEventListener("input", () => { box.name = name.value; rulesEdited(); });
+    const remove = rulesEl("button", "rule-small dev", "Delete");
+    remove.addEventListener("click", () => { rulesDraft.boxes.splice(index, 1); rulesEdited(true); });
+    head.append(grip, name, rulesEl("span", "badge running rule-firing", "firing"), remove);
+    const side = (event) => {
+      const area = element.getBoundingClientRect();
+      return event.clientY < area.top + area.height / 2;
+    };
+    element.addEventListener("dragover", (event) => {
+      if (rulesDrag === null) return;
+      event.preventDefault();
+      clearRuleDrops();
+      element.classList.add(side(event) ? "drop-before" : "drop-after");
+    });
+    element.addEventListener("drop", (event) => {
+      if (rulesDrag === null) return;
+      event.preventDefault();
+      moveRuleBox(rulesDrag, index + (side(event) ? 0 : 1));
+    });
+  } else {
+    head.append(rulesEl("span", "rule-title", box.name), rulesEl("span", "badge running rule-firing", "firing"));
+  }
+  element.append(head);
+  box.conditions.forEach((_, number) => element.append(ruleCondition(box, number)));
+  if (editable) {
+    const add = rulesEl("button", "rule-small dev", "Add condition");
+    add.style.marginTop = "6px";
+    add.addEventListener("click", () => { box.conditions.push(newCondition()); rulesEdited(true); });
+    element.append(add);
+  }
+  const then = rulesEl("div", "rule-row");
+  then.append(rulesEl("b", "", "Then"), ruleSelect(rulesOptions.actions, box.action,
+    (value) => { box.action = value; rulesEdited(); }, "Action"));
+  element.append(then, rulesEl("div", "rule-reason"));
+  return element;
+}
+
+function renderRules() {
+  const holder = $("rules-boxes"), other = $("rules-otherwise"), rules = rulesShown(), editable = rulesEditable();
+  holder.textContent = ""; other.textContent = "";
+  other.hidden = !rules || !rulesOptions;
+  if (rules && rulesOptions) {
+    rules.boxes.forEach((box, index) => holder.append(ruleBox(box, index, editable)));
+    const row = rulesEl("div", "rule-row");
+    row.append(rulesEl("b", "", "Otherwise"), ruleSelect(rulesOptions.actions, rules.default,
+      (value) => { rulesDraft.default = value; rulesEdited(); }, "Default action"),
+      rulesEl("span", "badge running rule-firing", "firing"));
+    row.style.marginTop = "0";
+    other.append(row, rulesEl("div", "rule-reason"));
+    for (const control of [...holder.querySelectorAll("input, select, button"), ...other.querySelectorAll("select")]) {
+      control.disabled = !editable;
+    }
+  }
+  paintRules();
+}
+
+function rulesList(holder, items, className) {
+  holder.textContent = "";
+  for (const item of items) holder.append(rulesEl("div", className, item.message));
+}
+
+// Validation, the firing box and the buttons. Never rebuilds the boxes, so typing keeps focus.
+function paintRules() {
+  const rules = rulesShown(), developer = isDeveloper(), editable = rulesEditable();
+  const firing = (matchData && matchData.behavior && matchData.behavior.rule) || "";
+  const check = developer ? rulesCheck : null, errors = check ? check.errors : [];
+  const mark = (element, name, own) => {
+    const on = !!firing && name === firing;
+    element.classList.toggle("firing", on);
+    element.querySelector(".rule-firing").hidden = !on;
+    element.classList.toggle("invalid", own.length > 0);
+    element.querySelector(".rule-reason").textContent = own.map((e) => e.message).join("; ");
+    for (const row of element.querySelectorAll("[data-condition]")) {
+      row.classList.toggle("bad", own.some((e) => e.condition === Number(row.dataset.condition)));
+    }
+  };
+  if (rules) {
+    [...$("rules-boxes").children].forEach((element, index) => {
+      if (rules.boxes[index]) mark(element, rules.boxes[index].name, errors.filter((e) => e.box === index));
+    });
+    if (!$("rules-otherwise").hidden) {
+      mark($("rules-otherwise"), rules.default_name, errors.filter((e) => e.box === null));
+    }
+  }
+  let line = "";
+  if (!rulesLive) line = "Loading…";
+  else if (!rulesLive.available) line = rulesLive.reason || "";
+  else if (rulesLive.parse_error && !rules) line = `The robot is running rules these boxes cannot show (${rulesLive.parse_error}).`;
+  else line = developer ? "Checked top to bottom; the first box whose conditions all hold decides." :
+    "The rules the robot is running. Switch to Developer to edit them.";
+  if (rulesLive && rulesLive.scale_warning) line += ` The running rules: ${rulesLive.scale_warning}`;
+  $("rules-status").textContent = line;
+  $("rules-source").textContent = rulesAvailable() ?
+    `revision ${rulesLive.revision} · ${rulesLive.source === "live" ? "applied live" : "from the file"}` : "";
+  rulesList($("rules-warnings"), check ? check.warnings : [], "rule-warn");
+  rulesList($("rules-notes"), check ? check.notes : [], "rule-note");
+  const clean = !!(rulesDraft && !rulesCheckPending && check && check.ok);
+  $("rules-apply").disabled = !(editable && rulesDirty && clean);
+  $("rules-save-default").disabled = !(editable && clean);
+  $("rules-export").disabled = !(editable && clean);
+  $("rules-import").disabled = !editable;
+  $("rules-add").disabled = !(editable && rulesDraft);
+  $("rules-dirty").hidden = !rulesDirty;
+  $("rules-discard").hidden = !rulesDirty;
+  const external = rulesDirty && rulesAvailable() && rulesLive.revision !== rulesBase;
+  $("rules-conflict").hidden = !(rulesConflict || external);
+  $("rules-conflict-text").textContent = rulesConflict ? "Rules changed, reload." :
+    `The live rules changed to revision ${rulesLive && rulesLive.revision} while you were editing.`;
+}
+
+function rulesSay(text, bad) {
+  $("rules-notice").textContent = text;
+  $("rules-notice").style.color = bad === "warn" ? "var(--pending)" : bad ? "var(--danger)" : "";
+}
+
+function rulesEdited(structural) {
+  rulesDirty = !(rulesLive && rulesLive.rules) || rulesCanon(rulesDraft) !== rulesCanon(rulesLive.rules);
+  rulesConflict = false;
+  rulesCheckPending = true;
+  rulesSay("");
+  if (structural) { rulesCheck = null; renderRules(); } else paintRules();
+  clearTimeout(rulesCheckTimer);
+  rulesCheckTimer = setTimeout(runRulesCheck, 200);
+}
+
+async function runRulesCheck() {
+  const seq = ++rulesCheckSeq;
+  let result = null, problem = "";
+  try { result = await api("/api/behavior/check", { rules: rulesDraft }); }
+  catch (error) { problem = error.message; }
+  if (seq !== rulesCheckSeq) return;
+  rulesCheck = result;
+  rulesCheckPending = false;
+  if (problem) rulesSay(problem, true);
+  paintRules();
+}
+
+async function loadRulesHistory() {
+  try { rulesHistory = (await api("/api/behavior/history")).versions; } catch { return; }
+  const list = $("rules-history");
+  list.textContent = "";
+  const words = { start: "starting rules", apply: "applied", revert: "reverted" };
+  rulesHistory.forEach((version, index) => {
+    const row = rulesEl("li");
+    row.append(rulesEl("span", "", `${version.time} · revision ${version.revision} · ${words[version.kind] || version.kind}`));
+    if (index === 0) row.append(rulesEl("span", "muted", "live"));
+    else {
+      const button = rulesEl("button", "rule-small", "Revert");
+      button.disabled = !rulesEditable();
+      button.addEventListener("click", () => revertRules(version));
+      row.append(button);
+    }
+    list.append(row);
+  });
+  if (!rulesHistory.length) list.append(rulesEl("li", "muted", "Nothing applied in this run yet."));
+}
+
+async function loadRules(discard) {
+  const seq = ++rulesLoadSeq;
+  let data;
+  try { data = await api("/api/behavior/rules"); } catch { return; }
+  if (seq !== rulesLoadSeq) return;
+  rulesOptions = data.options;
+  rulesLive = data;
+  if (discard || !rulesDirty) {
+    clearTimeout(rulesCheckTimer);
+    rulesCheckSeq++;
+    rulesCheckPending = false;
+    rulesDirty = rulesConflict = false;
+    rulesDraft = data.rules ? draftFrom(data.rules) : null;
+    rulesCheck = data.check || null;
+    rulesBase = data.available ? data.revision : null;
+    renderRules();
+  } else {
+    paintRules();
+  }
+  loadRulesHistory();
+}
+
+function syncRules() {
+  const revision = matchData && matchData.behavior && matchData.behavior.rules_revision !== undefined ?
+    matchData.behavior.rules_revision : null;
+  const key = status && status.run ? `${status.run.id}:${status.run.state}` : "";
+  // /behavior/state can briefly trail the answer to an Apply; that is not someone else's change.
+  const settling = Date.now() - rulesAppliedAt < 2000 && revision !== null && rulesSeen !== null && revision < rulesSeen;
+  if (!settling && (key !== rulesKey || revision !== rulesSeen)) {
+    rulesKey = key;
+    rulesSeen = revision;
+    loadRules(false);
+  }
+  paintRules();
+}
+
+async function rulesSent(result) {
+  rulesAppliedAt = Date.now();
+  rulesSeen = result.revision;
+  await loadRules(true);
+  rulesBase = result.revision;
+  if (rulesLive && rulesLive.available) {
+    rulesLive.revision = result.revision;
+    rulesLive.source = result.source;
+  }
+  rulesSay(result.changed ? `Applied as revision ${result.revision}.` : "Nothing changed: these are already the live rules.");
+  paintRules();
+}
+
+function rulesFailed(error) {
+  if (error.data && error.data.stale) { rulesConflict = true; rulesSay(""); }
+  else {
+    if (error.data && error.data.check) { rulesCheck = error.data.check; }
+    rulesSay(error.message, true);
+  }
+  paintRules();
+}
+
+async function applyRules() {
+  $("rules-apply").disabled = true;
+  try { await rulesSent(await api("/api/behavior/apply", { rules: rulesDraft, base_revision: rulesBase })); }
+  catch (error) { rulesFailed(error); }
+}
+
+async function revertRules(version) {
+  if (rulesDirty && !confirm("Discard your unapplied changes and go back to this version?")) return;
+  try { await rulesSent(await api("/api/behavior/revert", { id: version.id, base_revision: rulesBase })); }
+  catch (error) { rulesFailed(error); }
+}
+
+async function exportRules() {
+  try {
+    const result = await api("/api/behavior/export", { rules: rulesDraft });
+    const url = URL.createObjectURL(new Blob([result.xml], { type: "application/xml" }));
+    const link = rulesEl("a");
+    link.href = url; link.download = result.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    rulesSay(`Exported ${result.filename}.`);
+  } catch (error) { rulesFailed(error); }
+}
+
+async function importRules(file) {
+  try {
+    const result = await api("/api/behavior/import", { xml: await file.text() });
+    rulesDraft = draftFrom(result.rules);
+    rulesEdited(true);
+    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.` +
+             (result.scale_warning ? ` ${result.scale_warning}` : ""), result.scale_warning ? "warn" : false);
+  } catch (error) { rulesFailed(error); }
+}
+
+async function saveDefaultRules() {
+  if (!confirm("Write these boxes to sentry_rules.xml in this checkout? New runs will start with them.")) return;
+  try { rulesSay((await api("/api/behavior/save-default", { rules: rulesDraft })).message); }
+  catch (error) { rulesFailed(error); }
+}
+
+$("rules-add").addEventListener("click", () => {
+  const taken = new Set([rulesDraft.default_name, ...rulesDraft.boxes.map((b) => b.name)]);
+  let name = "New box";
+  for (let number = 2; taken.has(name); number++) name = `New box ${number}`;
+  rulesDraft.boxes.push({ name, conditions: [newCondition()], action: "retreat_home" });
+  rulesEdited(true);
+});
+$("rules-apply").addEventListener("click", applyRules);
+$("rules-discard").addEventListener("click", () => { rulesSay(""); loadRules(true); });
+$("rules-reload").addEventListener("click", () => { rulesSay(""); loadRules(true); });
+$("rules-export").addEventListener("click", exportRules);
+$("rules-import").addEventListener("click", () => $("rules-file").click());
+$("rules-file").addEventListener("change", () => {
+  const file = $("rules-file").files[0];
+  $("rules-file").value = "";
+  if (file) importRules(file);
+});
+$("rules-save-default").addEventListener("click", saveDefaultRules);
 
 // ---- modes and faults ------------------------------------------------------------
 
@@ -1169,8 +1613,15 @@ $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
-function matchValueLimit(field) { return field === "hp" ? 100 : field === "alive" ? 1 : 65535; }
-$("set-field").addEventListener("change", () => { $("set-value").max = matchValueLimit($("set-field").value); });
+function matchValueLimit(field) {
+  return field === "hp" ? (matchData && matchData.hp_max) : field === "alive" ? 1 : 65535;
+}
+function setValueRange() {
+  const field = $("set-field").value, maximum = matchValueLimit(field);
+  $("set-value").max = maximum;
+  $("set-value").placeholder = field === "hp" ? `0\u2013${maximum}` : "value";
+}
+$("set-field").addEventListener("change", setValueRange);
 $("set-apply").addEventListener("click", async () => {
   const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
   const maximum = matchValueLimit(field);
