@@ -4,7 +4,7 @@ No ROS. The dashboard's browser code calls these through the launcher, so there
 is one validator. A rule set is plain data:
 
     {'boxes': [{'name': 'Low health retreat', 'action': 'retreat_home',
-                'conditions': [{'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': 63}]}],
+                'conditions': [{'subject': 'self', 'stat': 'hp', 'op': 'lt', 'value': 252}]}],
      'default': 'patrol', 'default_name': 'Default'}
 
 Conditions in one box are ANDed. Boxes are checked top to bottom, the first

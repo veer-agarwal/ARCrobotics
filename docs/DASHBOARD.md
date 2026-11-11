@@ -24,6 +24,8 @@ CLI lifecycle commands. The browser needs no ROS installation or third-party acc
   full health, below 252 requests retreat with the default rules, and 252 or more
   permits patrol when the other match conditions pass. The HP field, its label
   and its error message all say 0–400.
+
+  ![The Match panel: the HP column and the HP field both say 0–400](images/hp-scale-match-panel.png)
 - **Controls source:** Stable enforces clean pinned dependencies. Local Development
   accepts an existing Controls checkout and builds it separately. See
   [Local Development](../QUICKSTART.md#test-an-existing-controls-checkout).
@@ -79,6 +81,12 @@ robot until **Apply**, and the panel marks a draft as unapplied until then.
   or its own conditions contradict each other. A neutral note lists value ranges that
   fall through to **Otherwise**, which is often intended.
 - Options marked "not wired yet" have no source in the simulation.
+- Health is real HP: the stat reads "health (0–400)", the number field shows the
+  range, and a value above 400 is refused with it.
+
+  ![A health box set to 350, inside the 0–400 range](images/hp-scale-behavior-panel.png)
+
+  ![A health box set to 401, refused with "hp value must be from 0 to 400"](images/hp-scale-behavior-panel-refuses-401.png)
 - **Apply** sends the rules with the revision the draft was based on. If someone else
   applied first the panel says "Rules changed, reload" and keeps your draft until you
   press Reload. The current goal restarts only if the chosen action changes.
