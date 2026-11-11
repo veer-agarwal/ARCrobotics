@@ -37,7 +37,7 @@ class FakeNav(Node):
     def __init__(self):
         super().__init__('xml_strategy_test_server')
         group = ReentrantCallbackGroup()
-        self.phase, self.hp = 0, 100
+        self.phase, self.hp = 0, 400
         self.publish_enabled, self.reject, self.accept_delay = True, False, 0.0
         self.requests, self.accepted, self.cancels, self.states = [], [], [], []
         self.exiting = False
@@ -205,7 +205,7 @@ def test_xml_tree_cancels_and_serializes_real_ros_actions(tmp_path):
         node.cancel_completion.set()
         wait(lambda: len(node.accepted) == 2)
         assert node.accepted[-1].pose.pose.position.x == pytest.approx(-1.8)
-        node.hp = 100
+        node.hp = 400
         wait(lambda: len(node.accepted) == 3 and mission('APPROACH_OBJECTIVE'))
         node.publish_enabled = False
         wait(lambda: mission('FAULT_STALE_STATE'))
@@ -284,8 +284,8 @@ def test_live_rules_replace_only_changed_actions_and_keep_the_lane(tmp_path):
         assert not node.cancels and len(node.accepted) == 1
         ok, reason = node.set_rules(rules_xml(name='Patrol renamed'))
         assert ok and 'nothing changed' in reason
-        ok, reason = node.set_rules(rules_xml(('Old scale', 'hp', 'lt', '250', 'retreat_home')))
-        assert not ok and 'from 0 to 100' in reason
+        ok, reason = node.set_rules(rules_xml(('Above the scale', 'hp', 'lt', '401', 'retreat_home')))
+        assert not ok and 'from 0 to 400' in reason
         ok, reason = node.set_rules(rules_xml(default='retreat_home'), base=0)
         assert not ok and 'rules changed' in reason
         ok, reason = node.set_parameters(Parameter(name='allow_live_reload', value=ParameterValue(
@@ -387,8 +387,8 @@ def test_dashboard_bridge_reads_and_replaces_the_live_rules(tmp_path):
 
             status, data = call('POST', '/rules', {'xml': rules_xml(), 'base_revision': 0})
             assert status == 200 and not data['ok'] and 'rules changed' in data['reason']
-            status, data = call('POST', '/rules', {'xml': rules_xml(('B', 'hp', 'lt', 250, 'patrol')), 'base_revision': 1})
-            assert status == 200 and not data['ok'] and 'from 0 to 100' in data['reason']
+            status, data = call('POST', '/rules', {'xml': rules_xml(('B', 'hp', 'lt', 401, 'patrol')), 'base_revision': 1})
+            assert status == 200 and not data['ok'] and 'from 0 to 400' in data['reason']
             assert call('GET', '/rules')[1]['xml'] == first      # refused rules leave the live ones
 
             assert call('POST', '/rules', {'xml': 3, 'base_revision': 1})[0] == 409

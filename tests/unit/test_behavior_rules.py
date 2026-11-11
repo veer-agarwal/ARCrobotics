@@ -100,7 +100,7 @@ class LoaderParity(unittest.TestCase):
         expected = {
             'non-self subject': 'has no simulation source', 'points': 'not wired', 'being hit': 'not wired',
             'time left': 'not wired', 'unknown stat': 'unknown stat', 'unknown op': 'op must be',
-            'fraction': 'whole number', 'negative': 'whole number', 'old HP scale': 'from 0 to 100',
+            'fraction': 'whole number', 'negative': 'whole number', 'hp above its limit': 'from 0 to 400',
             'heat range': 'from 0 to 65535', 'blackboard value': 'literal', 'missing value': 'missing value',
             'unknown action': 'unknown action', 'missing action': 'missing action',
             'self recursion': 'SubTree is not allowed', 'other control': 'must be a WhileDoElse box',
@@ -149,10 +149,10 @@ class Check(unittest.TestCase):
         self.assertEqual(verdict(result['xml']), (True, ''))
 
     def test_a_bad_condition_is_placed_on_its_box_and_row(self):
-        result = rules.check(ruleset(box('A', cond()), box('B', cond(), cond(value=250))))
+        result = rules.check(ruleset(box('A', cond()), box('B', cond(), cond(value=401))))
         self.assertFalse(result['ok'])
         self.assertIsNone(result['xml'])
-        self.assertEqual(result['errors'], [{'box': 1, 'condition': 1, 'message': 'hp value must be from 0 to 100'}])
+        self.assertEqual(result['errors'], [{'box': 1, 'condition': 1, 'message': 'hp value must be from 0 to 400'}])
 
     def test_a_box_needs_a_condition(self):
         self.assertEqual(rules.check(ruleset(box('A')))['errors'][0]['box'], 0)
@@ -193,6 +193,39 @@ class Check(unittest.TestCase):
         self.assertIn('larger than', verdict(' ' * (rules.MAX_XML_BYTES + 1))[1])
 
 
+class RealHp(unittest.TestCase):
+    def test_health_takes_0_to_400(self):
+        self.assertTrue(rules.check(ruleset(box('A', cond(value=400))))['ok'])
+        self.assertTrue(rules.check(ruleset(box('A', cond(op='ge', value=0))))['ok'])
+        for value in (401, 1000, 65535):
+            with self.subTest(value):
+                result = rules.check(ruleset(box('A', cond(value=value))))
+                self.assertEqual(result['errors'][0]['message'], 'hp value must be from 0 to 400')
+
+    def test_heat_and_ammo_keep_their_ranges(self):
+        for stat in ('heat', 'ammo'):
+            with self.subTest(stat):
+                self.assertTrue(rules.check(ruleset(box('A', cond(stat, 'lt', 65535))))['ok'])
+                self.assertFalse(rules.check(ruleset(box('A', cond(stat, 'lt', 65536))))['ok'])
+
+    def test_the_shipped_defaults_converted_to_252(self):
+        shipped = rules.parse((TREES / 'sentry_rules.xml').read_text())
+        self.assertEqual(shipped['boxes'][0]['conditions'][0], cond('hp', 'lt', 252))
+        self.assertEqual(shipped, rules._SHIPPED)
+
+    def test_a_file_from_the_old_scale_is_named_not_reinterpreted_silently(self):
+        old = (TREES / 'sentry_rules.xml').read_text().replace(
+            'stat hp (0-400, real HP), heat, or ammo (the\n     dashboard',
+            'stat hp (0-100), heat, or ammo (the dashboard').replace('value="252"', 'value="63"')
+        self.assertIn('stat hp (0-100)', old)
+        warning = rules.scale_warning(old)
+        self.assertIn('0-400', warning)
+        self.assertIn('hp lt 63 becomes hp lt 252', warning)
+        # The values themselves are read as written.
+        self.assertEqual(rules.parse(old)['boxes'][0]['conditions'][0]['value'], 63)
+        self.assertIsNone(rules.scale_warning(rules.to_xml(rules.parse(old))))
+
+
 class Normalize(unittest.TestCase):
     def test_numbers_may_arrive_as_text(self):
         data = rules.normalize(ruleset(box('A', cond(value='50'))))
@@ -225,7 +258,7 @@ class Warnings(unittest.TestCase):
         warnings, notes = rules.analyze(rules.parse((TREES / 'sentry_rules.xml').read_text()))
         self.assertEqual(warnings, [])
         self.assertEqual([n['message'] for n in notes],
-                         ['Health at or above 63 with heat at or below 350 falls through to Otherwise.'])
+                         ['Health at or above 252 with heat at or below 350 falls through to Otherwise.'])
 
     def test_an_earlier_box_always_catches_a_later_one(self):
         warnings, _ = self.analyze(box('Wide', cond(value=60)), box('Narrow', cond(value=30)))
@@ -267,7 +300,7 @@ class Warnings(unittest.TestCase):
         self.assertEqual(warnings, [])
 
     def test_a_box_that_has_errors_is_left_out(self):
-        warnings, _ = self.analyze(box('Bad', cond(value=250)), box('Wide', cond(value=60)), box('Narrow', cond(value=30)))
+        warnings, _ = self.analyze(box('Bad', cond(value=401)), box('Wide', cond(value=60)), box('Narrow', cond(value=30)))
         self.assertEqual([w['box'] for w in warnings], [2])
 
     def test_fall_through_is_a_note_in_the_words_on_the_screen(self):

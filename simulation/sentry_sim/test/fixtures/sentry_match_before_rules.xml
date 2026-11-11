@@ -15,7 +15,8 @@
         <WhileDoElse name="ActionFailureGuard">
           <ActionHealthy/>
           <WhileDoElse name="HealthRetreatPriority">
-            <RobotHealthy minimum_hp="63" maximum_heat="350"/>
+            <!-- minimum_hp 252 on real HP (0-400): it was 63 of 100. -->
+            <RobotHealthy minimum_hp="252" maximum_heat="350"/>
             <SubTree ID="HealthyMatch"/>
             <Sequence>
               <Mission state="RECOVER_HOME"/>

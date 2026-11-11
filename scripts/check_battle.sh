@@ -32,7 +32,7 @@ done
 OUT=${OUT:-$HOME/sentry_battle_runs/check-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"
 source "$(dirname "${BASH_SOURCE[0]}")/battle_lib.sh"
-LOW_HP=25   # normalized simulation HP; below the default sentry_rules.xml threshold 63
+LOW_HP=100  # real HP (0-400): a quarter of full health, below the default sentry_rules.xml threshold 252
 FAILED=()
 result() {  # result NAME PASS|FAIL DETAIL
     printf '%-4s  %-16s %s\n' "$2" "$1" "$3" | tee -a "$OUT/check.txt"
