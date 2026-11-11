@@ -111,6 +111,7 @@ Apple silicon (10 cores, 24 GB), Rancher Desktop QEMU VM with 8 CPUs and 12 GB,
 | Dashboard: Battle Practice, Manual WASD | ready in about 4 min (first start also builds the shooter); holding W drove the Sentry 0.56 m through the production MCU adapter; Stop Simulation cleans up |
 | Fresh clone: `setup_macos.sh`, `./arc bootstrap`, headless start | all pass; workspace built in 7.5 min (image reused) |
 | `jetson_autonomy` real-time factor | 0.55 with box visuals (0.1 with the CAD meshes) |
+| Dashboard: Battle Practice, Match Autonomy, Validation runtime (with MR !4's rule editor) | ready in about 7 min; Set Running started the patrol; HP 100 switched to retreat home; editing the rule to HP below 50 and Apply (revision 1, applied live) returned to patrol |
 | Open RViz / Open Gazebo (Visual Battle Practice) | both render (OpenGL 4.5, llvmpipe) and show in Screen Sharing; each window costs 1-2 CPUs |
 
 With 6 CPUs the auto-aim check ran at 0.27. More CPUs for the VM help directly.
@@ -126,7 +127,7 @@ Each applies only when `./arc` runs on a Mac (`arc_sim/hostgpu.py` host kind
 | Fast DDS profile `docker/fastdds-large-data.xml` (16 MB shared memory) | 1.3 MB clouds overflowed the 512 KB default segment and were lost over UDP | none |
 | Sentry box visuals (`cad_visuals:=false`) | the CAD meshes made software LiDAR rendering 5x slower | `ARC_CAD_VISUALS=true` |
 | MCU adapter freshness limits at their maximum (safety cloud 2.0 s, echo 1.0 s, command 0.5 s) | wall-clock limits; at a fraction of real time the gate held the chassis at zero | none |
-| ROS CLI probe timeouts at least 20 s | one `ros2` CLI call takes 6-9 s in the VM | none |
+| ROS CLI probe timeouts at least 45 s | one `ros2` CLI call takes 6-9 s in the VM with the autonomy graph, 27 s with Battle Practice in Match Autonomy (46 nodes) | none |
 | Speed floor in `./arc check --live` 0.1 (not 0.8) | no GPU; the floor still catches a stalled world | `--min-rtf` |
 | Compiler jobs 1 below 8 GB of VM memory | a `ros_gz_bridge` job peaks near 3 GB, no swap | `ARC_BUILD_JOBS` |
 | Gazebo / RViz windows over VNC (section 3) | XQuartz's OpenGL is too old for both | none |

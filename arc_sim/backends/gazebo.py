@@ -50,8 +50,9 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 PRODUCTION_AIM_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
 DEFAULT_MIN_RTF = 0.8
 # A single ros2 CLI call (Python start-up plus discovery) takes 6-9 s in a
-# loaded Mac Docker VM; probes bounded at 3-5 s never finish there.
-MACOS_ROS_CLI_S = 20
+# loaded Mac Docker VM with the autonomy graph, and 27 s with Battle Practice in
+# Match Autonomy (46 nodes, 8-CPU VM); probes bounded at 3-5 s never finish there.
+MACOS_ROS_CLI_S = 45
 # The production adapter's freshness limits are wall-clock time (time.monotonic).
 # A Mac runs the world slower than real time and its Python nodes jitter, so it
 # uses the largest value each limit accepts (the adapter rejects anything
@@ -586,7 +587,7 @@ def _gates(scenario):
     if robot['stack']['nav']:
         # One `ros2 lifecycle get` takes 6-9 s in a loaded Mac Docker VM (Python
         # start-up and discovery), so 5 s attempts never finish there.
-        attempts, probe, budget = ((6, ros_cli_s(5), 150) if hostgpu.host_kind() == 'macos'
+        attempts, probe, budget = ((5, ros_cli_s(5), 150) if hostgpu.host_kind() == 'macos'
                                    else (12, 5, 90))
         out += [('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100),
                 # A lost service response can leave ros2 lifecycle waiting forever.

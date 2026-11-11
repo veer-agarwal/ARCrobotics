@@ -123,8 +123,11 @@ class Nav2Gate(unittest.TestCase):
 
     def test_mac_attempts_outlast_a_slow_ros2_cli(self):
         command, budget = self.gate('macos')
-        self.assertIn('timeout -k 1 20 ros2 lifecycle get', command)
-        self.assertGreaterEqual(budget, 6 * 21)
+        probe = gazebo.MACOS_ROS_CLI_S
+        self.assertIn(f'timeout -k 1 {probe} ros2 lifecycle get', command)
+        # Every attempt (probe, kill grace, sleep) must fit in the gate's budget.
+        self.assertIn('seq 5', command)
+        self.assertGreaterEqual(budget, 5 * (probe + 2))
 
     def test_linux_gate_is_unchanged(self):
         command, budget = self.gate('linux')
@@ -137,7 +140,7 @@ class RosCliTimeouts(unittest.TestCase):
     def test_adapter_probe_waits_for_a_slow_cli_on_a_mac(self):
         s = scenario.load(VS)
         for kind, expected in (('linux', 'timeout 3 ros2 topic echo'),
-                               ('macos', 'timeout 20 ros2 topic echo')):
+                               ('macos', f'timeout {gazebo.MACOS_ROS_CLI_S} ros2 topic echo')):
             with patch.dict(os.environ, {'ARC_HOST_KIND': kind}):
                 shells = dict(gazebo.services(s, 'run')['late'])
             self.assertIn(expected, shells['production MCU adapter'], kind)
@@ -153,8 +156,8 @@ class RosCliTimeouts(unittest.TestCase):
 
     def test_floor_only_raises(self):
         with patch.dict(os.environ, {'ARC_HOST_KIND': 'macos'}):
-            self.assertEqual(gazebo.ros_cli_s(3), 20)
-            self.assertEqual(gazebo.ros_cli_s(30), 30)
+            self.assertEqual(gazebo.ros_cli_s(3), gazebo.MACOS_ROS_CLI_S)
+            self.assertEqual(gazebo.ros_cli_s(60), 60)
         with patch.dict(os.environ, {'ARC_HOST_KIND': 'linux'}):
             self.assertEqual(gazebo.ros_cli_s(3), 3)
 
