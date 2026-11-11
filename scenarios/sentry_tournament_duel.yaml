@@ -54,7 +54,10 @@ robots:
       trajectory: static
 run:
   duration_s: 0          # 0: until you stop it
-  target_visibility: always
+  # From the Starting Zones neither robot can detect the other: the two bunkers
+  # stand on the diagonal between them and block every plate. Drive out to see
+  # the opponent. (tests/unit/test_sentry_tournament_world.py checks this.)
+  target_visibility: never
 referee:
   enabled: true
 metrics:

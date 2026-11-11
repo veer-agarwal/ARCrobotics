@@ -5,6 +5,7 @@ import ast
 import math
 import os
 import re
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -227,6 +228,35 @@ class Registration(unittest.TestCase):
         self.assertEqual(sentry['spawn']['name'], 'red_start')
         blue = scenario.worlds()[WORLD]['spawns']['blue_start']
         self.assertEqual((opponent['spawn']['x'], opponent['spawn']['y']), (blue['x'], blue['y']))
+
+    def test_the_starting_zones_cannot_see_each_others_plates(self):
+        """Why the duel declares target_visibility: never. The ideal detector's own gate
+        (geometry.detection_gate occlusion) on every heading of the opponent at blue_start."""
+        import numpy as np
+        sys.path.insert(0, os.path.join(paths.SIMULATION_DIR, 'sentry_autoaim_sim'))
+        from sentry_autoaim_sim import geometry
+        from sentry_autoaim_sim.target_model import light_bar_keypoints
+        keypoints = light_bar_keypoints(os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'models',
+                                                     'armor_plate', 'model.sdf'))
+        boxes = geometry.world_collision_boxes(SDF)
+        start, enemy = scenario.worlds()[WORLD]['spawns']['red_start'], (2.0, -2.0)
+        camera = np.array([start['x'] + 0.05 * math.cos(start['yaw']),
+                           start['y'] + 0.05 * math.sin(start['yaw']), 0.554])
+        visible = []
+        for degrees in range(0, 360, 5):
+            for k in range(4):
+                a = math.radians(degrees) + k * math.pi / 2
+                normal = np.array([math.cos(a), math.sin(a), 0.0])
+                lateral = np.array([-math.sin(a), math.cos(a), 0.0])
+                centre = np.array([enemy[0], enemy[1], 0.192]) + 0.26 * normal
+                to_camera = camera - centre
+                if np.dot(normal, to_camera / np.linalg.norm(to_camera)) <= math.cos(math.radians(75)):
+                    continue
+                points = [centre + lateral * p[0] + np.array([0, 0, p[1]]) for p in keypoints]
+                if all(geometry.segment_blocker(boxes, camera, p) is None for p in points):
+                    visible.append(degrees)
+        self.assertEqual(visible, [])
+        self.assertEqual(self.duel()['run']['target_visibility'], 'never')
 
     def test_the_duel_launches_on_the_new_world(self):
         package, launch_file, args = gazebo.launch(self.duel(), 'RUN')
