@@ -793,6 +793,7 @@ Gazebo arena geometry and its generator.
 | File | Responsibility |
 |---|---|
 | [arc_arena.sdf](../simulation/sentry_sim/worlds/arc_arena.sdf) | Gazebo model/world geometry and system configuration. |
+| [arc_sentry_tournament.sdf](../simulation/sentry_sim/worlds/arc_sentry_tournament.sdf) | Gazebo geometry of the ARC 2027 Sentry Tournament field, built like arc_arena.sdf. |
 | [make_arena.py](../simulation/sentry_sim/worlds/make_arena.py) | Generate the ARC arena SDF from the field geometry definitions. |
 | [test_arena.sdf](../simulation/sentry_sim/worlds/test_arena.sdf) | Gazebo model/world geometry and system configuration. |
 

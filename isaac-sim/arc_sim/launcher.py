@@ -78,13 +78,53 @@ def _string_constant(path, name):
     return None
 
 
+def _floor_markings(world_path):
+    """Visual-only floor decals (zone_*) of an arc_arena-style world: where they are, and their colour."""
+    import xml.etree.ElementTree as ET
+    out = []
+    for visual in ET.parse(world_path).getroot().iter('visual'):
+        name = visual.get('name', '')
+        size = visual.findtext('geometry/box/size')
+        if not name.startswith('zone') or size is None:
+            continue
+        x, y, _, _, _, yaw = (float(v) for v in visual.findtext('pose', '0 0 0 0 0 0').split())
+        sx, sy, _ = (float(v) for v in size.split())
+        r, g, b = (float(v) for v in (visual.findtext('material/diffuse') or '0.5 0.5 0.5 1').split()[:3])
+        out.append({'name': name[:-2] if name.endswith('_v') else name, 'x': x, 'y': y, 'yaw': yaw,
+                    'length': sx, 'width': sy,
+                    'color': f'rgb({round(r * 255)}, {round(g * 255)}, {round(b * 255)})'})
+    return out
+
+
+def _map_bounds(geometry, margin=0.1):
+    """The map's extent: every structural box's footprint, rounded out to 0.1 m, plus `margin`."""
+    import math
+    xs, ys = [], []
+    for b in geometry:
+        if b.name == 'floor':
+            continue
+        c, s = math.cos(b.rpy[2]), math.sin(b.rpy[2])
+        for dx in (-b.size[0] / 2, b.size[0] / 2):
+            for dy in (-b.size[1] / 2, b.size[1] / 2):
+                xs.append(b.pos[0] + c * dx - s * dy)
+                ys.append(b.pos[1] + s * dx + c * dy)
+    out = lambda v: math.ceil(round(v * 10, 6)) / 10 + margin   # noqa: E731
+    return {'xmin': -out(-min(xs)), 'xmax': out(max(xs)), 'ymin': -out(-min(ys)), 'ymax': out(max(ys))}
+
+
 def scene(world_name='arc_2026_3v3'):
     """The tactical map's static content, from the files Gazebo itself loads:
     the arena's structural boxes (arc_arena.sdf through field_geometry), the
     named spawns and the capture point (scenarios/worlds.yaml), the Sentry's
-    footprint (sentry_dims.xacro) and the opponent's (robot_model.py)."""
+    footprint (sentry_dims.xacro) and the opponent's (robot_model.py).
+
+    Other arc_arena-style worlds (one static model of boxes, such as
+    arc_sentry_tournament.sdf) are read the same way from their own file, and
+    also give the map its extent and the floor markings to draw. arc_arena and
+    test_arena keep the page's fixed 12 x 8 m frame."""
     from .sources import field_geometry, sentry_dims
     world = scenario_mod.worlds()[world_name]
+    extra = {}
     if world_name == 'test_arena':
         import math
         import xml.etree.ElementTree as ET
@@ -112,8 +152,12 @@ def scene(world_name='arc_2026_3v3'):
                         (m[0] + math.cos(m[5])*x - math.sin(m[5])*y,
                          m[1] + math.sin(m[5])*x + math.cos(m[5])*y, m[2]+l[2]+p[2]),
                         (m[3]+l[3]+p[3], m[4]+l[4]+p[4], m[5]+l[5]+p[5]), dims))
-    else:
+    elif world.get('gazebo_world', 'arc_arena') == 'arc_arena':
         geometry = field_geometry.structural_boxes()
+    else:
+        source = os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'worlds', world['gazebo_world'] + '.sdf')
+        geometry = field_geometry.structural_boxes(source)
+        extra = {'bounds': _map_bounds(geometry), 'markings': _floor_markings(source)}
     boxes = []
     for b in geometry:
         if b.name == 'floor':
@@ -135,6 +179,7 @@ def scene(world_name='arc_2026_3v3'):
         'robots': {'sentry': {'length': dims['armor_len'], 'width': dims['armor_wid']},
                    'opponent_4plate': {'length': opponent_box[0], 'width': opponent_box[1],
                                        'plate_width': 0.135}},
+        **extra,
     }
 # Which readiness gates (arc_sim/backends/gazebo.py gates()) each status light stands for.
 LIGHTS = {'sensors': ('clock', 'odometry', 'lidar'), 'cv': ('detections', 'aim_solution'),

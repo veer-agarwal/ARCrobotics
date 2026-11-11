@@ -1,10 +1,12 @@
 # Worlds a scenario can name, and their named spawn poses.
 #
-# Frame: the arc_arena.sdf world frame. Origin at the field centre, +X Red to
-# Blue (12 m), +Y toward the High Ground (8 m), floor top at z = 0.012.
+# Each world has its own frame: its gazebo_world's .sdf world frame, described
+# in that file's header. The poses under a world are in that world's frame only.
 # Poses are (x, y, yaw) in metres and radians.
 worlds:
   arc_2026_3v3:
+    # Frame: origin at the field centre, +X Red to Blue (12 m), +Y toward the
+    # High Ground (8 m), floor top at z = 0.012.
     description: ARC 2026 3v3 field, from the team Onshape CAD
     gazebo_world: arc_arena          # simulation/sentry_sim/worlds/arc_arena.sdf
     spawns:
@@ -19,6 +21,22 @@ worlds:
       blue_aim_layout: {x: 2.05, y: 0.0, yaw: 3.141592653589793, launch_start: auto}
       # Where the four-plate opponent starts (CAPTURE_POINT in autoaim_sim.launch.py).
       capture_point: {x: 0.0, y: 0.0, yaw: 0.0}
+  arc_2027_sentry_tournament:
+    # Frame: origin at the field centre, +X from the Red side to the Blue side,
+    # +Y toward the Red Starting Zone's side, interior x and y from -2.5 to 2.5,
+    # floor top at z = 0.012. Point-symmetric about the origin.
+    description: ARC 2027 Sentry Tournament field, 5 x 5 m, two bunkers (ARCC Season 2 Events Manual v1.0)
+    gazebo_world: arc_sentry_tournament   # simulation/sentry_sim/worlds/arc_sentry_tournament.sdf
+    spawns:
+      # Starting Zone centres, facing the field centre. WORLD_START_POSES in
+      # simulation/sentry_sim/launch/sim.launch.py holds the same two poses.
+      red_start: {x: -2.0, y: 2.0, yaw: -0.785398}
+      blue_start: {x: 2.0, y: -2.0, yaw: 2.356194}
+      # Behind each team's own bunker, as seen from the other Starting Zone.
+      # 0.615 m from the bunker face: clear of the robot's 0.41 m footprint and
+      # of the Nav2 collision monitor's ~0.52 m stop zone.
+      red_cover: {x: -1.36, y: 0.47, yaw: -0.785398}
+      blue_cover: {x: 1.36, y: -0.47, yaw: 2.356194}
   test_arena:
     description: 12 x 8 m walled test room with obstacles and ramps
     gazebo_world: test_arena          # simulation/sentry_sim/worlds/test_arena.sdf

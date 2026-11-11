@@ -136,7 +136,7 @@ if [ -f "$XACRO" ] && have xacro; then
 else
   warn "cannot expand model: xacro=$(have xacro && echo ok || echo missing), file=$XACRO"
 fi
-for w in arc_arena test_arena; do
+for w in arc_arena arc_sentry_tournament test_arena; do
   WF="$SHARE/worlds/$w.sdf"
   if [ -f "$WF" ]; then
     if have xmllint; then xmllint --noout "$WF" 2>/dev/null && pass "world $w.sdf is well-formed XML" || warn "world $w.sdf is NOT well-formed XML"; fi
