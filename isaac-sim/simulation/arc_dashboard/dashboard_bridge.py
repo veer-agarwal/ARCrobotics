@@ -35,6 +35,9 @@ from rclpy.time import Time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dashboard_state import State  # noqa: E402
+# The Sentry's HP scale. Installed in the image; from this checkout when run from it (host tests).
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sentry_sim'))
+from sentry_sim.health import SENTRY_MAX_HP  # noqa: E402
 
 PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 POST_LIMIT = 2048
@@ -188,7 +191,7 @@ class Bridge(Node):
                 self.referee_ammo_pub.publish(UInt16(data=self.referee_ammo))
             elif action == 'set' and body.get('field') in ('hp', 'heat'):
                 value = body.get('value')
-                maximum = 100 if body['field'] == 'hp' else 65535
+                maximum = SENTRY_MAX_HP if body['field'] == 'hp' else 65535
                 if isinstance(value, bool) or not str(value).isdigit() or not 0 <= int(value) <= maximum:
                     raise ValueError(f'{body["field"].upper()} must be a whole number from 0 to {maximum}')
                 msg = copy.deepcopy(self.referee_messages['/robot_status'][0])

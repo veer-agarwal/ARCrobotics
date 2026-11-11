@@ -21,12 +21,13 @@ import time
 import yaml
 
 from . import paths
+from .sources.sentry_health import MAX_HP
 
 RULES_FILE = os.environ.get('ARC_RULES_FILE') or os.path.join(paths.REPO_ROOT, 'rules',
                                                               'arc2026.yaml')
 STATES = ('idle', 'running', 'paused', 'ended')
 FIELDS = {'hp': int, 'ammo': int, 'heat': int, 'alive': bool}
-HP_MAX = 100  # Normalized simulation scale, not an official competition rule.
+HP_MAX = MAX_HP  # real competition HP (sentry_sim/health.py); the official value stays in the rules file
 RULE_FOR = {'hp': 'max_hp', 'ammo': 'initial_ammo', 'heat': None}
 
 
@@ -156,6 +157,8 @@ def status(run_dir, scenario, now=None):
         'duration_s': duration,
         'remaining_s': None if duration is None else round(max(duration - elapsed, 0.0), 1),
         'clock': 'wall time while running (placeholder)',
+        # The Sentry's HP scale: real HP, 0 to hp_max (sentry_sim/health.py). Inputs and labels use it.
+        'hp_max': HP_MAX,
         'robots': robots,
         'events': data['events'][-20:],
     }

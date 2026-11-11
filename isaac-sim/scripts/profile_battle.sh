@@ -29,7 +29,7 @@
 set -euo pipefail
 
 DURATION=180 WARMUP=30 INTERVAL=2 VIEW=visual OUT="" HP_CHANGE=1
-LOW_HP=25   # normalized simulation HP; below the default sentry_rules.xml threshold 63
+LOW_HP=100  # real HP (0-400): a quarter of full health, below the default sentry_rules.xml threshold 252
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --duration) DURATION=$2; shift 2 ;;

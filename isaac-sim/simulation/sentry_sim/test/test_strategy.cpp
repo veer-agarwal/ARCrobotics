@@ -37,7 +37,7 @@ struct Fixture
   {
     ctx.now = ctx.sim_time = ctx.clock_received = ctx.game_received = ctx.robot_received = 10;
     ctx.game_sources = ctx.robot_sources = ctx.mission_sources = 1;
-    ctx.hp = 100;
+    ctx.hp = kSentryMaxHp;
     ctx.remaining = 180;
     ctx.submit = [this](std::shared_ptr<Motion> op) {
       for (const auto& old : requests)
@@ -114,7 +114,7 @@ void parity(const std::string& before, const std::string& xml, const std::string
   // Every HP and boundary heat value, both teams: the first decision and goal.
   for (bool blue : {false, true})
     for (int heat : {0, 100, 349, 350, 351, 400, 65535})
-      for (int hp = 0; hp <= 100; ++hp) {
+      for (int hp = 0; hp <= kSentryMaxHp; ++hp) {
         Fixture a(before), b(xml, rules);
         for (auto* f : {&a, &b}) {
           f->ctx.game_progress = 4;
@@ -135,7 +135,7 @@ void parity(const std::string& before, const std::string& xml, const std::string
     seed = seed * 1664525u + 1013904223u;
     return (seed >> 8) % range;
   };
-  const int hps[] = {0, 25, 62, 63, 64, 100};
+  const int hps[] = {0, 100, 251, 252, 253, kSentryMaxHp};
   const int heats[] = {0, 349, 350, 351, 400};
   const int phases[] = {0, 4, 4, 4, 4, 5};
   const int remaining[] = {0, 180, 300, 301};
@@ -290,9 +290,9 @@ void live_reload(const std::string& xml, const std::string& rules)
     f.tick();
     const auto goal = f.requests.back();
     std::string error;
-    try { f.rules->replace(rules_doc(box("B", compare("hp", "lt", "250"), "hold_position", otherwise("patrol")))); }
+    try { f.rules->replace(rules_doc(box("B", compare("hp", "lt", "401"), "hold_position", otherwise("patrol")))); }
     catch (const std::exception& caught) { error = caught.what(); }
-    require(error.find("from 0 to 100") != std::string::npos && f.rules->revision() == 0 &&
+    require(error.find("from 0 to 400") != std::string::npos && f.rules->revision() == 0 &&
             !f.rules->live(), "an invalid document must be rejected with its reason");
     f.tick();
     require(!goal->cancel && f.ctx.rule == "Default", "a rejected document must not change the decision");
@@ -333,6 +333,11 @@ void live_reload(const std::string& xml, const std::string& rules)
 
 void rule_rejections(const std::string& xml)
 {
+  // Real HP: 400 is the top of the scale, and a file from the 0-100 days is recognized.
+  require(kSentryMaxHp == 400, "the Sentry's HP scale is 0-400");
+  require(says_old_hp_scale("CompareStat: subject self; stat hp (0-100), heat") &&
+          !says_old_hp_scale("CompareStat: subject self; stat hp (0-400, real HP), heat"),
+          "rules files from the 0-100 HP scale must be recognized");
   Context ctx;
   BT::BehaviorTreeFactory factory, rules_factory;
   register_nodes(factory, ctx);
@@ -353,7 +358,7 @@ void rule_rejections(const std::string& xml)
     {"unknown op", rules_doc(box("B", compare("hp", "lte", "5"), "patrol", patrol)), "op must be"},
     {"fraction", rules_doc(box("B", compare("hp", "lt", "62.5"), "patrol", patrol)), "whole number"},
     {"negative", rules_doc(box("B", compare("hp", "lt", "-1"), "patrol", patrol)), "whole number"},
-    {"old HP scale", rules_doc(box("B", compare("hp", "lt", "250"), "patrol", patrol)), "from 0 to 100"},
+    {"above the HP scale", rules_doc(box("B", compare("hp", "lt", "401"), "patrol", patrol)), "from 0 to 400"},
     {"heat range", rules_doc(box("B", compare("heat", "lt", "65536"), "patrol", patrol)), "from 0 to 65535"},
     {"blackboard value", rules_doc(box("B", compare("hp", "lt", "{x}"), "patrol", patrol)), "literal"},
     {"missing value", rules_doc(box("B", "<CompareStat stat=\"hp\" op=\"lt\"/>", "patrol", patrol)), "missing value"},
@@ -444,7 +449,7 @@ int main(int argc, char** argv)
       const auto count = f.requests.size();
       f.tick();
       require(f.ctx.mode == "holding" && f.requests.size() == count, "home must hold without resending");
-      f.ctx.hp = 63;
+      f.ctx.hp = 252;
       f.tick();
       require(f.ctx.mission == "APPROACH_OBJECTIVE", "HP threshold boundary must resume patrol");
       ++checks;
@@ -513,10 +518,10 @@ int main(int argc, char** argv)
     }
     {
       auto changed = rules;
-      const std::string threshold = "op=\"lt\" value=\"63\"";
+      const std::string threshold = "op=\"lt\" value=\"252\"";
       const auto pos = changed.find(threshold);
       require(pos != std::string::npos, "HP strategy threshold must be in the rules XML");
-      changed.replace(pos, threshold.size(), "op=\"le\" value=\"100\"");
+      changed.replace(pos, threshold.size(), "op=\"le\" value=\"" + std::to_string(kSentryMaxHp) + "\"");
       Fixture f(xml, changed);
       f.ctx.game_progress = 4;
       f.tick();

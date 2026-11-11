@@ -637,14 +637,14 @@ class Launcher(StandIns):
         self.assertEqual(status, 200)
         self.assertTrue(result['ok'])
         self.assertIn('<CompareStat', result['xml'])
-        self.assertEqual(self.call('POST', '/api/behavior/check', {'rules': self._draft(hp=250)})[1]['errors'][0]['message'],
-                         'hp value must be from 0 to 100')
+        self.assertEqual(self.call('POST', '/api/behavior/check', {'rules': self._draft(hp=401)})[1]['errors'][0]['message'],
+                         'hp value must be from 0 to 400')
         self.assertEqual(self.call('POST', '/api/behavior/check', {'rules': 'nope'})[0], 400)
         self.assertEqual(self.call('POST', '/api/behavior/check', [1])[0], 400)
         self.assertEqual(self.call('POST', '/api/behavior/nope', {})[0], 404)
         status, exported = self.call('POST', '/api/behavior/export', {'rules': self._draft()})
         self.assertEqual((status, exported['xml']), (200, result['xml']))
-        self.assertEqual(self.call('POST', '/api/behavior/export', {'rules': self._draft(hp=250)})[0], 422)
+        self.assertEqual(self.call('POST', '/api/behavior/export', {'rules': self._draft(hp=401)})[0], 422)
         status, imported = self.call('POST', '/api/behavior/import', {'xml': result['xml']})
         self.assertEqual((status, imported['rules']), (200, self._draft()))
         self.assertTrue(imported['check']['ok'])
@@ -656,7 +656,7 @@ class Launcher(StandIns):
     def test_save_as_default_writes_only_the_default_file(self):
         path = os.path.join(self.state, 'saved_rules.xml')
         self.launch({'ARC_SENTRY_RULES_FILE': path})
-        self.assertEqual(self.call('POST', '/api/behavior/save-default', {'rules': self._draft(hp=250)})[0], 422)
+        self.assertEqual(self.call('POST', '/api/behavior/save-default', {'rules': self._draft(hp=401)})[0], 422)
         self.assertFalse(os.path.exists(path))
         status, reply = self.call('POST', '/api/behavior/save-default', {'rules': self._draft()})
         self.assertEqual(status, 200)
@@ -677,7 +677,7 @@ class Launcher(StandIns):
             self.assertTrue(live['check']['ok'])
 
             # A draft with an error never reaches the robot.
-            status, refused = self.call('POST', '/api/behavior/apply', {'rules': self._draft(hp=250), 'base_revision': 0})
+            status, refused = self.call('POST', '/api/behavior/apply', {'rules': self._draft(hp=401), 'base_revision': 0})
             self.assertEqual(status, 422)
             self.assertEqual(refused['check']['errors'][0]['box'], 0)
             self.assertEqual(bridge.rule_posts, [])
@@ -766,6 +766,31 @@ class Launcher(StandIns):
             self.assertIn('document type', live['parse_error'])
         finally:
             bridge.close()
+
+    def test_match_panel_takes_real_hp(self):
+        self._ready()
+        m = self.call('GET', '/api/match')[1]
+        self.assertEqual(m['hp_max'], 400)
+        self.call('POST', '/api/match', {'action': 'start'})
+        ok = self.call('POST', '/api/match', {'action': 'set', 'robot': 'red_sentry', 'field': 'hp', 'value': '400'})
+        self.assertEqual(ok[0], 200)
+        self.assertEqual(ok[1]['robots'][0]['hp'], {'value': 400, 'source': 'manual'})
+        status, refused = self.call('POST', '/api/match', {'action': 'set', 'robot': 'red_sentry', 'field': 'hp',
+                                                          'value': '401'})
+        self.assertEqual((status, refused['error']), (409, 'HP must be a whole number from 0 to 400'))
+
+    def test_importing_rules_from_the_old_hp_scale_warns(self):
+        self.launch()
+        old = ('<!-- CompareStat: subject self; stat hp (0-100), heat, or ammo -->'
+               '<root main_tree_to_execute="Rules"><BehaviorTree ID="Rules"><WhileDoElse name="Low">'
+               '<CompareStat subject="self" stat="hp" op="lt" value="63"/><Decide name="Low" action="retreat_home"/>'
+               '<Decide name="Default" action="patrol"/></WhileDoElse></BehaviorTree></root>')
+        status, imported = self.call('POST', '/api/behavior/import', {'xml': old})
+        self.assertEqual(status, 200)
+        self.assertIn('multiply them by 4', imported['scale_warning'])
+        self.assertEqual(imported['rules']['boxes'][0]['conditions'][0]['value'], 63)
+        new = self.call('POST', '/api/behavior/check', {'rules': imported['rules']})[1]['xml']
+        self.assertIsNone(self.call('POST', '/api/behavior/import', {'xml': new})[1]['scale_warning'])
 
     def test_page_has_the_operator_panels(self):
         self.launch()

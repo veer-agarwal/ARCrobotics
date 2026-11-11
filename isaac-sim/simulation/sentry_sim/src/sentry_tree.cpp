@@ -122,6 +122,7 @@ public:
                                          live ? startup_rules : read_text(rules_file_), live);
       context_.rules = &rules_->tree();
       RCLCPP_INFO(get_logger(), "XML rules: %s", live ? "rules_xml parameter" : rules_file_.c_str());
+      warn_old_hp_scale(rules_->text());
     } else {
       rules_file_.clear();  // a custom match tree without EvaluateRules
     }
@@ -162,6 +163,7 @@ private:
       if (rules_->replace(rules->as_string(), base)) {
         result.reason = "applied rules revision " + std::to_string(rules_->revision());
         RCLCPP_INFO(get_logger(), "XML rules revision %ld applied live", rules_->revision());
+        warn_old_hp_scale(rules_->text());
       } else {
         result.reason = "identical to the live rules; nothing changed";
       }
@@ -171,6 +173,14 @@ private:
       RCLCPP_WARN(get_logger(), "Rejected live rules: %s", error.what());
     }
     return result;
+  }
+  void warn_old_hp_scale(const std::string& text)
+  {
+    if (arc_strategy::says_old_hp_scale(text))
+      RCLCPP_WARN(get_logger(), "These rules say hp is 0-100, but HP is now real HP, 0-%d. Their hp values "
+                  "were not converted: hp lt 63 now means below 63 of %d. Multiply them by %d to keep "
+                  "their meaning.", arc_strategy::kSentryMaxHp, arc_strategy::kSentryMaxHp,
+                  arc_strategy::kSentryMaxHp / 100);
   }
   void stop_motion()
   {

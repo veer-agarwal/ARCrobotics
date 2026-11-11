@@ -112,7 +112,8 @@ def test_simulated_referee_heartbeat_matches_wall_time_freshness(monkeypatch):
     # The state publisher's heartbeat period must remain comfortably below
     # the consumer's 1.5 s wall-clock expiry, regardless of simulation RTF.
     assert 1.0 / params['publish_rate_hz'] <= 0.5
-    assert params['current_hp'] == 100
+    from sentry_sim.health import SENTRY_MAX_HP
+    assert params['current_hp'] == SENTRY_MAX_HP == 400      # full health, real HP
 
 
 def test_a_clock_limit_moves_only_the_clock_entry():

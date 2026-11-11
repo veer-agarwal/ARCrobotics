@@ -58,6 +58,6 @@ def test_rules_hold_thresholds_and_no_poses():
     assert [tree.get('ID') for tree in rules.iter('BehaviorTree')] == ['Rules']
     assert not list(rules.iter('Navigate')) and not list(rules.iter('SubTree'))
     conditions = [(c.get('stat'), c.get('op'), c.get('value')) for c in rules.iter('CompareStat')]
-    assert conditions == [('hp', 'lt', '63'), ('heat', 'gt', '350')]
+    assert conditions == [('hp', 'lt', '252'), ('heat', 'gt', '350')]   # real HP, 0-400
     dispatched = {node.get('action') for node in ET.parse(SOURCE).iter('ActionIs')}
     assert {decide.get('action') for decide in rules.iter('Decide')} <= dispatched

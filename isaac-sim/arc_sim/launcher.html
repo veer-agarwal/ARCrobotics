@@ -219,8 +219,8 @@
         <table class="game" id="match-robots"></table>
         <div class="set-row">
           <select id="set-robot" aria-label="Robot"></select>
-          <select id="set-field" aria-label="Value"><option value="hp">HP (0–100)</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="number" id="set-value" size="5" min="0" max="100" step="1" placeholder="value" aria-label="Manual value">
+          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
@@ -971,7 +971,9 @@ function renderMatch() {
   $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
   for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
   if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
-  $("set-value").max = matchValueLimit($("set-field").value);
+  // HP is real HP: the range comes from the server (hp_max, sentry_sim/health.py).
+  $("set-field").querySelector('option[value="hp"]').textContent = `HP (0\u2013${m.hp_max})`;
+  setValueRange();
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
@@ -982,7 +984,7 @@ function renderMatch() {
   const table = $("match-robots");
   table.textContent = "";
   const head = document.createElement("tr");
-  for (const h of ["Robot", "Team", "HP (0–100)", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  for (const h of ["Robot", "Team", `HP (0\u2013${m.hp_max})`, "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
   table.append(head);
   const select = $("set-robot"), keep = select.value;
   select.textContent = "";
@@ -1077,7 +1079,14 @@ function ruleCondition(box, index) {
   value.type = "text"; value.inputMode = "numeric"; value.value = String(condition.value);
   value.setAttribute("aria-label", "Value");
   value.addEventListener("input", () => set("value")(value.value));
-  row.append(value, ruleSelect(o.stats, condition.stat, set("stat"), "Stat"));
+  // The stat's range (health is real HP, 0-400) as the field's placeholder and tooltip.
+  const range = () => {
+    const stat = o.stats.find((s) => s.value === condition.stat), max = stat && stat.max;
+    value.placeholder = max ? `0\u2013${max}` : "";
+    value.title = max ? `A whole number from 0 to ${max}` : "";
+  };
+  range();
+  row.append(value, ruleSelect(o.stats, condition.stat, (stat) => { set("stat")(stat); range(); }, "Stat"));
   if (index) {
     const remove = rulesEl("button", "rule-small dev", "Remove");
     remove.addEventListener("click", () => { box.conditions.splice(index, 1); rulesEdited(true); });
@@ -1212,6 +1221,7 @@ function paintRules() {
   else if (rulesLive.parse_error && !rules) line = `The robot is running rules these boxes cannot show (${rulesLive.parse_error}).`;
   else line = developer ? "Checked top to bottom; the first box whose conditions all hold decides." :
     "The rules the robot is running. Switch to Developer to edit them.";
+  if (rulesLive && rulesLive.scale_warning) line += ` The running rules: ${rulesLive.scale_warning}`;
   $("rules-status").textContent = line;
   $("rules-source").textContent = rulesAvailable() ?
     `revision ${rulesLive.revision} · ${rulesLive.source === "live" ? "applied live" : "from the file"}` : "";
@@ -1233,7 +1243,7 @@ function paintRules() {
 
 function rulesSay(text, bad) {
   $("rules-notice").textContent = text;
-  $("rules-notice").style.color = bad ? "var(--danger)" : "";
+  $("rules-notice").style.color = bad === "warn" ? "var(--pending)" : bad ? "var(--danger)" : "";
 }
 
 function rulesEdited(structural) {
@@ -1365,7 +1375,8 @@ async function importRules(file) {
     const result = await api("/api/behavior/import", { xml: await file.text() });
     rulesDraft = draftFrom(result.rules);
     rulesEdited(true);
-    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.`);
+    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.` +
+             (result.scale_warning ? ` ${result.scale_warning}` : ""), result.scale_warning ? "warn" : false);
   } catch (error) { rulesFailed(error); }
 }
 
@@ -1615,8 +1626,15 @@ $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
-function matchValueLimit(field) { return field === "hp" ? 100 : field === "alive" ? 1 : 65535; }
-$("set-field").addEventListener("change", () => { $("set-value").max = matchValueLimit($("set-field").value); });
+function matchValueLimit(field) {
+  return field === "hp" ? (matchData && matchData.hp_max) : field === "alive" ? 1 : 65535;
+}
+function setValueRange() {
+  const field = $("set-field").value, maximum = matchValueLimit(field);
+  $("set-value").max = maximum;
+  $("set-value").placeholder = field === "hp" ? `0\u2013${maximum}` : "value";
+}
+$("set-field").addEventListener("change", setValueRange);
 $("set-apply").addEventListener("click", async () => {
   const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
   const maximum = matchValueLimit(field);

@@ -124,18 +124,24 @@ Important implementation constraints:
 
 ## Current HP scale and speed
 
-Simulation HP now uses whole numbers **0–100**, starting at **100**. The
-default rule `CompareStat hp lt 63` (in `sentry_rules.xml`) preserves the previous 250/400 (62.5%) boundary on an integer
-scale: HP 0–62 retreats, HP 63–100 permits patrol if other conditions pass.
-Dashboard and server reject out-of-range HP, and the rules loader rejects HP
-thresholds above 100. Heat remains capped by the default rule threshold 350; ammo/heat input units are unchanged. This normalized HP scale
-is a simulation convention, not an official competition rule. Production
-source files and `rules/arc2026.yaml` were not changed to invent official rules.
+Simulation HP is **real competition HP**, whole numbers **0–400**, starting at
+**400** (ARCC Season 2: the Sentry has 400 HP in the Sentry Tournament and 3v3).
+The scale is written once per language: `SENTRY_MAX_HP` in
+`simulation/sentry_sim/sentry_sim/health.py` and `kSentryMaxHp` in
+`include/sentry_sim/strategy.hpp`; `tests/unit/test_hp_scale.py` holds them
+together. The referee's `current_hp` is used as received, never rescaled.
+The default rule `CompareStat hp lt 252` (in `sentry_rules.xml`) is 63 % of full
+health: HP 0–251 retreats, HP 252–400 permits patrol if other conditions pass.
+Dashboard and server reject HP outside 0–400, and the rules loader rejects HP
+thresholds above 400. Heat remains capped by the default rule threshold 350; ammo/heat input units are unchanged.
+`rules/arc2026.yaml` still holds no official values.
 
-Navigation validation receives `minimum_hp=63` as a simulation parameter
-override. Verification scripts and tests use HP 25 for retreat and 100 for
-healthy state. Historical logs and the operator's original XML acceptance
-used the former 0–400 scale; do not confuse old HP 100 with current full HP.
+Navigation validation receives `minimum_hp=252` as a simulation parameter
+override. Verification scripts use HP 100 (a quarter) for retreat and 400 for
+healthy state. From 2026-11-05 (7eb9f0f) to 2026-11-11 the simulation used a normalized
+0–100 scale (full health 100, retreat below 63): logs and rules files from
+that period mean HP on that scale. A rules file whose header says `hp (0-100)`
+loads with a warning; multiply its hp values by 4 to keep their meaning.
 
 Autonomous translation is still limited to **0.20 m/s** by Nav2 and the
 simulated MCU adapter. The chassis model supports 3.0 m/s, but no coordinated
