@@ -22,7 +22,7 @@ block says how a run behaves:
 |---|---|
 | `run.duration_s` | stop after this many simulation seconds; `0` runs until you stop it (Sentry + opponent scenarios only) |
 | `run.target_visibility` | what the Sentry's camera should see of the opponent: `always`, `intermittent` (hides and reappears) or `never` (occluded). Readiness gates and live checks follow it; see "Checks per scenario" |
-| `robots[].sensors.operator_camera` | the Robot POV in the dashboard. Off unless needed: Gazebo renders it on the GPU. On in `sentry_vs_opponent`, `jetson_autonomy`, `hardware_parity_smoke` and `camera_latency` |
+| `robots[].sensors.operator_camera` | the Robot POV in the dashboard. Off unless needed: Gazebo renders it on the GPU. On in `sentry_vs_opponent`, `sentry_tournament_duel`, `jetson_autonomy`, `hardware_parity_smoke` and `camera_latency` |
 | `robots[].perception` | errors injected into the **ideal** detector only: `dropout`, `latency_s`, `position_noise_m`, `angle_noise_deg`. Production code is unchanged |
 | `robots[].chassis` | `direct` (default): `/cmd_vel` drives the simulated motors. `mcu`: `/cmd_vel` goes through the **production** MCU adapter, unchanged, into an ArcSim virtual MCU ([PARITY.md](PARITY.md)) |
 | `robots[].input` | `keyboard` (default), `scripted`; `nav` selects autonomy; browser gamepad is an input selection on a running manual scenario, not the planned DT7 preset |
@@ -74,6 +74,10 @@ Others:
   validated with. It is a different behaviour from `opponent_spin`, not a
   headless copy.
 - `sentry_solo`: no opponent.
+- `sentry_tournament_duel`, "Sentry Tournament duel": the ARC 2027 Sentry
+  Tournament field (below). Our Sentry in the Red Starting Zone (`red_start`),
+  the four-plate opponent at `blue_start`'s position. Listed in Developer mode
+  only until the team has checked the field; Operator mode is unchanged.
 
 Why `long_range_duel` does not start from the red start: the red barrier
 panel blocks the red start's view of the capture point (a test checks this).
@@ -91,6 +95,62 @@ cannot pass by design is listed as **SKIPPED** with the reason:
 
 Injected position or angle noise also skips `check_gt_detections`: its 0.01 px
 comparison holds only for ideal detections.
+
+### Worlds
+
+A scenario's `world` names an entry in `scenarios/worlds.yaml`: its Gazebo world
+file and its named spawns. Each world has its own frame, described in its
+`.sdf` header; the 3v3 field (`arc_2026_3v3`) stays the default.
+
+| `world` | File | Field |
+|---|---|---|
+| `arc_2026_3v3` | `arc_arena.sdf` | ARC 2026 3v3, 12 x 8 m, from the team Onshape CAD |
+| `arc_2027_sentry_tournament` | `arc_sentry_tournament.sdf` | ARC 2027 Sentry Tournament, 5 x 5 m (below) |
+| `test_arena` | `test_arena.sdf` | 12 x 8 m walled test room with obstacles and ramps |
+
+#### ARC 2027 Sentry Tournament field
+
+From the ARCC Season 2 Events Manual v1.0 (4.2, Figures 4-1 to 4-4). Origin at
+the field centre, +X from the Red side to the Blue side, +Y toward the Red
+Starting Zone's side, floor top at z = 0.012 as in `arc_arena.sdf`.
+
+- Interior 5.0 x 5.0 m. The 0.1 m perimeter wall stands outside it, 0.5 m above
+  the floor (the manual gives no height for this field; 0.5 m is the 3v3 wall).
+- Starting Zones, 1.0 x 1.0 m floor markings (visual only): Red x -2.5 to -1.5,
+  y 1.5 to 2.5; Blue x 1.5 to 2.5, y -2.5 to -1.5.
+- Two bunkers, 1.0 long x 0.17 thick x 0.422 tall, at yaw 0.9273 rad (53.13°):
+  left from (-1.1, -0.35) to (-0.5, 0.45), right from (0.5, -0.45) to (1.1, 0.35).
+- Point-symmetric about the origin. No Resupply Zone, no other obstacles.
+
+| Spawn | Pose (x, y, yaw) | Where |
+|---|---|---|
+| `red_start` | (-2.0, 2.0, -0.785) | Red Starting Zone centre, facing the field centre |
+| `blue_start` | (2.0, -2.0, 2.356) | Blue Starting Zone centre, facing the field centre |
+| `red_cover` | (-1.36, 0.47, -0.785) | behind the left bunker as seen from `blue_start` |
+| `blue_cover` | (1.36, -0.47, 2.356) | behind the right bunker as seen from `red_start` |
+
+`start:=red | blue` on this world spawns at its own Starting Zones
+(`WORLD_START_POSES` in `sim.launch.py`). The cover poses are 0.615 m from the
+bunker face: the robot's footprint is 0.41 m, and the Nav2 collision monitor
+stops it when anything is within about 0.52 m, so a pose closer to the bunker
+would be reached only partly. From the Starting Zones neither robot can detect
+the other (the bunkers block every plate on the diagonal), so the duel declares
+`target_visibility: never`. The opponent's spawn is written as
+`blue_start`'s position with yaw 0, because the opponent's heading comes from
+its motion. Nav2 needs no map file: it maps the field live from the Odin1.
+`tests/unit/test_sentry_tournament_world.py` checks the file against this
+layout.
+
+![The Sentry Tournament field in Gazebo, from above: our Sentry in the Red
+Starting Zone, the four-plate opponent in the Blue one, the two bunkers
+between them](images/sentry-tournament-gazebo-top-down.png)
+
+![The dashboard running sentry_tournament_duel: the tactical map follows the
+5 x 5 m field, with its Starting Zones, bunkers and cover poses](images/sentry-tournament-dashboard.png)
+
+The tournament's match rules (2 minutes, 400 HP, 250 projectiles, heat limit
+260 cooling 30 per second, 120 W, no respawn) are not set yet; the referee
+values are the same for every world.
 
 ## Resets
 
