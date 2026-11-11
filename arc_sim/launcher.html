@@ -219,8 +219,8 @@
         <table class="game" id="match-robots"></table>
         <div class="set-row">
           <select id="set-robot" aria-label="Robot"></select>
-          <select id="set-field" aria-label="Value"><option value="hp">HP (0–100)</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="number" id="set-value" size="5" min="0" max="100" step="1" placeholder="value" aria-label="Manual value">
+          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
@@ -958,7 +958,9 @@ function renderMatch() {
   $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
   for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
   if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
-  $("set-value").max = matchValueLimit($("set-field").value);
+  // HP is real HP: the range comes from the server (hp_max, sentry_sim/health.py).
+  $("set-field").querySelector('option[value="hp"]').textContent = `HP (0\u2013${m.hp_max})`;
+  setValueRange();
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
@@ -969,7 +971,7 @@ function renderMatch() {
   const table = $("match-robots");
   table.textContent = "";
   const head = document.createElement("tr");
-  for (const h of ["Robot", "Team", "HP (0–100)", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  for (const h of ["Robot", "Team", `HP (0\u2013${m.hp_max})`, "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
   table.append(head);
   const select = $("set-robot"), keep = select.value;
   select.textContent = "";
@@ -1611,8 +1613,15 @@ $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
-function matchValueLimit(field) { return field === "hp" ? 100 : field === "alive" ? 1 : 65535; }
-$("set-field").addEventListener("change", () => { $("set-value").max = matchValueLimit($("set-field").value); });
+function matchValueLimit(field) {
+  return field === "hp" ? (matchData && matchData.hp_max) : field === "alive" ? 1 : 65535;
+}
+function setValueRange() {
+  const field = $("set-field").value, maximum = matchValueLimit(field);
+  $("set-value").max = maximum;
+  $("set-value").placeholder = field === "hp" ? `0\u2013${maximum}` : "value";
+}
+$("set-field").addEventListener("change", setValueRange);
 $("set-apply").addEventListener("click", async () => {
   const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
   const maximum = matchValueLimit(field);
