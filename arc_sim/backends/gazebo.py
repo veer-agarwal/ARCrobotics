@@ -41,7 +41,10 @@ RUNS_MOUNT = '/runs'
 # The dependencies the container mounts, read-only, at /deps/<name>.
 DEPS = {'CV_Detection': 'ARC_DEP_CV_DIR', 'controls_odin1_nav': 'ARC_DEP_CONTROLS_DIR'}
 # Named spawns sim.launch.py knows as start:=red / start:=blue.
-NAMED_STARTS = {('arc_2026_3v3', 'red_start'): 'red', ('arc_2026_3v3', 'blue_start'): 'blue'}
+NAMED_STARTS = {('arc_2026_3v3', 'red_start'): 'red', ('arc_2026_3v3', 'blue_start'): 'blue',
+                # WORLD_START_POSES in sim.launch.py: start:=red | blue follow the world.
+                ('arc_2027_sentry_tournament', 'red_start'): 'red',
+                ('arc_2027_sentry_tournament', 'blue_start'): 'blue'}
 # autoaim_sim.launch.py's CAPTURE_POINT: the opponent's trajectory is laid out around it.
 CAPTURE_POINT = (0.0, 0.0)
 PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]

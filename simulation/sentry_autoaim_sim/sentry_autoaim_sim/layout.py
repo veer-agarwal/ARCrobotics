@@ -14,18 +14,23 @@ import math
 STARTS = ('auto', 'red', 'blue', 'custom')
 
 
-def start_poses(sim_launch_path):
-    """START_POSES {name: (x, y, yaw)} read from sentry_sim's sim.launch.py, the one place they are
+def start_poses(sim_launch_path, world=None):
+    """The start poses {name: (x, y, yaw)} sim.launch.py uses in `world`: its WORLD_START_POSES entry
+    for that world, else START_POSES. Read from sentry_sim's sim.launch.py, the one place they are
     defined. Parsed rather than imported, because importing a launch file runs its imports."""
     with open(sim_launch_path, encoding='utf-8') as f:
         tree = ast.parse(f.read(), filename=sim_launch_path)
+    found = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == 'START_POSES' for t in node.targets):
-            poses = eval(compile(ast.Expression(node.value), sim_launch_path, 'eval'),  # noqa: S307
-                         {'__builtins__': {}, 'math': math})
-            return {name: tuple(float(v) for v in pose) for name, pose in poses.items()}
-    raise RuntimeError(f'START_POSES not found in {sim_launch_path}')
+        for name in ('START_POSES', 'WORLD_START_POSES'):
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                found[name] = eval(compile(ast.Expression(node.value), sim_launch_path, 'eval'),  # noqa: S307
+                                   {'__builtins__': {}, 'math': math})
+    if 'START_POSES' not in found:
+        raise RuntimeError(f'START_POSES not found in {sim_launch_path}')
+    poses = found.get('WORLD_START_POSES', {}).get(world, found['START_POSES'])
+    return {name: tuple(float(v) for v in pose) for name, pose in poses.items()}
 
 
 def sentry_pose(start, x, y, yaw, team, camera_standoff, camera_mount_x, poses):
