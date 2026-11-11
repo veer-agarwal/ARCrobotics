@@ -11,6 +11,7 @@ connection; the container side connects to the VNC server and copies bytes both 
         python3 /arc/arc_sim/stream_relay.py --connect 5901        (on the host)
 """
 import argparse
+import os
 import socket
 import subprocess
 import sys
@@ -104,7 +105,11 @@ def main():
     args = parser.parse_args()
     if args.connect is not None:
         connect(args.connect)
-        return
+        # The stdin reader thread may still be blocked in read(). A normal exit
+        # would finalize stdin under it, and Python aborts ("could not acquire
+        # lock ... at interpreter shutdown"). Nothing is left to clean up.
+        sys.stdout.flush()
+        os._exit(0)
     argv = args.argv[1:] if args.argv[:1] == ['--'] else args.argv
     if not argv:
         parser.error('--listen needs the command after --')
