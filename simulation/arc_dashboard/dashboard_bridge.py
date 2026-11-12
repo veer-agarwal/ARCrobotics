@@ -54,6 +54,7 @@ class Bridge(Node):
         self.jpeg, self.jpeg_stamp = None, 0.0
         self.camera_requested_until = 0.0
         self.clock_wall = 0.0
+        self.last_shot_wall = 0.0
         self.control_file, self.control_pub, self.control_owner = None, None, None
         self.control_at, self.fire_at = 0.0, 0.0
         self.referee_messages = {}
@@ -293,16 +294,21 @@ class Bridge(Node):
         clock) and show it. The node is on sim time already; a /clock subscription of its own
         took every Gazebo clock tick a second time."""
         sim_ns = self.get_clock().now().nanoseconds
-        if sim_ns != self._last_sim_ns:
-            self._last_sim_ns = sim_ns
-            with self.lock:
-                self.clock_wall = time.monotonic()
+        now = time.monotonic()
+        with self.lock:
+            if self.state.shooting['firing'] and now - self.last_shot_wall >= 0.8:
+                self.state.shooting['firing'] = False
+            if sim_ns != self._last_sim_ns:
+                self._last_sim_ns = sim_ns
+                self.clock_wall = now
                 self.state.sim_time = sim_ns * 1e-9
 
     def on_shot(self, msg):
         if msg.data.startswith('sentry/small_shooter,'):
             with self.lock:
                 self.state.shooting['shots'] += 1
+                self.state.shooting['firing'] = True
+                self.last_shot_wall = time.monotonic()
 
     def on_impact(self, msg):
         from sentry_sim.shooting import impact_event

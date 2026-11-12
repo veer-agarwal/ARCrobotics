@@ -69,6 +69,7 @@ RULES_VERSION = re.compile(r'(\d{8})-(\d{6})-\d{3}-r(\d+)-(start|apply|revert)\.
 # The team logo is optional: drop logo.svg or logo.png in arc_sim/assets/ and the page shows it.
 ASSETS_DIR = os.path.join(WEB_DIR, 'assets')
 ASSETS = {'/assets/logo.svg': 'image/svg+xml', '/assets/logo.png': 'image/png'}
+WEB_ASSETS = {**ASSETS, '/assets/typec-ultraviolet.png': 'image/png'}
 # The page works offline: it may load only itself, its own API and those assets.
 PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
                "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'")
@@ -1119,13 +1120,13 @@ def make_handler(launcher, port_ref):
                     return self._send(403, {'error': 'bad host'})
                 with open(PAGE, 'rb') as handle:
                     return self._send(200, handle.read(), 'text/html; charset=utf-8', PAGE_POLICY)
-            if path in ASSETS:
+            if path in WEB_ASSETS:
                 # An <img> cannot send the token; like the page, the logo needs only a local Host.
                 if not self._allowed_host():
                     return self._send(403, {'error': 'bad host'})
                 try:
                     with open(os.path.join(ASSETS_DIR, os.path.basename(path)), 'rb') as handle:
-                        return self._send(200, handle.read(), ASSETS[path], "default-src 'none'")
+                        return self._send(200, handle.read(), WEB_ASSETS[path], "default-src 'none'")
                 except OSError:
                     return self._send(404, {'error': 'no logo file'})
             if not path.startswith('/api/') or not self._authorized():

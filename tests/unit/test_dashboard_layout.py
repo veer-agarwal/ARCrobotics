@@ -36,7 +36,9 @@ rules-notice rules-export rules-import rules-file rules-save-default rules-histo
 open-folder timeline timeline-note run-detail run-log debug log'''.split()
 
 # Ids the classic markup gained so the new layout can take those elements; none replaces an old one.
-ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note'}
+ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note',
+                    'typec-hud', 'typec-ctrl', 'typec-vision', 'typec-chassis',
+                    'typec-shooter', 'typec-fire', 'typec-heat'}
 # Old elements the new layout does not move, and what stands in for them there.
 STAND_INS = {
     'simulation-title': 'v2-title',          # the heading of the classic Scenario card
@@ -495,7 +497,7 @@ class Offline(unittest.TestCase):
         for path in paths_asked:
             self.assertTrue(path.startswith('/api/') or path in launcher.ASSETS, path)
         for attribute, value in re.findall(r'''\b(src|href)\s*=\s*"([^"]*)"''', PAGE):
-            self.assertTrue(value.startswith('?classic=') or value in launcher.ASSETS, (attribute, value))
+            self.assertTrue(value.startswith('?classic=') or value in launcher.WEB_ASSETS, (attribute, value))
         # Every request goes through fetch() to a path, never to a built address.
         self.assertEqual(sorted(re.findall(r'fetch\(([^,)]*)', script)), ['"/api/live/camera.jpg"', 'path'])
 
