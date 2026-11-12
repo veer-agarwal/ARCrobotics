@@ -143,6 +143,20 @@ class Served(StandIns):
         self.assertEqual(self.get('/assets/other.svg', token=False)[0].status, 404)
 
 
+class DeadBridge(unittest.TestCase):
+    def test_a_relay_that_answers_with_something_else_is_a_bridge_that_does_not_answer(self):
+        # Seen live on WSL2 when the bridge was killed mid-run: the relay's line was not a reply, the
+        # launcher's request thread died on it, and the page got an empty response instead of a reason.
+        from arc_sim import bridge_relay
+        relay = bridge_relay.Relay([sys.executable, '-c',
+                                    'import sys; sys.stdin.readline(); print("Error response from daemon", flush=True)'])
+        try:
+            with self.assertRaises(OSError):
+                relay.request('/state', timeout=1.0)
+        finally:
+            relay.close()
+
+
 class LogoFile(unittest.TestCase):
     def test_a_dropped_in_logo_is_read_from_the_assets_folder(self):
         # The route reads arc_sim/assets/<name>; nothing else in that folder is reachable.
@@ -187,6 +201,18 @@ class GoalStatus(unittest.TestCase):
         self.assertEqual(state.autonomy['goal']['status'], 'sent')
         state.goal_statuses([(40.1, 5), (60.2, 2)])                 # the first was canceled, ours is running
         self.assertEqual(state.autonomy['goal']['status'], 'accepted')
+
+    def test_nav2_saying_done_far_from_the_goal_is_not_arrived(self):
+        # Seen live: goals a second apart, and Nav2 reports the last one succeeded 2.5 m short of it.
+        state = ds.State()
+        state.sentry_pose = (-1.17, -1.52, 0.0, 0.0, 0.0, 0.0, 1.0)
+        state.goal_sent(1.19, -0.69, 17.772)
+        state.goal_statuses([(16.578, 6), (17.772, 4)])
+        self.assertEqual(state.autonomy['goal']['status'], 'short')
+        state.sentry_pose = (1.0, -0.6, 0.0, 0.0, 0.0, 0.0, 1.0)      # within ARRIVAL_SLACK_M of the goal
+        state.goal_statuses([(17.772, 4)])
+        self.assertEqual(state.autonomy['goal']['status'], 'arrived')
+        self.assertEqual(ds.ARRIVAL_SLACK_M, 0.5)
 
     def test_statuses_without_a_goal_change_nothing(self):
         state = ds.State()

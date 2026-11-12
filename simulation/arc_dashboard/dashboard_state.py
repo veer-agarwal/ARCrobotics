@@ -86,6 +86,9 @@ def _round(v, digits=3):
 
 # action_msgs/GoalStatus codes, in the dashboard's words.
 GOAL_STATUS = {1: 'accepted', 2: 'accepted', 3: 'canceling', 4: 'arrived', 5: 'canceled', 6: 'failed'}
+# Nav2 can report a goal succeeded when a newer goal replaced an almost-finished one (seen live with
+# goals sent about a second apart). "Arrived" is only said when the robot is this close to the goal.
+ARRIVAL_SLACK_M = 0.5
 
 
 class State:
@@ -126,7 +129,12 @@ class State:
         goal = self.autonomy['goal']
         ours = [entry for entry in entries if goal and entry[0] >= goal['sent_sim_time']]
         if ours:
-            goal['status'] = GOAL_STATUS.get(max(ours)[1], 'unknown')
+            word = GOAL_STATUS.get(max(ours)[1], 'unknown')
+            pose = self.sentry_pose
+            if (word == 'arrived' and pose is not None
+                    and math.hypot(goal['x'] - pose[0], goal['y'] - pose[1]) > ARRIVAL_SLACK_M):
+                word = 'short'
+            goal['status'] = word
 
     # ---- writers (ROS callbacks) --------------------------------------
     def set_target(self, which, frame_id, has_target, state, position, robot_center, tracking,
