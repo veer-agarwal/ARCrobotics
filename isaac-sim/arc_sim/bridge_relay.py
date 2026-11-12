@@ -82,7 +82,10 @@ class Relay:
             if not line:
                 self._close()
                 raise OSError('the bridge relay did not answer')
-        reply = json.loads(line)
+        try:
+            reply = json.loads(line)
+        except ValueError:             # not a reply: the relay or the container died mid-line
+            raise OSError('the bridge relay gave no usable answer')
         if 'error' in reply:
             raise OSError(reply['error'])
         return reply['status'], base64.b64decode(reply['body']), reply['type']

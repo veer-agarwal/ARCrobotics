@@ -93,6 +93,11 @@ class Bridge(Node):
                 lambda m: self.state.autonomy.update(localization=m.data), retained)
             self.create_subscription(OccupancyGrid, '/map',
                 lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
+            if not match_autonomy:
+                # Nav2's own word on the operator's goal: published only when a goal changes state.
+                from action_msgs.msg import GoalStatusArray
+                self.create_subscription(GoalStatusArray, '/navigate_to_pose/_action/status',
+                                         self.on_goal_status, retained)
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
         from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
@@ -138,6 +143,11 @@ class Bridge(Node):
             pending = self.referee_pending
             if pending and topic == pending[0] and getattr(msg, pending[1]) == pending[2]:
                 self.referee_pending = None
+
+    def on_goal_status(self, msg):
+        with self.lock:
+            self.state.goal_statuses([(Time.from_msg(s.goal_info.stamp).nanoseconds / 1e9, s.status)
+                                      for s in msg.status_list])
 
     def on_behavior(self, msg):
         try:
@@ -341,7 +351,8 @@ class Bridge(Node):
                 msg.pose.position.x, msg.pose.position.y = x, y
                 msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
                 self.goal_pub.publish(msg)
-                return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface'}
+                seq = self.state.goal_sent(x, y, Time.from_msg(msg.header.stamp).nanoseconds / 1e9)
+                return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface', 'seq': seq}
             if path == '/fire':
                 if not self.fire_pub:
                     raise ValueError('Shooting is disabled in this scenario')

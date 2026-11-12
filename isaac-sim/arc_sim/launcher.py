@@ -66,6 +66,12 @@ TIMELINE_POINTS = 600
 DEFAULT_RULES_FILE = os.environ.get('ARC_SENTRY_RULES_FILE') or os.path.join(
     paths.REPO_ROOT, 'simulation', 'sentry_sim', 'behavior_trees', 'sentry_rules.xml')
 RULES_VERSION = re.compile(r'(\d{8})-(\d{6})-\d{3}-r(\d+)-(start|apply|revert)\.xml')
+# The team logo is optional: drop logo.svg or logo.png in arc_sim/assets/ and the page shows it.
+ASSETS_DIR = os.path.join(WEB_DIR, 'assets')
+ASSETS = {'/assets/logo.svg': 'image/svg+xml', '/assets/logo.png': 'image/png'}
+# The page works offline: it may load only itself, its own API and those assets.
+PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+               "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'")
 
 
 def _string_constant(path, name):
@@ -181,6 +187,22 @@ def scene(world_name='arc_2026_3v3'):
                                        'plate_width': 0.135}},
         **extra,
     }
+def provides(loaded, backend, run):
+    """What a run gives the dashboard to show, from the scenario as it was started
+    (control mode applied). The page lays its panels out from this, so it holds
+    no scenario names. The same facts the bridge is started with (cli._start_bridge)."""
+    robot = backend.sentry(loaded)
+    nav = bool(robot['stack']['nav'])
+    camera = bool(robot['sensors']['operator_camera'])
+    return {'camera': camera and not (nav and run.get('autonomy_profile') == 'practice'),
+            'camera_in_scenario': camera,
+            'referee': bool(loaded['referee']['enabled']),
+            'opponent': backend.opponent(loaded) is not None,
+            'nav': nav,
+            'shooter': bool(robot.get('shooter')),
+            'autoaim': bool(robot['stack']['autoaim'])}
+
+
 # Which readiness gates (arc_sim/backends/gazebo.py gates()) each status light stands for.
 LIGHTS = {'sensors': ('clock', 'odometry', 'lidar'), 'cv': ('detections', 'aim_solution'),
           'autoaim': ('gimbal',)}
@@ -958,6 +980,7 @@ class Launcher:
                 views.update(self._views[2])
         summary = backend.summary(loaded) if loaded else None
         raw = runs.read(run['dir']) if run else {}
+        given = provides(loaded, backend, run) if loaded else None
         return {
             'run': run, 'active': active, 'lights': lights, 'views': views, 'summary': summary,
             'scenario_name': loaded['name'] if loaded else None,
@@ -968,9 +991,8 @@ class Launcher:
             'recordings': len((raw or {}).get('recordings', [])),
             'display': (raw or {}).get('display'),
             'view': run['view'] if run else None,
-            'camera': bool(loaded and backend.sentry(loaded)['sensors']['operator_camera']
-                           and not (backend.sentry(loaded)['stack']['nav']
-                                    and run.get('autonomy_profile') == 'practice')),
+            'camera': bool(given and given['camera']),
+            'provides': given,
             'faults': (loaded or {}).get('faults') or {},
             'modes': ({'detector': backend.sentry(loaded)['stack']['detector'],
                        'localization': backend.sentry(loaded)['stack'].get('localization', 'truth'),
@@ -1069,10 +1091,12 @@ def make_handler(launcher, port_ref):
             host = self.headers.get('Host', '')
             return host in (f'127.0.0.1:{port_ref[0]}', f'localhost:{port_ref[0]}')
 
-        def _send(self, code, body, content_type='application/json'):
+        def _send(self, code, body, content_type='application/json', policy=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header('Content-Type', content_type)
+            if policy:
+                self.send_header('Content-Security-Policy', policy)
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
@@ -1094,7 +1118,16 @@ def make_handler(launcher, port_ref):
                 if not self._allowed_host():
                     return self._send(403, {'error': 'bad host'})
                 with open(PAGE, 'rb') as handle:
-                    return self._send(200, handle.read(), 'text/html; charset=utf-8')
+                    return self._send(200, handle.read(), 'text/html; charset=utf-8', PAGE_POLICY)
+            if path in ASSETS:
+                # An <img> cannot send the token; like the page, the logo needs only a local Host.
+                if not self._allowed_host():
+                    return self._send(403, {'error': 'bad host'})
+                try:
+                    with open(os.path.join(ASSETS_DIR, os.path.basename(path)), 'rb') as handle:
+                        return self._send(200, handle.read(), ASSETS[path], "default-src 'none'")
+                except OSError:
+                    return self._send(404, {'error': 'no logo file'})
             if not path.startswith('/api/') or not self._authorized():
                 if not path.startswith('/api/'):
                     self._send(404, {'error': 'not found'})

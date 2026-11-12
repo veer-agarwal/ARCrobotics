@@ -37,10 +37,11 @@ GOAL_STATUS = {1: 'accepted', 2: 'executing', 3: 'canceling', 4: 'succeeded', 5:
 TERMINAL = {4, 5, 6}
 
 # What the dashboard page requests in operator mode (arc_sim/launcher.html), and what
-# the launcher forwards to the dashboard bridge in the container for it.
-DASHBOARD_POLLS = [('/api/live/state', 0.2), ('/api/status', 1.5), ('/api/log?since=0', 1.5),
+# the launcher forwards to the dashboard bridge in the container for it. The live state is
+# polled every 0.1 s by the redesigned layout (0.2 s by ?classic=1).
+DASHBOARD_POLLS = [('/api/live/state', 0.1), ('/api/status', 1.5), ('/api/log?since=0', 1.5),
                    ('/api/match', 1.5), ('/api/runs', 10.0)]
-BRIDGE_POLLS = [('/state', 0.2), ('/referee', 1.5)]
+BRIDGE_POLLS = [('/state', 0.1), ('/referee', 1.5)]
 
 
 def wait_until(epoch):
