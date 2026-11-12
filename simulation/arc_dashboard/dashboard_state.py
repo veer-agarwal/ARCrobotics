@@ -84,6 +84,10 @@ def _round(v, digits=3):
     return None if v is None else round(v, digits)
 
 
+# action_msgs/GoalStatus codes, in the dashboard's words.
+GOAL_STATUS = {1: 'accepted', 2: 'accepted', 3: 'canceling', 4: 'arrived', 5: 'canceled', 6: 'failed'}
+
+
 class State:
     """Latest values; the ROS callbacks write, snapshot() reads."""
 
@@ -99,11 +103,30 @@ class State:
         self.tracker = None
         self.aim = None                  # dict
         self.gimbal = None               # (yaw, pitch) gimbal/attitude
-        self.autonomy = {'enabled': False, 'localization': '', 'mission': '', 'map_cells': 0}
+        self.autonomy = {'enabled': False, 'localization': '', 'mission': '', 'map_cells': 0,
+                         'goal': None}
         self.shooting = {'enabled': False, 'shots': 0, 'impacts': []}
         self.camera_frames = 0
         self.trails = {'sentry': [], 'opponent': []}
         self._last_trail = None
+
+    # ---- the operator's navigation goal --------------------------------
+    # What Nav2 says about the goal the dashboard last sent, so the page never
+    # shows a goal as accepted or reached on its own guess.
+    def goal_sent(self, x, y, sim_time):
+        previous = self.autonomy['goal']
+        self.autonomy['goal'] = {'seq': (previous['seq'] if previous else 0) + 1, 'x': _round(x), 'y': _round(y),
+                                 'sent_sim_time': _round(sim_time, 3), 'status': 'sent'}
+        return self.autonomy['goal']['seq']
+
+    def goal_statuses(self, entries):
+        """entries: (acceptance stamp in sim seconds, action_msgs GoalStatus code) of Nav2's
+        NavigateToPose goals. The newest one accepted since the dashboard's goal was sent
+        is that goal, or a later one that replaced it."""
+        goal = self.autonomy['goal']
+        ours = [entry for entry in entries if goal and entry[0] >= goal['sent_sim_time']]
+        if ours:
+            goal['status'] = GOAL_STATUS.get(max(ours)[1], 'unknown')
 
     # ---- writers (ROS callbacks) --------------------------------------
     def set_target(self, which, frame_id, has_target, state, position, robot_center, tracking,
@@ -235,5 +258,5 @@ class State:
             'evaluation': self.evaluation(opponent),
             'camera_frames': self.camera_frames,
             'shooting': dict(self.shooting),
-            'autonomy': dict(self.autonomy),
+            'autonomy': dict(self.autonomy, goal=dict(self.autonomy['goal']) if self.autonomy['goal'] else None),
         }
