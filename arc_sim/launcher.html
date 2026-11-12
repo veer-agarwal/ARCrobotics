@@ -238,7 +238,7 @@
   #messages { display: flex; flex-direction: column; gap: 6px; }
   body.layout-v2 #messages > * { margin: 0; border-radius: 10px; padding: 8px 12px; font-size: 13px; }
   body.layout-v2 .error { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger); }
-  .msg.warn, body.layout-v2 .fault-banner { background: var(--warn-bg); color: var(--warn-text);
+  .alert-warn, body.layout-v2 .fault-banner { background: var(--warn-bg); color: var(--warn-text);
                                             border: 1px solid var(--pending); font-weight: 600; }
   body.layout-v2 #practice-note { background: var(--tile); border: 1px solid var(--line); color: var(--text); min-height: 0; }
   body.layout-v2 #practice-note:empty { display: none; }
@@ -467,6 +467,9 @@
   body.layout-v2 .sheet-close { margin-left: auto; font-weight: 500; font-size: 13px; }
   body.layout-v2 .sheet.pinned:not(.open) .sheet-close { display: none; }
   body.layout-v2 .sheet > h2 small, .sheet > h3 small { margin-right: auto; margin-left: 8px; }
+  body.state-setup #p-lastrun, body.state-review #p-lastrun { order: -3; }
+  body.state-review #p-runs { order: -2; }
+  body.state-review #p-metrics { order: -1; }
   body.layout-v2 #p-runs .columns { margin-top: 10px !important; }
   body.layout-v2 #p-runs select { width: auto; flex: 1 1 220px; }
   body.layout-v2 #p-logs details.card { background: transparent; border-color: var(--line); margin-top: 10px; }
@@ -754,7 +757,7 @@
 
   <div id="work">
     <div id="messages">
-      <div id="stale-banner" class="msg warn" role="alert" hidden></div>
+      <div id="stale-banner" class="alert-warn" role="alert" hidden></div>
       <span data-take="error"></span>
       <span data-take="fault-banner"></span>
       <span data-take="practice-note"></span>
@@ -774,7 +777,7 @@
         </div>
       </div>
       <h2>2. Who drives</h2>
-      <div id="driver-cards" class="cards" role="radiogroup" aria-label="Who drives">
+      <div id="driver-cards" class="cards" role="radiogroup" aria-label="Who drives" data-drives="control-mode">
         <button class="pick" role="radio" data-modes="manual aim" data-note="Keyboard or gamepad"><b>I drive</b><span>You steer and fire with the keyboard or a gamepad.</span><em></em></button>
         <button class="pick" role="radio" data-modes="nav" data-note="Navigate"><b>Click to go</b><span>Click the map and Nav2 drives there.</span><em></em></button>
         <button class="pick" role="radio" data-modes="full" data-note="Match Autonomy"><b>The robot's strategy</b><span>The Sentry follows its behavior rules: patrol, retreat. You change its health and watch.</span><em></em></button>
@@ -1109,6 +1112,7 @@ function applyLayout() {
   syncSheets();
   renderUnused(verdicts, ctx);
   if (byId("p-pov").hidden) setSwapped(false);
+  if (ctx.state === "review") { byId("log").scrollTop = byId("log").scrollHeight; loadRuns(); }
   fitMap();
 }
 
@@ -1277,7 +1281,8 @@ function readinessWords() {
   if (failed) return ["fail", "✕", `Start failed: ${LIGHT_NAMES[failed].toLowerCase()}`];
   if (!status.active) return ["off", "○", "Sim off"];
   const waiting = order.find((key) => lights[key] === "pending" && !(key === "cv" && status.target_visibility === "never"));
-  if (waiting) return ["pending", "…", `Starting: ${lightWords(waiting, "pending").replace(/\.$/, "").toLowerCase()}`];
+  if (waiting) return ["pending", "\u2026", { backend: "Starting the simulator (about a minute)", sensors: "Starting: waiting for sensors",
+                                              cv: "Starting: waiting for a detection", autoaim: "Starting: waiting for the gimbal" }[waiting]];
   return ["ok", "✓", "Sim ready"];
 }
 
@@ -1311,7 +1316,8 @@ function renderTop() {
   }
   setText(byId("v2-title"), title);
   setText(byId("v2-state"), line);
-  setText(byId("review-sub"), reviewing && s.run ? `${s.scenario_title || ""} · ${s.run.id} · ${s.run.state}. Its numbers are below; saved runs and logs are in Developer view.` : "");
+  setText(byId("review-sub"), reviewing && s.run ? `${s.scenario_title || ""} · ${s.run.id} · ${s.run.state}. Its numbers are below.` +
+    (document.body.classList.contains("mode-operator") ? " Developer view adds saved runs, metrics and logs." : "") : "");
   const [kind, mark, words] = readinessWords(), pill = byId("pill-ready");
   pill.className = `pill ${kind}`;
   setText(pill.querySelector(".mark"), mark);
@@ -1333,7 +1339,7 @@ function renderHud() {
   const hp = me ? read(me.hp) : null, ammo = me ? read(me.ammo) : null, heat = me ? read(me.heat) : null;
   setText(byId("hud-hp"), hp === null ? "—" : `${hp} / ${m.hp_max}`);
   byId("hud-hp-m").style.width = hp === null ? "0" : `${Math.max(0, Math.min(1, hp / m.hp_max)) * 100}%`;
-  setText(byId("hud-hp-k"), me ? `${me.team} Sentry` : "");
+  setText(byId("hud-hp-k"), me ? `${me.team === "unknown" ? "" : me.team} Sentry`.trim() : "");
   setText(byId("hud-ammo"), ammo === null ? "—" : String(ammo));
   setText(byId("hud-heat"), heat === null ? "—" : String(heat));
   setText(byId("hud-timer"), m ? clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s) : "—");
@@ -1368,8 +1374,9 @@ function renderFreshness() {
   } else if (ready && now - Math.max(feed.live.ok, feed.live.since) > 2500) {
     age = seconds(Math.max(feed.live.ok, feed.live.since));
     pill = `Data stale · ${age} s`;
-    text = `The dashboard bridge is not answering (${age} s)${feed.live.why ? `: ${feed.live.why}` : ""}. ` +
-           "Positions, health and the timer are old. The simulation may still be running, and Stop still works.";
+    const detail = feed.live.why.replace(/^the dashboard bridge does not answer: /, "").replace(/<urlopen error (.*)>/, "$1");
+    text = `The dashboard bridge is not answering (${age} s). Positions, health and the timer are old. ` +
+           "The simulation may still be running, and Stop still works." + (detail ? ` (${detail})` : "");
   } else if (ready && feed.live.ok && now - feed.sim.moved > 3000) {
     age = seconds(feed.sim.moved);
     pill = `Sim clock stopped · ${age} s`;
@@ -1835,14 +1842,15 @@ function togglePlay() {
 // ---- tactical map -------------------------------------------------------------
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
 let navigationGoal = null;       // { x, y, state: pending | sent | accepted | arrived | canceled | failed }, see sendNavigationGoal
-let goalCount = 0;
+let goalCount = 0, goalProblem = "";
 // The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
 const DEFAULT_FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
 let FIELD = DEFAULT_FIELD;
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
 const TEAM = L({ red: "#d0473f", blue: "#3b6fd6" }, { red: "#ff8f6b", blue: "#6fb2ff" });
 const GOAL_LOOK = { pending: ["Sending…", "--muted"], sent: ["Goal sent", "--accent"], accepted: ["Nav2 driving", "--accent"],
-                    arrived: ["Arrived", "--ok"], canceled: ["Canceled", "--pending"], failed: ["Failed", "--danger"] };
+                    arrived: ["Arrived", "--ok"], canceled: ["Canceled", "--pending"], failed: ["Failed", "--danger"],
+                    short: ["Stopped short", "--danger"] };
 const ZONE_LABELS = { red_start: "Red start", blue_start: "Blue start", red_aim_layout: "Red aim spot",
                       blue_aim_layout: "Blue aim spot", capture_point: "Capture point",
                       red_cover: "Red cover", blue_cover: "Blue cover" };
@@ -2609,6 +2617,7 @@ async function firePractice() {
 $("practice-fire").addEventListener("click", firePractice);
 function describeGoal() {
   const goal = navigationGoal, box = $("nav-feedback");
+  if (goalProblem) { box.textContent = goalProblem; box.classList.add("bad"); return; }
   if (!goal) return;
   const at = `(${goal.x.toFixed(2)}, ${goal.y.toFixed(2)})`;
   const me = live && live.available && live.truth && live.truth.sentry;
@@ -2619,8 +2628,9 @@ function describeGoal() {
     goal.state === "accepted" ? `Nav2 accepted ${at} and is driving` + (left === null ? "." : ` · ${left.toFixed(1)} m to go.`) :
     goal.state === "arrived" ? `Arrived at ${at}.` :
     goal.state === "canceled" ? `Nav2 canceled the goal ${at}.` :
+    goal.state === "short" ? `Nav2 reported ${at} done, but the robot stopped ${left === null ? "" : left.toFixed(1) + " m "}short of it. Send the goal again.` :
     `Goal ${at} failed: ${goal.error || "Nav2 gave up on it (no path, or blocked)"}.`;
-  box.classList.toggle("bad", goal.state === "failed");
+  box.classList.toggle("bad", goal.state === "failed" || goal.state === "short");
 }
 
 // Nav2's own word on the goal (the bridge's autonomy.goal), matched by the number the bridge gave it.
@@ -2636,8 +2646,11 @@ function trackGoal() {
 async function sendNavigationGoal(x, y) {
   if (!live?.autonomy?.enabled || !status?.active) return;
   if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 6 || Math.abs(y) > 4) {
-    $("nav-feedback").textContent = "Choose a destination inside the arena."; return;
+    goalProblem = "Choose a destination inside the arena.";
+    describeGoal();
+    return;
   }
+  goalProblem = "";
   // The marker is drawn before the request leaves; the answer then says what became of it.
   const goal = navigationGoal = { x, y, state: "pending", seq: null, sent: performance.now(), count: ++goalCount };
   describeGoal();
