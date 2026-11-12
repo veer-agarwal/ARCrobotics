@@ -170,7 +170,7 @@ class CombinedLaunch(unittest.TestCase):
                     on.append(name)
         # Checks never need a camera, except the ones that check the camera itself (P2).
         self.assertEqual(on, ['camera_latency.yaml', 'hardware_parity_smoke.yaml', 'jetson_autonomy.yaml',
-                              'sentry_vs_opponent.yaml'])
+                              'sentry_tournament_duel.yaml', 'sentry_vs_opponent.yaml'])
 
     def test_spinning_opponent(self):
         args = gazebo.launch_args(scenario.load(VS_HEADLESS))

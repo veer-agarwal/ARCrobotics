@@ -21,6 +21,11 @@ The selected frame is the frame of
 - +Z is up.
 - Floor top surface is `z = 0.012`.
 
+Other worlds keep their own frame, described in their `.sdf` header and in
+`scenarios/worlds.yaml`. `arc_sentry_tournament.sdf` (the ARC 2027 Sentry
+Tournament field) uses the same conventions on a 5 x 5 m field: origin at the
+field centre, +X Red to Blue, floor top at `z = 0.012`.
+
 Named positions, from the same file:
 
 | Feature | Position |
