@@ -1891,7 +1891,6 @@ function togglePlay() {
 
 // ---- tactical map -------------------------------------------------------------
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
-let typecLastShots = null, typecFiringUntil = 0;
 let navigationGoal = null;       // { x, y, state: pending | sent | accepted | arrived | canceled | failed }, see sendNavigationGoal
 let goalCount = 0, goalProblem = "";
 // The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
@@ -2074,12 +2073,7 @@ function renderTypeCHud() {
   const sentry = live?.available && live.truth?.sentry;
   const provided = status?.provides || {};
   const robot = matchData?.robots?.find((item) => item.type === "sentry") || null;
-  const shots = live?.shooting?.shots;
-  if (typeof shots === "number") {
-    if (typecLastShots !== null && shots > typecLastShots) typecFiringUntil = performance.now() + 800;
-    typecLastShots = shots;
-  }
-  const firing = performance.now() < typecFiringUntil;
+  const firing = !!live?.shooting?.firing;
   // ArcSim does not receive the Type C chassis-mode enum, so the preview uses measured rotation.
   const spinning = sentry && Math.abs(sentry.yaw_rate || 0) >= 0.2;
   const browserControl = keyboardActive || gamepadActive;
@@ -2692,7 +2686,7 @@ const driveKeys = new Set();
 const movementKeys = new Set(["KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE"]);
 async function firePractice() {
   if ($("practice-fire").disabled) return;
-  try { await api("/api/control", {kind: "fire"}); typecFiringUntil = performance.now() + 800; renderTypeCHud(); }
+  try { await api("/api/control", {kind: "fire"}); }
   catch (error) { showError("Fire", error.message); }
 }
 $("practice-fire").addEventListener("click", firePractice);

@@ -108,7 +108,7 @@ class State:
         self.gimbal = None               # (yaw, pitch) gimbal/attitude
         self.autonomy = {'enabled': False, 'localization': '', 'mission': '', 'map_cells': 0,
                          'goal': None}
-        self.shooting = {'enabled': False, 'shots': 0, 'impacts': []}
+        self.shooting = {'enabled': False, 'firing': False, 'shots': 0, 'impacts': []}
         self.camera_frames = 0
         self.trails = {'sentry': [], 'opponent': []}
         self._last_trail = None
