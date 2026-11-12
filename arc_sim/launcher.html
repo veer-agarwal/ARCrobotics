@@ -1816,13 +1816,15 @@ function togglePlay() {
 
 // ---- tactical map -------------------------------------------------------------
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
-let navigationGoal = null;
-let navigationPending = false;
+let navigationGoal = null;       // { x, y, state: pending | sent | accepted | arrived | canceled | failed }, see sendNavigationGoal
+let goalCount = 0;
 // The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
 const DEFAULT_FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
 let FIELD = DEFAULT_FIELD;
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
 const TEAM = L({ red: "#d0473f", blue: "#3b6fd6" }, { red: "#ff8f6b", blue: "#6fb2ff" });
+const GOAL_LOOK = { pending: ["Sending…", "--muted"], sent: ["Goal sent", "--accent"], accepted: ["Nav2 driving", "--accent"],
+                    arrived: ["Arrived", "--ok"], canceled: ["Canceled", "--pending"], failed: ["Failed", "--danger"] };
 const ZONE_LABELS = { red_start: "Red start", blue_start: "Blue start", red_aim_layout: "Red aim spot",
                       blue_aim_layout: "Blue aim spot", capture_point: "Capture point",
                       red_cover: "Red cover", blue_cover: "Blue cover" };
@@ -1879,15 +1881,21 @@ function drawMap() {
     const right = X(z.x) + 0.35 * k;
     ctx.fillText(label, right + width > W ? X(z.x) - 0.35 * k - width : right, Y(z.y) - 0.35 * k);
   }
-  if (!live || !live.available) return;
   if (navigationGoal) {
-    ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2 * dpr;
-    const gx = X(navigationGoal.x), gy = Y(navigationGoal.y), r = 9 * dpr;
+    // Drawn the moment the map is clicked, and relabelled as the request and Nav2 answer.
+    const [label, color] = GOAL_LOOK[navigationGoal.state] || GOAL_LOOK.sent;
+    const gx = X(navigationGoal.x), gy = Y(navigationGoal.y), r = 9 * dpr, failed = navigationGoal.state === "failed";
+    ctx.strokeStyle = ctx.fillStyle = css(color); ctx.lineWidth = 2 * dpr;
+    ctx.setLineDash(navigationGoal.state === "pending" ? [4 * dpr, 4 * dpr] : []);
     ctx.beginPath(); ctx.arc(gx, gy, r, 0, 2 * Math.PI);
-    ctx.moveTo(gx - r * 1.5, gy); ctx.lineTo(gx + r * 1.5, gy);
-    ctx.moveTo(gx, gy - r * 1.5); ctx.lineTo(gx, gy + r * 1.5); ctx.stroke();
-    ctx.fillStyle = css("--accent"); ctx.fillText("Requested goal", gx + r * 2, gy);
+    const c = failed ? r * 1.1 : r * 1.5;                       // a failed goal is a cross, not a crosshair
+    ctx.moveTo(gx - c, gy - (failed ? c : 0)); ctx.lineTo(gx + c, gy + (failed ? c : 0));
+    ctx.moveTo(gx + (failed ? c : 0), gy - c); ctx.lineTo(gx - (failed ? c : 0), gy + c);
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = `${12 * dpr}px system-ui`;
+    ctx.fillText(label, gx + r * 2, gy + 4 * dpr);
   }
+  if (!live || !live.available) return;
   const truth = live.truth || {}, sentry = truth.sentry, opponent = truth.opponent;
   // Trails.
   for (const [name, color] of [["sentry", TEAM[teamOf("sentry")]], ["opponent", TEAM[teamOf("opponent_4plate")]]]) {
@@ -1972,6 +1980,7 @@ async function pollLive() {
   try { live = await api("/api/live/state", undefined, 3000); } catch (error) { live = { available: false, reason: error.message }; }
   liveBusy = false;
   if (live.available) feedOk("live"); else feedFailed("live", live.reason);
+  trackGoal();
   renderLive();
   renderFreshness();
 }
@@ -2010,12 +2019,15 @@ function clock(seconds) {
 
 function renderPractice() {
   const a = live && live.available && live.autonomy;
-  const canNavigate = !!(a && a.enabled && status && status.active && status.run?.control_mode !== "full");
-  $("autonomy-controls").hidden = !canNavigate;
-  $("nav-goal").disabled = !canNavigate || navigationPending;
-  $("nav-click").disabled = !canNavigate;
-  if (!canNavigate) { $("nav-click").checked = false; navigationGoal = null; }
-  $("map").style.cursor = canNavigate && $("nav-click").checked ? "crosshair" : "default";
+  // A Navigate run stays one through a missed poll, so the goal and "Click map" survive it.
+  const navRun = !!(status && status.active && status.run?.control_mode !== "full" &&
+                    (status.provides ? status.provides.nav : a && a.enabled));
+  const canNavigate = navRun && !!(a && a.enabled);
+  $("autonomy-controls").hidden = !navRun;
+  $("nav-goal").disabled = !canNavigate;
+  $("nav-click").disabled = !navRun;
+  if (!navRun) { $("nav-click").checked = false; navigationGoal = null; }
+  $("map").style.cursor = navRun && $("nav-click").checked ? "crosshair" : "default";
   $("use-browser-keyboard").disabled = $("use-keyboard").disabled = $("use-gamepad").disabled = !!(a && a.enabled);
   if (a && a.enabled) $("practice-input").textContent = "Navigation active · manual driving off";
   if (a && a.enabled && status?.run?.control_mode === "full") $("practice-input").textContent = "XML match tree owns navigation · manual goals off";
@@ -2574,25 +2586,52 @@ async function firePractice() {
   catch (error) { showError("Fire", error.message); }
 }
 $("practice-fire").addEventListener("click", firePractice);
+function describeGoal() {
+  const goal = navigationGoal, box = $("nav-feedback");
+  if (!goal) return;
+  const at = `(${goal.x.toFixed(2)}, ${goal.y.toFixed(2)})`;
+  const me = live && live.available && live.truth && live.truth.sentry;
+  const left = me ? Math.hypot(goal.x - me.x, goal.y - me.y) : null;
+  box.textContent = goal.state === "pending" ? `Sending goal ${at}…` :
+    goal.state === "sent" ? (left !== null && left < 0.25 ? `The robot is within 0.25 m of ${at}.` :
+      performance.now() - goal.sent > 5000 ? `Goal ${at} was sent, but Nav2 has not accepted it.` : `Goal ${at} sent. Waiting for Nav2 to accept it…`) :
+    goal.state === "accepted" ? `Nav2 accepted ${at} and is driving` + (left === null ? "." : ` · ${left.toFixed(1)} m to go.`) :
+    goal.state === "arrived" ? `Arrived at ${at}.` :
+    goal.state === "canceled" ? `Nav2 canceled the goal ${at}.` :
+    `Goal ${at} failed: ${goal.error || "Nav2 gave up on it (no path, or blocked)"}.`;
+  box.classList.toggle("bad", goal.state === "failed");
+}
+
+// Nav2's own word on the goal (the bridge's autonomy.goal), matched by the number the bridge gave it.
+function trackGoal() {
+  const goal = navigationGoal, heard = live && live.available && live.autonomy && live.autonomy.goal;
+  if (!goal || goal.state === "pending" || goal.error) return;
+  if (heard && goal.seq !== null && heard.seq === goal.seq && heard.status !== "sent") {
+    goal.state = heard.status === "canceling" ? "canceled" : GOAL_LOOK[heard.status] ? heard.status : goal.state;
+  }
+  describeGoal();
+}
+
 async function sendNavigationGoal(x, y) {
-  if (navigationPending || !live?.autonomy?.enabled || !status?.active) return;
+  if (!live?.autonomy?.enabled || !status?.active) return;
   if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 6 || Math.abs(y) > 4) {
     $("nav-feedback").textContent = "Choose a destination inside the arena."; return;
   }
-  navigationPending = true;
-  $("nav-feedback").textContent = "Submitting goal…";
-  renderPractice();
+  // The marker is drawn before the request leaves; the answer then says what became of it.
+  const goal = navigationGoal = { x, y, state: "pending", seq: null, sent: performance.now(), count: ++goalCount };
+  describeGoal();
+  drawMap();
   try {
-    await api("/api/control", {kind: "goal", x, y, yaw: 0});
-    navigationGoal = {x, y};
-    $("nav-feedback").textContent = `Goal requested: (${x.toFixed(2)}, ${y.toFixed(2)}).`;
-  } catch (error) { $("nav-feedback").textContent = `Goal failed: ${error.message}`; }
-  finally { navigationPending = false; renderPractice(); drawMap(); }
+    const reply = await api("/api/control", {kind: "goal", x, y, yaw: 0});
+    goal.state = "sent";
+    goal.seq = reply.seq === undefined ? null : reply.seq;
+  } catch (error) { goal.state = "failed"; goal.error = error.message; }
+  if (navigationGoal === goal) { describeGoal(); drawMap(); }
 }
 $("nav-goal").addEventListener("click", () => sendNavigationGoal(Number($("nav-x").value), Number($("nav-y").value)));
 $("nav-click").addEventListener("change", renderPractice);
 $("map").addEventListener("click", (event) => {
-  if (!$("nav-click").checked || navigationPending) return;
+  if (!$("nav-click").checked) return;
   const rect = $("map").getBoundingClientRect();
   const x = FIELD.xmin + (event.clientX - rect.left) / rect.width * (FIELD.xmax - FIELD.xmin);
   const y = FIELD.ymax - (event.clientY - rect.top) / rect.height * (FIELD.ymax - FIELD.ymin);
@@ -2762,7 +2801,9 @@ if (!token) {
   setInterval(poll, 1500);
   setInterval(loadRuns, 10000);
   loadScene();
-  setInterval(pollLive, 200);
+  // Poses refresh faster than the panels. Measured on a running battle (docs/DASHBOARD.md): 100 ms
+  // halves the pose interval for no measurable bridge CPU. The classic layout keeps its 200 ms.
+  setInterval(pollLive, L(200, 100));
   setInterval(pollCamera, 160);
 }
 </script>
