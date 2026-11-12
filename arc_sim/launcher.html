@@ -1459,14 +1459,23 @@ const WORDS = { ok: "ready", pending: "starting…", fail: "failed", off: "not r
 function storageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function storageSet(key, value) { try { localStorage.setItem(key, value); } catch { /* optional */ } }
 
-async function api(path, body) {
+async function api(path, body, timeout) {
   const options = { headers: { "X-Arc-Token": token } };
   if (body !== undefined) {
     options.method = "POST";
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(path, options);
+  let timer = null;
+  if (timeout) {                       // a poll that never answers must not hold up the next one
+    const abort = new AbortController();
+    options.signal = abort.signal;
+    timer = setTimeout(() => abort.abort(), timeout);
+  }
+  let response;
+  try { response = await fetch(path, options); }
+  catch (error) { throw error.name === "AbortError" ? new Error(`no answer within ${timeout / 1000} s`) : error; }
+  finally { clearTimeout(timer); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { data });
   return data;
@@ -1510,6 +1519,9 @@ function tile(label, value, sub) {
 }
 
 function kv(table, rows) {
+  const shown = JSON.stringify(rows);
+  if (table.dataset.shown === shown) return;        // a poll with nothing new leaves the table alone
+  table.dataset.shown = shown;
   table.textContent = "";
   for (const [key, value] of rows) {
     const tr = document.createElement("tr");
@@ -1612,11 +1624,13 @@ function renderStatus() {
   $("record").classList.toggle("on", !!status.recording);
   $("record").textContent = status.recording ? "Stop Recording" : "Start Recording";
   $("mark").disabled = !status.active;
-  $("rec-state").textContent = "";
-  if (status.recording) {
+  const recording = status.recording || "";
+  if ($("rec-state").dataset.shown !== recording) $("rec-state").textContent = "";
+  if (recording && $("rec-state").dataset.shown !== recording) {
     const dot = document.createElement("span"); dot.className = "recdot";
     $("rec-state").append(dot, `recording ${status.recording}`);
   }
+  $("rec-state").dataset.shown = recording;
 
   if (status.active) {
     $("active").textContent = (activeScenario && activeScenario.title) || status.scenario_title || status.scenario_name || status.run.id;
@@ -1628,9 +1642,10 @@ function renderStatus() {
     $("active-detail").textContent = status.run ? `last run: ${status.run.id} (${status.run.state})` : "";
   }
 
-  const grid = $("lights");
-  grid.textContent = "";
-  for (const [key, label] of LIGHTS) {
+  // Rebuilt only when a light changes, so a poll does not replace what someone is reading.
+  const grid = $("lights"), lit = JSON.stringify([status.lights, status.target_visibility]);
+  for (const [key, label] of grid.dataset.lit === lit ? [] : LIGHTS) {
+    if (key === LIGHTS[0][0]) { grid.dataset.lit = lit; grid.textContent = ""; }
     const state = status.lights[key] || "off";
     const box = document.createElement("div");
     box.className = `light ${state}`;
@@ -1678,8 +1693,11 @@ function renderStatus() {
 
 function renderMetrics() {
   const box = $("metrics");
-  box.textContent = "";
   const m = (metrics && metrics.metrics) || {};
+  const shown = JSON.stringify([m, status && [!!status.run, status.active, status.lights.cv]]);
+  if (box.dataset.shown === shown) return;           // nothing new: leave the tiles alone
+  box.dataset.shown = shown;
+  box.textContent = "";
   const aim = m.aim, truth = m.truth_eval, tracker = m.tracker, processor = m.processor, detector = m.detector;
   $("metrics-age").textContent = aim && aim.sim_time_s ? `sim time ${aim.sim_time_s.toFixed(1)} s` : "";
   if (!status || !status.run) { $("metrics-note").textContent = "Metrics appear when a simulation with auto-aim runs."; return; }
@@ -2067,7 +2085,18 @@ function renderMatch() {
     "elapsed";
   $("match-start").disabled = !active || m.state === "running" || m.state === "ended";
   $("match-pause").disabled = !active || m.state !== "running";
-  const table = $("match-robots");
+  $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
+  const b = m.behavior;
+  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}${b.detail ? ` · ${b.detail}` : ""}` : active ? L(referee ? "Waiting for behavior telemetry; select Match Autonomy for patrol and HP-driven retreat." : "Match values are display-only in this mode; select Match Autonomy for HP-driven behavior.",
+      status && status.run && status.run.control_mode === "full" ? "Waiting for the robot's strategy to report what it is doing…" :
+      "The robot's strategy is off in this run, so health and match state change nothing it does.") : "";
+  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
+  $("behavior-tree").textContent = b?.tree ? `XML: ${b.tree.split("/").pop()} · ${(b.active_nodes || []).join(" → ") || "waiting"}` : "";
+  $("behavior-tree").title = $("behavior-tree").textContent;
+  // The table and the robot list are rebuilt only when a value changes: a poll must not close an open list.
+  const table = $("match-robots"), shown = JSON.stringify([m.robots, m.hp_max]);
+  if (table.dataset.shown === shown) return;
+  table.dataset.shown = shown;
   table.textContent = "";
   const head = document.createElement("tr");
   for (const h of ["Robot", "Team", `HP (0\u2013${m.hp_max})`, "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
@@ -2095,14 +2124,6 @@ function renderMatch() {
   }
   if (keep) select.value = keep;
   select.hidden = V2 && select.options.length < 2;      // one Sentry: nothing to choose
-  $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
-  const b = m.behavior;
-  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}${b.detail ? ` · ${b.detail}` : ""}` : active ? L(referee ? "Waiting for behavior telemetry; select Match Autonomy for patrol and HP-driven retreat." : "Match values are display-only in this mode; select Match Autonomy for HP-driven behavior.",
-      status && status.run && status.run.control_mode === "full" ? "Waiting for the robot's strategy to report what it is doing…" :
-      "The robot's strategy is off in this run, so health and match state change nothing it does.") : "";
-  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
-  $("behavior-tree").textContent = b?.tree ? `XML: ${b.tree.split("/").pop()} · ${(b.active_nodes || []).join(" → ") || "waiting"}` : "";
-  $("behavior-tree").title = $("behavior-tree").textContent;
 }
 
 async function pollMatch() {
@@ -2638,8 +2659,15 @@ $("map").addEventListener("click", (event) => {
   $("nav-x").value = x.toFixed(2); $("nav-y").value = y.toFixed(2);
   sendNavigationGoal(x, y);
 });
+// Typing anywhere (a field, a list, the rule editor) is never driving or firing.
+const typing = (target) => ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable ||
+                           !!(target.closest && target.closest("#rules-card"));
+// Space is the drive stop key, so it never presses Start or Stop; Enter still does.
+for (const id of ["start", "stop"]) for (const type of ["keydown", "keyup"]) {
+  $(id).addEventListener(type, (event) => { if (event.code === "Space") event.preventDefault(); });
+}
 document.addEventListener("keydown", (event) => {
-  if (keyboardActive && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
+  if (keyboardActive && !typing(event.target)) {
     if (event.code === "Escape") { event.preventDefault(); releaseGamepad(); return; }
     if (event.code === "Space") { event.preventDefault(); driveKeys.clear(); return; }
     if (movementKeys.has(event.code)) {
@@ -2647,13 +2675,13 @@ document.addEventListener("keydown", (event) => {
       if (!event.repeat) driveKeys.add(event.code);
     }
   }
-  if (event.code === "KeyF" && !event.repeat && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
+  if (event.code === "KeyF" && !event.repeat && !typing(event.target)) {
     event.preventDefault(); firePractice();
   }
 });
 document.addEventListener("keyup", (event) => { driveKeys.delete(event.code); });
 document.addEventListener("focusin", (event) => {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) || event.target.isContentEditable) driveKeys.clear();
+  if (typing(event.target)) driveKeys.clear();
 });
 $("use-browser-keyboard").addEventListener("click", async () => {
   await releaseGamepad();
