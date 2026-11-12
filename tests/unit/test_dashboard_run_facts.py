@@ -139,6 +139,8 @@ class Served(StandIns):
             if not os.path.isfile(os.path.join(launcher.ASSETS_DIR, os.path.basename(path))):
                 self.assertEqual(self.get(path, token=False)[0].status, 404)
         self.assertEqual(self.get('/assets/logo.svg', token=False, host='evil.example')[0].status, 403)
+        hud_logo = self.get('/assets/typec-ultraviolet.png', token=False)[0]
+        self.assertEqual((hud_logo.status, hud_logo.getheader('Content-Type')), (200, 'image/png'))
         self.assertEqual(self.get('/assets/../launcher.py', token=False)[0].status, 404)
         self.assertEqual(self.get('/assets/other.svg', token=False)[0].status, 404)
 

@@ -79,6 +79,7 @@ class Truth(unittest.TestCase):
         self.assertEqual((s['x'], s['y']), (-2.05, 0.4))
         self.assertAlmostEqual(s['yaw'], 0.6, places=4)
         self.assertAlmostEqual(s['speed'], 0.5)
+        self.assertAlmostEqual(s['yaw_rate'], 0.0)
 
     def test_opponent_centre_heading_and_plate_facings(self):
         for yaw in (0.0, 1.0, -2.5):

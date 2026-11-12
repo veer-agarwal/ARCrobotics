@@ -238,6 +238,7 @@ class State:
             sentry = {'x': _round(x), 'y': _round(y), 'yaw': _round(yaw_of_quat(qx, qy, qz, qw), 4)}
             if self.sentry_twist is not None:
                 sentry['speed'] = _round(math.hypot(self.sentry_twist[0], self.sentry_twist[1]), 2)
+                sentry['yaw_rate'] = _round(self.sentry_twist[2], 3)
         camera = self.camera_pose()
         if sentry is not None and camera is not None:
             r = camera[1]
