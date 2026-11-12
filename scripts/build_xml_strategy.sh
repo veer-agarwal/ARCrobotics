@@ -19,6 +19,7 @@ colcon --log-base /arc/workspace/log build --executor sequential \
 source /arc/workspace/install/setup.bash
 cd /arc/workspace/build/sentry_sim
 ctest --output-on-failure -R '^test_strategy'
+touch /arc/workspace/.arc-sim-source-built
 '''
 argv = gazebo.compose(docker.command(gazebo.compose_env(None)))
 argv += ['run', '--rm', '--no-deps', gazebo.SERVICE, 'bash', '-c', command]
