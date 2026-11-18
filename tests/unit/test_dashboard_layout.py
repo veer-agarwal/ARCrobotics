@@ -38,7 +38,7 @@ open-folder timeline timeline-note run-detail run-log debug log'''.split()
 # Ids the classic markup gained so the new layout can take those elements; none replaces an old one.
 ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note',
                     'typec-hud', 'typec-ctrl', 'typec-vision', 'typec-chassis',
-                    'typec-shooter', 'typec-fire', 'typec-heat'}
+                    'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status'}
 # Old elements the new layout does not move, and what stands in for them there.
 STAND_INS = {
     'simulation-title': 'v2-title',          # the heading of the classic Scenario card
@@ -374,7 +374,11 @@ class Reachability(unittest.TestCase):
 
     def test_the_classic_markup_is_in_its_old_order(self):
         in_main = [node.id for node in MAIN.walk() if node.id]
-        self.assertEqual([i for i in in_main if i not in ADDED_TO_CLASSIC], OLD_IDS)
+        # XML import moved from More to the top of Behavior rules.
+        expected = [i for i in OLD_IDS if i not in ('rules-import', 'rules-file')]
+        offset = expected.index('rules-status')
+        expected[offset:offset] = ['rules-import', 'rules-file']
+        self.assertEqual([i for i in in_main if i not in ADDED_TO_CLASSIC], expected)
         self.assertLessEqual(ADDED_TO_CLASSIC, set(in_main))
         # The shell and its table come after the classic markup, outside it.
         self.assertFalse(any(node is MAIN for node in SHELL.up()))

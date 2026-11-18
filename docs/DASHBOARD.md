@@ -321,7 +321,7 @@ under **Not used in this run** with a **Show** button.
 | Behavior rules | Panel, source, status, boxes, Otherwise, problems, warnings, notes (`rules-card`, `rules-source`, `rules-status`, `rules-boxes`, `rules-otherwise`, `rules-general`, `rules-warnings`, `rules-notes`) | Rail: **Behavior rules** | Live, The robot's strategy |
 | Behavior rules | Add box, Apply, Discard, unapplied mark, conflict and Reload, notice (`rules-add`, `rules-apply`, `rules-discard`, `rules-dirty`, `rules-conflict`, `rules-conflict-text`, `rules-reload`, `rules-notice`) | Rail: **Behavior rules**, the row under the boxes ("Add rule", "Apply to robot", "Discard") | Live, The robot's strategy, Developer |
 | Behavior rules | History and Revert (`rules-history-box`, `rules-history`) | Rail: **Behavior rules**, **History** | Live, The robot's strategy, Developer |
-| Behavior rules | Export XML, Import XML, file picker, Save as default (`rules-export`, `rules-import`, `rules-file`, `rules-save-default`) | Rail: **Behavior rules**, **More** | Live, The robot's strategy, Developer |
+| Behavior rules | Export XML, Import XML, file picker, Save as default (`rules-export`, `rules-import`, `rules-file`, `rules-save-default`) | Rail: **Behavior rules**, XML drop box at top; Export and Save as default in **More** | Live, The robot's strategy, Developer |
 | Saved runs | Run list, Replay Last Run, Play, Open Run Folder, timeline, its note, detail, log (`runs`, `replay`, `play`, `open-folder`, `timeline`, `timeline-note`, `run-detail`, `run-log`) | More: **Runs**; on the page in Review | Developer |
 | Debug | Debug table (`debug`) | More: **Logs**, under Debug | Developer |
 | Log | Log (`log`) | More: **Logs**; on the page in Review | Developer |
@@ -362,3 +362,8 @@ measure against.
 There is no browser 3D engine, streamed point-cloud viewer or browser physics
 replay. Use the existing Gazebo/RViz windows. Those future designs are intentionally
 not presented as installed components.
+
+The Behavior rules panel has a small XML drop box at the top in Developer mode.
+Drop one `.xml` file (up to 64 KB), or select **Choose XML**, to replace the draft
+rule boxes using the existing XML validator. Select **Apply to robot** to activate
+the imported rules. Invalid files leave the current draft and live rules intact.

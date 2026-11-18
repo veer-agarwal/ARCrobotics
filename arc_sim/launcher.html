@@ -172,6 +172,11 @@
   .rule-history { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
   .rule-history li { display: flex; gap: 8px; align-items: center; justify-content: space-between;
                      padding: 4px 0; border-top: 1px solid var(--line); }
+  .rules-upload { border: 1px dashed var(--edge); border-radius: 6px; padding: 6px 8px;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px;
+    font-size: 12px; flex: none; }
+  .rules-upload.dragover { border-color: var(--accent); background: var(--select); }
+  #rules-upload-status { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
 </style>
 <style id="v2-style">
   /* ---- the redesigned layout. Every rule is scoped to body.layout-v2, so ?classic=1
@@ -726,6 +731,12 @@
 
   <section class="card wide" id="rules-card">
     <h2>Behavior rules <small id="rules-source"></small></h2>
+    <div class="rules-upload dev" id="rules-upload" role="group" aria-label="Import behavior rules XML">
+      <span>Drop XML here or</span>
+      <button id="rules-import" class="rule-small">Choose XML</button>
+      <input type="file" id="rules-file" accept=".xml,text/xml,application/xml" hidden>
+      <span id="rules-upload-status" role="status">Replaces draft rules · Apply to activate</span>
+    </div>
     <div class="desc" id="rules-status"></div>
     <div id="rules-boxes"></div>
     <div class="row dev"><button id="rules-add" class="rule-small">Add box</button></div>
@@ -745,8 +756,6 @@
     <div id="rules-notice" class="notice dev"></div>
     <div class="row dev" style="margin-top:10px">
       <button id="rules-export" class="rule-small">Export XML</button>
-      <button id="rules-import" class="rule-small">Import XML</button>
-      <input type="file" id="rules-file" accept=".xml,text/xml,application/xml" hidden>
       <button id="rules-save-default" class="rule-small">Save as default</button>
     </div>
     <details class="dev" id="rules-history-box" style="margin-top:10px">
@@ -1071,7 +1080,7 @@ function arrange() {
   menu.append(make("summary", "", "More"), byId("rules-export").parentElement);
   actions.append(byId("rules-history-box"), menu, byId("rules-notice"));
   byId("rules-export").textContent = "Export";
-  byId("rules-import").textContent = "Import";
+  byId("rules-import").textContent = "Choose XML";
   // Match controls: the buttons and the value setter stay in view; the full table folds away.
   const match = byId("p-match");
   match.querySelector("h2").firstChild.textContent = "Match controls ";
@@ -2574,13 +2583,19 @@ async function exportRules() {
 }
 
 async function importRules(file) {
+  if (!rulesEditable()) return;
+  const feedback = $("rules-upload-status");
   try {
+    if (!/\.xml$/i.test(file.name)) throw new Error("Choose an XML file.");
+    if (file.size > 64 * 1024) throw new Error("XML files must be 64 KB or smaller.");
     const result = await api("/api/behavior/import", { xml: await file.text() });
+    if (!rulesEditable()) throw new Error("The behavior rules are no longer available for editing.");
     rulesDraft = draftFrom(result.rules);
     rulesEdited(true);
+    feedback.textContent = `${file.name} loaded · Apply to activate`;
     rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.` +
              (result.scale_warning ? ` ${result.scale_warning}` : ""), result.scale_warning ? "warn" : false);
-  } catch (error) { rulesFailed(error); }
+  } catch (error) { feedback.textContent = error.message; rulesFailed(error); }
 }
 
 async function saveDefaultRules() {
@@ -2600,6 +2615,23 @@ $("rules-apply").addEventListener("click", applyRules);
 $("rules-discard").addEventListener("click", () => { rulesSay(""); loadRules(true); });
 $("rules-reload").addEventListener("click", () => { rulesSay(""); loadRules(true); });
 $("rules-export").addEventListener("click", exportRules);
+const rulesUpload = $("rules-upload");
+for (const type of ["dragenter", "dragover"]) rulesUpload.addEventListener(type, (event) => {
+  event.preventDefault();
+  if (rulesEditable()) rulesUpload.classList.add("dragover");
+});
+rulesUpload.addEventListener("dragleave", () => rulesUpload.classList.remove("dragover"));
+rulesUpload.addEventListener("drop", (event) => {
+  event.preventDefault();
+  rulesUpload.classList.remove("dragover");
+  if (!rulesEditable()) return;
+  const files = event.dataTransfer.files;
+  if (files.length !== 1) {
+    $("rules-upload-status").textContent = "Drop one XML file at a time.";
+    return;
+  }
+  importRules(files[0]);
+});
 $("rules-import").addEventListener("click", () => $("rules-file").click());
 $("rules-file").addEventListener("change", () => {
   const file = $("rules-file").files[0];
