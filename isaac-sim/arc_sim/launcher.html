@@ -94,6 +94,35 @@
          display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .pov img { width: 100%; height: 100%; object-fit: contain; display: none; }
   .pov .msg { color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
+  .typec-hud { position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none;
+               color: #fff; container-type: inline-size; text-shadow: 0 1px 3px #000, 0 0 2px #000;
+               font: 800 clamp(6px, 1.45cqw, 12px)/1.35 Arial, sans-serif; }
+  .typec-hud.visible { opacity: 1; }
+  .typec-build { position: absolute; left: 6.2%; top: 5%; color: #4bd6e5; font-size: 1.18em; }
+  .typec-fields { position: absolute; top: 57%; display: grid; grid-template-columns: auto auto;
+                  gap: .22em .65em; align-items: baseline; }
+  .typec-fields.left { left: 6.2%; }
+  .typec-fields.right { left: 58%; }
+  .typec-fields .label { color: #fff; }
+  .typec-fields .value { min-width: 6.5em; color: #ef5555; white-space: nowrap; }
+  .typec-fields .value.white { color: #fff; }
+  .typec-fields .value.cyan { color: #4bd6e5; }
+  .typec-fields .value.green { color: #4cd06a; }
+  .typec-fields .value.yellow { color: #f4d348; }
+  .typec-fields .value.orange { color: #f19a3c; }
+  .typec-fields .value.pink { color: #f46296; }
+  .typec-crosshair i { position: absolute; display: block; opacity: .9; }
+  .typec-crosshair .h { left: 37%; top: 50%; width: 26%; border-top: max(1px, .18cqw) solid #fff; }
+  .typec-crosshair .v { left: 50%; top: 31.5%; height: 37%; border-left: max(1px, .18cqw) solid #fff; }
+  .typec-crosshair .r1, .typec-crosshair .r2, .typec-crosshair .r3 {
+    left: 42.2%; width: 15.6%; border-top: max(1px, .12cqw) solid #f4d348; }
+  .typec-crosshair .r1 { top: 45.4%; } .typec-crosshair .r2 { top: 47.7%; } .typec-crosshair .r3 { top: 52.3%; }
+  .typec-power-bar { position: absolute; left: 46.875%; top: 49.074%; width: 22.917%; height: 3.704%;
+                     border: max(1px, .105cqw) solid #4cd06a; box-sizing: border-box; }
+  .typec-power-fill { position: absolute; left: 0; top: 50%; width: 0; height: 45%;
+                      transform: translateY(-50%); background: #4cd06a; }
+  .pov img.typec-logo { position: absolute; right: 2.5%; bottom: 2.5%; width: 14%; height: auto;
+                        object-fit: contain; display: block; opacity: .86; filter: drop-shadow(0 1px 2px #000); }
   .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 600;
            background: var(--tile); }
   .badge.running { background: var(--ok); color: #fff; }
@@ -522,10 +551,36 @@
     <div class="stack">
       <section class="card">
         <h2>Robot POV <small id="pov-note"></small></h2>
-        <div class="pov" id="pov-box"><img id="pov" alt="The Sentry's camera"><div class="msg" id="pov-msg">Start a simulation.</div></div>
+        <div class="pov" id="pov-box">
+          <img id="pov" alt="The Sentry's camera">
+          <!-- Compact simulator view of controls_typec/modules/referee/referee_task.c.
+               Type C values ArcSim does not receive stay unknown. -->
+          <div class="typec-hud" id="typec-hud" aria-hidden="true">
+            <div class="typec-build">ROBOT: SENTRY</div>
+            <div class="typec-crosshair"><i class="h"></i><i class="v"></i><i class="r1"></i><i class="r2"></i><i class="r3"></i></div>
+            <div class="typec-power-bar" aria-label="Power buffer unavailable"><i class="typec-power-fill"></i></div>
+            <div class="typec-fields left">
+              <span class="label">CTRL:</span><span class="value" id="typec-ctrl">—</span>
+              <span class="label">VISION:</span><span class="value" id="typec-vision">—</span>
+              <span class="label">CHASSIS:</span><span class="value" id="typec-chassis">—</span>
+              <span class="label">SHOOTER:</span><span class="value" id="typec-shooter">—</span>
+              <span class="label">FIRE:</span><span class="value white" id="typec-fire">1</span>
+              <span class="label">SPRINT:</span><span class="value white">—</span>
+            </div>
+            <div class="typec-fields right">
+              <span class="label">LID:</span><span class="value white">—</span>
+              <span class="label">BULLET SPD:</span><span class="value white">—</span>
+              <span class="label">HEAT:</span><span class="value" id="typec-heat">—</span>
+              <span class="label">POWER:</span><span class="value white">—W —J</span>
+              <span class="label">E-STOP:</span><span class="value white">—</span>
+            </div>
+            <img class="typec-logo" src="/assets/typec-ultraviolet.png" alt="">
+          </div>
+          <div class="msg" id="pov-msg">Start a simulation.</div>
+        </div>
       </section>
       <section class="card">
-        <h2>Practice controls</h2>
+        <h2>Controls</h2>
         <div class="row">
           <span id="autonomy-controls" hidden>
             <label>Goal X <input id="nav-x" type="number" value="1.2" step="0.1" style="width:65px"></label>
@@ -550,7 +605,7 @@
         </div>
         <div id="practice-input" class="muted">Choose a driving mode.</div>
         <div id="practice-impact">No hits yet.</div>
-        <small id="fire-note">Practice firing · no ammo or heat limits</small>
+        <small id="fire-note">Ammo and heat limits are not connected</small>
       </section>
       <section class="card">
         <h2>Match <small id="match-source">manual values · no referee</small></h2>
@@ -857,7 +912,7 @@
         </section>
         <section id="p-fire" class="panel">
           <h3>Fire</h3>
-          <span data-take="practice-fire" data-label="Fire once (F)"></span>
+          <span data-take="practice-fire" data-label="Fire (F)"></span>
           <span data-take="practice-impact"></span>
           <span data-take="fire-note"></span>
         </section>
@@ -1997,6 +2052,7 @@ function renderLive() {
   note.textContent = `sim ${fmt(live.sim_time, 1, " s")} · armor ${det.plate_visible ? `visible (${det.armors || 0} in view)` : "not visible"} · ` +
     (est && !est.unsupported_frame ? `tracking (${est.robot_center ? "robot model" : "plate"})` : "no target tracked");
   drawMap();
+  renderTypeCHud();
 }
 
 async function pollLive() {
@@ -2012,10 +2068,34 @@ async function pollLive() {
 }
 
 // ---- robot POV ------------------------------------------------------------------
+function typecValue(id, text, tone) {
+  const value = $(id);
+  value.textContent = text;
+  value.className = `value ${tone || "white"}`;
+}
+
+function renderTypeCHud() {
+  const sentry = live?.available && live.truth?.sentry;
+  const provided = status?.provides || {};
+  const robot = matchData?.robots?.find((item) => item.type === "sentry") || null;
+  const firing = !!live?.shooting?.firing;
+  // ArcSim does not receive the Type C chassis-mode enum, so the preview uses measured rotation.
+  const spinning = sentry && Math.abs(sentry.yaw_rate || 0) >= 0.2;
+  const browserControl = keyboardActive || gamepadActive;
+  const automatic = !!(live?.autonomy?.enabled || status?.run?.control_mode === "full");
+  typecValue("typec-ctrl", browserControl ? "KM" : automatic ? "AUTO" : "RC", browserControl ? "cyan" : "white");
+  typecValue("typec-vision", provided.autoaim ? "ON" : "OFF", provided.autoaim ? "cyan" : "white");
+  typecValue("typec-chassis", spinning ? "SPIN ON" : "FOLLOW", spinning ? "pink" : "cyan");
+  typecValue("typec-shooter", firing ? "FIRING" : provided.shooter ? "READY" : "SAFE",
+    firing ? "pink" : "green");
+  const heat = robot?.heat?.value;
+  typecValue("typec-heat", typeof heat === "number" ? String(heat) : "—", "white");
+}
+
 async function pollCamera() {
   if (document.hidden) return;
-  const img = $("pov"), msg = $("pov-msg");
-  const show = (text) => { img.style.display = "none"; msg.style.display = "block"; msg.textContent = text; };
+  const img = $("pov"), msg = $("pov-msg"), hud = $("typec-hud");
+  const show = (text) => { img.style.display = "none"; hud.classList.remove("visible"); msg.style.display = "block"; msg.textContent = text; };
   if (!status || !status.active) { show("Start a simulation."); $("pov-note").textContent = ""; return; }
   if (!status.camera) {
     $("pov-note").textContent = "off";
@@ -2029,7 +2109,7 @@ async function pollCamera() {
     const response = await fetch("/api/live/camera.jpg", { headers: { "X-Arc-Token": token } });
     if (!response.ok) { show("Waiting for the first camera frame…"); return; }
     const url = URL.createObjectURL(await response.blob());
-    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; };
+    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; hud.classList.add("visible"); renderTypeCHud(); };
     img.src = url; img.style.display = "block"; msg.style.display = "none";
     $("pov-note").textContent = `${fmt(live.camera_jpeg_age_s, 1, " s")} ago`;
   } catch (error) { show(error.message); }

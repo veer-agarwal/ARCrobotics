@@ -33,6 +33,40 @@ class CameraDecoding(unittest.TestCase):
         self.assertEqual(decode.call_count, 2)
         self.assertEqual(bridge.on_image.call_count, 2)
 
+    def test_shooter_state_starts_ready_not_firing(self):
+        self.assertEqual(ds.State().snapshot()['shooting'],
+                         {'enabled': False, 'firing': False, 'shots': 0, 'impacts': []})
+
+    def test_confirmed_shot_turns_firing_on_then_watchdog_turns_it_off(self):
+        import ast
+        import threading
+        import types
+        from unittest.mock import Mock
+        path = os.path.join(paths.SIMULATION_DIR, 'arc_dashboard', 'dashboard_bridge.py')
+        with open(path) as handle:
+            tree = ast.parse(handle.read())
+        methods = [node for node in ast.walk(tree)
+                   if isinstance(node, ast.FunctionDef) and node.name in ('on_shot', 'on_sim_time')]
+        wall = Mock(return_value=10.0)
+        namespace = {'time': types.SimpleNamespace(monotonic=wall)}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), path, 'exec'), namespace)
+        ros_now = types.SimpleNamespace(nanoseconds=25_000_000_000)
+        bridge = types.SimpleNamespace(
+            lock=threading.Lock(), state=types.SimpleNamespace(
+                shooting={'enabled': True, 'firing': False, 'shots': 0, 'impacts': []}, sim_time=None),
+            last_shot_wall=0.0, _last_sim_ns=None, clock_wall=0.0,
+            get_clock=Mock(return_value=types.SimpleNamespace(now=Mock(return_value=ros_now))))
+
+        namespace['on_shot'](bridge, types.SimpleNamespace(data='sentry/small_shooter,1'))
+        self.assertEqual((bridge.state.shooting['shots'], bridge.state.shooting['firing']), (1, True))
+        wall.return_value = 10.79
+        namespace['on_sim_time'](bridge)
+        self.assertTrue(bridge.state.shooting['firing'])
+        wall.return_value = 10.8
+        namespace['on_sim_time'](bridge)
+        self.assertFalse(bridge.state.shooting['firing'])
+
+
 from arc_sim import paths
 
 sys.path.insert(0, os.path.join(paths.SIMULATION_DIR, 'arc_dashboard'))
@@ -79,6 +113,7 @@ class Truth(unittest.TestCase):
         self.assertEqual((s['x'], s['y']), (-2.05, 0.4))
         self.assertAlmostEqual(s['yaw'], 0.6, places=4)
         self.assertAlmostEqual(s['speed'], 0.5)
+        self.assertAlmostEqual(s['yaw_rate'], 0.0)
 
     def test_opponent_centre_heading_and_plate_facings(self):
         for yaw in (0.0, 1.0, -2.5):
