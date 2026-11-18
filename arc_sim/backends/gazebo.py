@@ -423,7 +423,7 @@ def view_shell(scenario, which, log_path):
                    '"$(ros2 pkg prefix sentry_sim)/share/sentry_sim/config/gui.config"')
     else:
         package, config = (('sentry_autoaim_sim', 'combined.rviz') if combined(scenario)
-                           else ('sentry_sim', 'sentry.rviz'))
+                           else ('sentry_sim', 'mapping.rviz' if scenario.get('mapping_only') else 'sentry.rviz'))
         # A copy: the workspace is a symlink install, so RViz saving its config
         # on close would otherwise write into the repository's source file.
         command = (f'cp "$(ros2 pkg prefix {package})/share/{package}/rviz/{config}" '

@@ -126,6 +126,7 @@ def _load_scenario(path, control_mode=None, saved_map=None):
 def _run_scenario(state):
     """Reload the exact scenario configuration recorded for a running world."""
     loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded['mapping_only'] = state.get('mapping_only', False)
     try:
         return scenario_mod.with_saved_map(loaded, state.get('saved_map')), backend
     except scenario_mod.ScenarioError as error:
@@ -479,6 +480,7 @@ def start(loaded, backend, args):
                pgid=os.getpgid(process.pid), argv=[str(a) for a in argv],
                gpu_file=gpu_file, display_granted=granted, view=view, foxglove=foxglove,
                autonomy_profile=loaded['autonomy_profile'], saved_map=saved_map,
+               mapping_only=loaded.get('mapping_only', False),
                chassis=backend.sentry(loaded).get('chassis', 'direct') if hasattr(backend, 'sentry') else None,
                faults=loaded.get('faults', {}),
                debug_gui=view == 'gui',
@@ -1552,7 +1554,60 @@ def _check_saved_map(args):
     return 0 if report['status'] == 'pass' else 1
 
 
+def _check_mapping(args):
+    """Start a mapping-only fixture sim, check/save it, and leave it for RViz."""
+    import argparse
+    import shlex
+
+    loaded, backend = _load_scenario(
+        os.path.join(paths.SCENARIOS_DIR, 'check_mapping.yaml'), 'configured')
+    loaded['mapping_only'] = True
+    args.autonomy_profile, args.no_bridge = 'practice', True
+    args.source_mode = 'local'
+    args.controls_checkout = paths.dep('controls_odin1_nav')
+    args.dev_max_linear_speed, args.verify_controls = None, False
+    args.view = 'headless' if args.headless else 'visual'
+    _interrupt_on_signals()
+    if not args.dry_run:
+        if not docker.ensure_access(say):
+            return 1
+        if _running(backend):
+            raise Abort('A simulator is already running. Stop it with ./arc down before this check.')
+    run_dir = process = None
+    try:
+        run_dir, process = start(loaded, backend, args)
+        inside = '/runs/' + os.path.basename(run_dir)
+        command = backend.exec_command(['docker'] if args.dry_run else docker.command(),
+            'python3 /arc/simulation/arc_checks/check_mapping.py --output-dir ' + shlex.quote(inside))
+        if _run(command, args.dry_run, timeout=260):
+            raise Abort('Mapping check failed; see ' + str(run_dir))
+        if args.dry_run:
+            free, occupied = savedmap.thresholds()
+            _run(backend.exec_command(['docker'], savedmap.save_shell(
+                inside + '/maps/' + savedmap.DEFAULT_NAME, free, occupied)), True)
+            say('then open RViz; leave mapping running for inspection; ./arc down stops it')
+            return 0
+        host = _save_map(savedmap.DEFAULT_NAME)
+        say('Mapping check PASS. OctoMap and Nav2 map: ' + host)
+        if not args.headless and os.environ.get('DISPLAY'):
+            if cmd_view(argparse.Namespace(which='rviz', dry_run=False)):
+                raise Abort('RViz did not open; the saved maps remain in ' + host)
+        elif not args.headless:
+            say('No DISPLAY: RViz cannot open here. Use --headless on SSH or run from a desktop.')
+        if args.headless:
+            _stop(backend, run_dir, process)
+        else:
+            say('Mapping-only test instance remains open. Stop it with ./arc down.')
+        return 0
+    except (Exception, KeyboardInterrupt):
+        if run_dir and not args.dry_run:
+            _stop(backend, run_dir, process)
+        raise
+
+
 def cmd_check(args):
+    if getattr(args, 'mapping', False):
+        return _check_mapping(args)
     if getattr(args, 'saved_map', False):
         return _check_saved_map(args)
     if getattr(args, 'autonomy', False):
@@ -1772,6 +1827,10 @@ def main(argv=None):
     p.set_defaults(func=cmd_launcher)
 
     p = sub.add_parser('check', help='offline checks; --live also checks a running world')
+    p.add_argument('--mapping', action='store_true',
+                   help='check 6 cm OctoMap projection in a dedicated mapping-only sim; open RViz and retain it')
+    p.add_argument('--headless', action='store_true',
+                   help='mapping check: no windows; stop the test instance after saving')
     p.add_argument('--autonomy', action='store_true',
                    help='build, run production autonomy around an obstacle, save logs, shut down')
     p.add_argument('--saved-map', action='store_true',
