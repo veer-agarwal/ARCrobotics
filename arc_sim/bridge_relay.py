@@ -24,6 +24,17 @@ import urllib.request
 SCRIPT = '/arc/arc_sim/bridge_relay.py'
 
 
+class Reply(tuple):
+    """(status, body bytes, content type), as before, plus what the bridge sent beside a camera
+    frame: `pov`, the X-Arc-Pov header (the detection boxes of that frame), or None."""
+    pov = None
+
+    def __new__(cls, status, body, kind, pov=None):
+        reply = super().__new__(cls, (status, body, kind))
+        reply.pov = pov
+        return reply
+
+
 def fetch(port, path, body=None, timeout=1.0):
     """(status, body bytes, content type) from the bridge on 127.0.0.1; raises OSError."""
     request = urllib.request.Request(
@@ -31,9 +42,10 @@ def fetch(port, path, body=None, timeout=1.0):
         headers={} if body is None else {'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, response.read(), response.headers.get('Content-Type', 'application/json')
+            return Reply(response.status, response.read(), response.headers.get('Content-Type', 'application/json'),
+                         response.headers.get('X-Arc-Pov'))
     except urllib.error.HTTPError as error:
-        return error.code, error.read(), 'application/json'
+        return Reply(error.code, error.read(), 'application/json')
 
 
 def refused(error):
@@ -46,9 +58,11 @@ def serve(port, source, sink):
     for line in source:
         try:
             request = json.loads(line)
-            status, data, kind = fetch(port, request['path'], request.get('body'),
-                                       float(request.get('timeout', 1.0)))
+            answer = fetch(port, request['path'], request.get('body'), float(request.get('timeout', 1.0)))
+            status, data, kind = answer
             reply = dict(status=status, type=kind, body=base64.b64encode(data).decode())
+            if answer.pov:
+                reply['pov'] = answer.pov
         except (OSError, ValueError, KeyError, TypeError) as error:
             reply = dict(error=str(error) or type(error).__name__)
         sink.write(json.dumps(reply) + '\n')
@@ -88,7 +102,7 @@ class Relay:
             raise OSError('the bridge relay gave no usable answer')
         if 'error' in reply:
             raise OSError(reply['error'])
-        return reply['status'], base64.b64decode(reply['body']), reply['type']
+        return Reply(reply['status'], base64.b64decode(reply['body']), reply['type'], reply.get('pov'))
 
     def _close(self):
         if self.process is not None:

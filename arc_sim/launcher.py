@@ -600,12 +600,16 @@ class Launcher:
         return data
 
     def live_camera(self):
+        return self.live_camera_frame()[0]
+
+    def live_camera_frame(self):
+        """(JPEG bytes, the detection boxes of that frame as the bridge sent them, or None)."""
         result, reason = self._bridge('/camera.jpg', timeout=2.0)
         if result is None:
             raise ActionError(reason)
         if result[0] != 200:
             raise ActionError('no camera frame yet')
-        return result[1]
+        return result[1], getattr(result, 'pov', None)
 
     def _match_run(self, need_active=True):
         run = cli.status_data(deps=False, probe=False)['run']
@@ -1092,12 +1096,14 @@ def make_handler(launcher, port_ref):
             host = self.headers.get('Host', '')
             return host in (f'127.0.0.1:{port_ref[0]}', f'localhost:{port_ref[0]}')
 
-        def _send(self, code, body, content_type='application/json', policy=None):
+        def _send(self, code, body, content_type='application/json', policy=None, pov=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header('Content-Type', content_type)
             if policy:
                 self.send_header('Content-Security-Policy', policy)
+            if pov:
+                self.send_header('X-Arc-Pov', pov)       # the frame's detection boxes, with the frame
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
@@ -1156,7 +1162,8 @@ def make_handler(launcher, port_ref):
                 return self._send(200, launcher.live_state())
             if path == '/api/live/camera.jpg':
                 try:
-                    return self._send(200, launcher.live_camera(), 'image/jpeg')
+                    jpeg, pov = launcher.live_camera_frame()
+                    return self._send(200, jpeg, 'image/jpeg', pov=pov)
                 except ActionError as error:
                     return self._send(404, {'error': str(error)})
             if path == '/api/match':
