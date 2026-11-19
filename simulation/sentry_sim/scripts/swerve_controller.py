@@ -70,6 +70,9 @@ class SwerveController(Node):
         for k, v in defaults.items():
             self.declare_parameter(k, v)
         self.declare_parameter('drive', 'swerve')
+        self.declare_parameter('chassis_spin_rate', 0.0)
+        self.has_independent_gimbal = False
+        self.add_on_set_parameters_callback(self.validate_spin)
         g = lambda n: float(self.get_parameter(n).value)
 
         self.drive = str(self.get_parameter('drive').value).strip().lower()
@@ -147,6 +150,7 @@ class SwerveController(Node):
 
     def on_joints(self, msg):
         vel = msg.velocity if len(msg.velocity) == len(msg.name) else None
+        self.has_independent_gimbal |= 'yaw_joint' in msg.name
         got = False
         for i, n in enumerate(msg.name):
             if n.endswith('_steer_joint'):
@@ -162,6 +166,19 @@ class SwerveController(Node):
             self.have_joints = True
 
     # ------------------------------------------------------------------ control step
+    def validate_spin(self, parameters):
+        from rcl_interfaces.msg import SetParametersResult
+        for parameter in parameters:
+            if parameter.name != 'chassis_spin_rate':
+                continue
+            value = parameter.value
+            if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                    not math.isfinite(value) or abs(value) > 2.0):
+                return SetParametersResult(successful=False, reason='Spin rate must be within +/-2 rad/s')
+            if value and not self.has_independent_gimbal:
+                return SetParametersResult(successful=False, reason='This robot has no independent gimbal yaw joint')
+        return SetParametersResult(successful=True)
+
     def _ramp(self, cur, tgt, lim):
         step = lim * self.dt
         return cur + clamp(tgt - cur, -step, step)
@@ -176,10 +193,14 @@ class SwerveController(Node):
         # timeout
         if self.last_cmd_time is None or now - self.last_cmd_time > self.timeout:
             self.target = (0.0, 0.0, 0.0)
+        # Explicit simulation spin mode owns drivetrain yaw only. The Type C
+        # emulator counter-rotates the separate yaw joint to hold world aim.
+        spin = float(self.get_parameter('chassis_spin_rate').value)
+        yaw_target = spin if spin and self.has_independent_gimbal else self.target[2]
         # acceleration ramp
         self.cur[0] = self._ramp(self.cur[0], self.target[0], self.max_a)
         self.cur[1] = self._ramp(self.cur[1], self.target[1], self.max_a)
-        self.cur[2] = self._ramp(self.cur[2], self.target[2], self.max_aw)
+        self.cur[2] = self._ramp(self.cur[2], clamp(yaw_target, -self.max_w, self.max_w), self.max_aw)
         vx, vy, wz = self.cur
 
         state = Float64MultiArray()

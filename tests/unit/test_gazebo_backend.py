@@ -312,6 +312,20 @@ class Views(unittest.TestCase):
         self.assertIn('sentry_sim/rviz/sentry.rviz',
                       gazebo.view_shell(scenario.load(SOLO), 'rviz', '/dev/null'))
 
+    def test_navigation_layout_opens_without_workspace_install(self):
+        loaded = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'), 'nav')
+        script = gazebo.view_shell(loaded, 'rviz', '/dev/null')
+        source = '/arc/simulation/sentry_sim/rviz/navigation.rviz'
+        self.assertIn(source, script)
+        # Simulate a workspace built before this layout was introduced.
+        with tempfile.TemporaryDirectory() as directory:
+            layout = os.path.join(directory, 'navigation.rviz')
+            with open(layout, 'w') as handle:
+                handle.write('Fixed Frame: map\n')
+            result, calls = self._run(script.replace(source, layout))
+        self.assertEqual(result.stdout.strip(), 'opened', result.stdout + result.stderr)
+        self.assertIn('-d /tmp/arc_view_navigation.rviz', calls)
+
     def test_already_open_is_not_opened_twice(self):
         result, calls = self._run(gazebo.view_shell(scenario.load(VS), 'gazebo', '/dev/null'),
                                   fake_procs='gz sim -g --gui-config x\n')

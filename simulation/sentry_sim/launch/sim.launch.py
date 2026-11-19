@@ -792,7 +792,12 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- visualisation / tooling ------------------------------------------------------------
     if rviz:
-        rviz_path = os.path.join(pkg, 'rviz', 'sentry.rviz')
+        rviz_config = ('mapping.rviz' if _as_bool(lc['profile_mapping_only']) else
+                       'navigation.rviz') if autonomy else 'sentry.rviz'
+        rviz_path = os.path.join(pkg, 'rviz', rviz_config)
+        source_layout = os.path.join('/arc/simulation/sentry_sim/rviz', rviz_config)
+        if os.path.isfile(source_layout):
+            rviz_path = source_layout
         if autonomy:
             with open(rviz_path) as f:
                 rviz_text = f.read().replace('Fixed Frame: odom', 'Fixed Frame: map')

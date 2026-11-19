@@ -106,6 +106,7 @@ class Bridge(Node):
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
         from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
         self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
+        self.chassis_params = self.create_client(SetParameters, '/swerve_controller/set_parameters')
         self.behavior_get = self.create_client(GetParameters, '/sentry_behavior/get_parameters')
         # Atomic: the loader must see rules_xml and rules_base_revision in one call.
         self.behavior_set = self.create_client(SetParametersAtomically,
@@ -229,6 +230,29 @@ class Bridge(Node):
             else:
                 raise ValueError('Supported test inputs: Running, idle, ended, HP, heat and simulated ammo')
         return {'ok': True, 'message': 'Test input submitted; displayed state comes from the referee publisher'}
+
+    def chassis_action(self, body):
+        """Change simulated drivetrain yaw without commanding the independent gimbal."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        mode = body.get('motion')
+        rates = {'follow': 0.0, 'left': 1.0, 'right': -1.0}
+        if mode not in rates:
+            raise ValueError('Chassis motion must be follow, left or right')
+        if not self.chassis_params.wait_for_service(timeout_sec=.25):
+            raise ValueError('The simulated drivetrain is not running')
+        request = SetParameters.Request(parameters=[Parameter(
+            name='chassis_spin_rate', value=ParameterValue(
+                type=ParameterType.PARAMETER_DOUBLE, double_value=rates[mode]))])
+        future = self.chassis_params.call_async(request)
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(2.0):
+            raise ValueError('The simulated drivetrain did not answer')
+        response = future.result()
+        if not response or not response.results or not response.results[0].successful:
+            raise ValueError(response.results[0].reason if response and response.results else 'No response')
+        return {'ok': True, 'motion': mode, 'message': f'Chassis: {mode}'}
 
     def opponent_action(self, body):
         """Select the existing target driver's motion; it remains the sole motion owner."""
@@ -676,7 +700,7 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/rules'):
+            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/chassis', '/rules'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -687,6 +711,7 @@ def serve(bridge, port):
                     raise ValueError('Expected a JSON object')
                 result = (bridge.referee_action(body) if self.path == '/referee'
                           else bridge.opponent_action(body) if self.path == '/opponent'
+                          else bridge.chassis_action(body) if self.path == '/chassis'
                           else bridge.rules_apply(body) if self.path == '/rules'
                           else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')

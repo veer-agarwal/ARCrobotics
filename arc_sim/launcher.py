@@ -234,7 +234,7 @@ def list_scenarios():
             default_mode = ('configured' if loaded['category'] == 'test' else
                             'nav' if robot['stack']['nav'] else
                             'aim' if robot['stack']['autoaim'] else 'manual')
-            item.update(name=loaded['name'], title=loaded['title'],
+            item.update(name=loaded['name'], title=loaded['title'], world=loaded['world'],
                         target_visibility=loaded['run']['target_visibility'],
                         description=loaded.get('description', ''),
                         category=loaded['category'], runnable=not problems, problems=problems,
@@ -579,10 +579,10 @@ class Launcher:
         if kind in ('gamepad', 'browser_keyboard'):
             self.want_controller.clear()
             self.stop_controller()
-        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent'):
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent', 'chassis'):
             raise ActionError('Unknown operator action')
         result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire'
-            else '/opponent' if kind == 'opponent' else '/control',
+            else '/opponent' if kind == 'opponent' else '/chassis' if kind == 'chassis' else '/control',
             body=dict(body, release=True) if kind == 'release' else body)
         if result is None:
             raise ActionError(reason)

@@ -305,7 +305,7 @@ def test_odin_static_snapshot_survives_late_subscribers():
     assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
 
 
-def test_simulation_inflation_covers_deployment_footprint():
+def test_simulation_costmap_buffers_match_controls_profile():
     import importlib.util
     from sentry_sim.autonomy import simulation_nav_overlay
 
@@ -318,7 +318,15 @@ def test_simulation_inflation_covers_deployment_footprint():
     original = profile.nav2_overlay()
     overlay = simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
-        radius = overlay[name][name]['ros__parameters']['inflation_layer']['inflation_radius']
-        assert radius > .53
-        assert original[name][name]['ros__parameters']['inflation_layer']['inflation_radius'] == .22
-    assert profile.nav2_overlay() == original
+        params = overlay[name][name]['ros__parameters']
+        assert params['inflation_layer']['inflation_radius'] == profile.data['nav2']['inflation_radius_m']
+        assert params['inflation_layer']['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
+        assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
+    assert overlay == original
+    # A different Controls tuning must flow through without a simulator clamp.
+    profile.data['nav2']['inflation_radius_m'] = .65
+    profile.data['nav2']['cost_scaling_factor'] = 5.0
+    changed = simulation_nav_overlay(profile)
+    for name in ('local_costmap', 'global_costmap'):
+        layer = changed[name][name]['ros__parameters']['inflation_layer']
+        assert layer == {'inflation_radius': .65, 'cost_scaling_factor': 5.0}

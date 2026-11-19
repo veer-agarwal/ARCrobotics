@@ -5,8 +5,6 @@ map loading are omitted. Their output is explicitly emulated, while the real
 cloud processors, OctoMap and Nav2 actions run in this same launch/world.
 """
 import importlib.util
-import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -35,16 +33,8 @@ def simulation_time(value):
 
 
 def simulation_nav_overlay(profile):
-    overlay = profile.nav2_overlay()
-    for name in ('local_costmap', 'global_costmap'):
-        params = overlay[name][name]['ros__parameters']
-        # Bound the padded footprint, then leave a 10 cm cost gradient beyond
-        # it. The deployment's 22 cm inflation is inside its 42 cm footprint.
-        radius = max(math.hypot(x, y) for x, y in json.loads(params['footprint']))
-        radius += math.sqrt(2) * params['footprint_padding'] + 0.10
-        layer = params['inflation_layer']
-        layer['inflation_radius'] = max(layer['inflation_radius'], radius)
-    return overlay
+    """Use the selected Controls profile's costmap geometry and inflation unchanged."""
+    return profile.nav2_overlay()
 
 
 def referee_actions(root=None):
