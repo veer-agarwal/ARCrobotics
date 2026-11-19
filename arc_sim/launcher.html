@@ -94,6 +94,12 @@
          display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .pov img { width: 100%; height: 100%; object-fit: contain; display: none; }
   .pov .msg { color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
+  /* Detection boxes: a canvas over the image and under the Type C HUD; nothing is drawn into the image. */
+  .pov canvas.pov-boxes { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;
+                          background: none; border-radius: 0; }
+  .pov-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .pov-tools label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .pov-tools small { color: var(--muted); }
   .typec-hud { position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none;
                color: #fff; container-type: inline-size; text-shadow: 0 1px 3px #000, 0 0 2px #000;
                font: 800 clamp(6px, 1.45cqw, 12px)/1.35 Arial, sans-serif; }
@@ -366,6 +372,13 @@
   .inset-bar #pov-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   body.layout-v2 .inset-bar button { margin-left: auto; flex: none; padding: 0 10px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
                                      background: transparent; font-size: 13px; }
+  /* One row in the small inset: the second switch gives way, and the note waits for the large view. */
+  body.layout-v2 #pov-tools { margin: 0; padding: 0 10px; gap: 0 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line);
+                              flex-wrap: nowrap; overflow: hidden; }
+  body.layout-v2 #pov-tools label { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  body.layout-v2 #pov-tools label:first-child { flex: none; }
+  body.layout-v2 #pov-boxes-note { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.layout-v2:not(.swapped) #pov-boxes-note { display: none; }
   body.layout-v2 .pov { border-radius: 0; background: #000; }
   body.layout-v2 .pov .msg { font-size: 12px; padding: 10px; color: var(--muted); }
   body.swapped #p-pov { inset: 0; width: auto; border: 0; border-radius: 0; z-index: 1; display: flex; flex-direction: column; }
@@ -581,7 +594,13 @@
             </div>
             <img class="typec-logo" src="/assets/typec-ultraviolet.png" alt="">
           </div>
+          <canvas class="pov-boxes" id="pov-boxes" aria-hidden="true"></canvas>
           <div class="msg" id="pov-msg">Start a simulation.</div>
+        </div>
+        <div class="pov-tools" id="pov-tools">
+          <label><input type="checkbox" id="pov-boxes-on" checked> Show detection boxes</label>
+          <label class="dev" title="Dashed: where the simulator says the plates are, to compare with the detector"><input type="checkbox" id="pov-truth-on"> True plate outline</label>
+          <small id="pov-boxes-note" role="status"></small>
         </div>
       </section>
       <section class="card">
@@ -905,6 +924,7 @@
         <div id="stale-tag" hidden></div>
         <div id="p-pov">
           <div class="inset-bar"><b>Robot camera</b><span data-take="pov-note"></span><button id="swap">Swap with map</button></div>
+          <span data-take="pov-tools"></span>
           <span data-take="pov-box"></span>
         </div>
       </div>
@@ -1561,6 +1581,7 @@ function setMode(mode) {
   if (scenarios.length) renderScenarioOptions();
   renderRules();
   refreshLayout();
+  drawPovBoxes();
 }
 
 function showError(title, text) {
@@ -2101,10 +2122,73 @@ function renderTypeCHud() {
   typecValue("typec-heat", typeof heat === "number" ? String(heat) : "—", "white");
 }
 
+// ---- detection boxes over the POV ----------------------------------------------------------
+// What /detector/armors carried for the frame on screen (the message the tracker consumes), in the
+// image's own pixels. A frame with no detection close to it in time comes with no boxes.
+let povOverlay = null, povOffsets = [];
+
+function drawPovBoxes() {
+  const canvas = $("pov-boxes"), frame = $("pov-box"), note = $("pov-boxes-note");
+  const dpr = devicePixelRatio || 1, W = frame.clientWidth, H = frame.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const o = povOverlay, boxesOn = $("pov-boxes-on").checked, truthOn = !document.body.classList.contains("mode-operator") && $("pov-truth-on").checked;
+  povOffsets = [];
+  if (!o || !o.w || $("pov").style.display !== "block" || (!boxesOn && !truthOn)) { note.textContent = ""; return; }
+  // The image is fitted inside its frame (object-fit: contain); the boxes use the same fit.
+  const k = Math.min(W / o.w, H / o.h), left = (W - o.w * k) / 2, top = (H - o.h * k) / 2;
+  const place = (b) => [left + b[0] * k, top + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k];
+  const label = (text, x, y, color) => {
+    ctx.font = "600 11px system-ui, sans-serif";
+    const width = ctx.measureText(text).width + 8, above = y - 16 >= top ? y - 16 : y + 2;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.72)"; ctx.fillRect(x, above, width, 14);
+    ctx.fillStyle = color; ctx.fillText(text, x + 4, above + 11);
+  };
+  if (truthOn) {
+    // The simulator's own plates: dashed, magenta, labelled, never mistaken for a detection.
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#ff7ad9";
+    for (const t of o.truth || []) { const [x, y, w, h] = place(t.box); ctx.strokeRect(x, y, w, h); label(`truth ${t.plate}`, x, y + h + 18, "#ff7ad9"); }
+    ctx.setLineDash([]);
+  }
+  for (const d of boxesOn ? o.boxes : []) {
+    const [x, y, w, h] = place(d.box), color = d.aimed ? "#f4d348" : "#4cd06a";
+    ctx.strokeStyle = color; ctx.lineWidth = d.aimed ? 3 : 1.5;
+    ctx.strokeRect(x, y, w, h);
+    if (d.aimed) {                                    // a second, outer line: aimed is never colour alone
+      ctx.lineWidth = 1; ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
+    }
+    ctx.fillStyle = color;
+    for (const p of d.points || []) ctx.fillRect(left + p[0] * k - 1.5, top + p[1] * k - 1.5, 3, 3);
+    const parts = [d.aimed ? "AIMED" : "", d.number === null || d.number < 0 ? "" : `#${d.number}`,
+                   typeof d.confidence === "number" ? d.confidence.toFixed(2) : ""];
+    label(parts.filter(Boolean).join(" "), x - (d.aimed ? 4 : 0), y - (d.aimed ? 4 : 0), color);
+    // How far this detection sits from the nearest true plate, in image pixels.
+    const centre = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2];
+    const gaps = (o.truth || []).map((t) => Math.hypot((t.box[0] + t.box[2]) / 2 - centre[0], (t.box[1] + t.box[3]) / 2 - centre[1]));
+    if (gaps.length) povOffsets.push(Math.min(...gaps));
+  }
+  const lag = typeof o.lag_ms === "number" ? `nearest detection ${Math.abs(o.lag_ms).toFixed(0)} ms ${o.lag_ms >= 0 ? "before" : "after"} the frame` +
+    (o.between ? ", placed between it and the next" : "") : "";
+  note.textContent = !boxesOn ? "" : o.note ? o.note : [`${o.boxes.length} plate${o.boxes.length === 1 ? "" : "s"}`, lag,
+    truthOn && povOffsets.length ? `${Math.max(...povOffsets).toFixed(1)} px from truth` : ""].filter(Boolean).join(" · ");
+}
+
+$("pov-boxes-on").checked = storageGet("arcPovBoxes") !== "off";
+$("pov-truth-on").checked = storageGet("arcPovTruth") === "on";
+$("pov-boxes-on").addEventListener("change", () => { storageSet("arcPovBoxes", $("pov-boxes-on").checked ? "on" : "off"); drawPovBoxes(); });
+$("pov-truth-on").addEventListener("change", () => { storageSet("arcPovTruth", $("pov-truth-on").checked ? "on" : ""); drawPovBoxes(); });
+// The inset, the swapped view and a resized window all change the frame: redraw to stay aligned.
+new ResizeObserver(drawPovBoxes).observe($("pov-box"));
+
 async function pollCamera() {
   if (document.hidden) return;
   const img = $("pov"), msg = $("pov-msg"), hud = $("typec-hud");
-  const show = (text) => { img.style.display = "none"; hud.classList.remove("visible"); msg.style.display = "block"; msg.textContent = text; };
+  const show = (text) => { img.style.display = "none"; hud.classList.remove("visible"); msg.style.display = "block"; msg.textContent = text;
+                           povOverlay = null; drawPovBoxes(); };
   if (!status || !status.active) { show("Start a simulation."); $("pov-note").textContent = ""; return; }
   if (!status.camera) {
     $("pov-note").textContent = "off";
@@ -2117,8 +2201,12 @@ async function pollCamera() {
   try {
     const response = await fetch("/api/live/camera.jpg", { headers: { "X-Arc-Token": token } });
     if (!response.ok) { show("Waiting for the first camera frame…"); return; }
+    // The bridge sends this frame's detection boxes beside the frame, so the two never drift apart.
+    let overlay = null;
+    try { overlay = JSON.parse(response.headers.get("X-Arc-Pov") || "null"); } catch { /* an older bridge: no boxes */ }
     const url = URL.createObjectURL(await response.blob());
-    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; hud.classList.add("visible"); renderTypeCHud(); };
+    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; hud.classList.add("visible"); renderTypeCHud();
+                         povOverlay = overlay; drawPovBoxes(); };
     img.src = url; img.style.display = "block"; msg.style.display = "none";
     $("pov-note").textContent = `${fmt(live.camera_jpeg_age_s, 1, " s")} ago`;
   } catch (error) { show(error.message); }
