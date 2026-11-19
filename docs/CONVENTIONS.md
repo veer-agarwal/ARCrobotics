@@ -171,7 +171,7 @@ measured.
 | Image | 640 x 480 at 30 Hz | 640 x 480 |
 | Field of view | 1.2 rad, 68.8 deg horizontal | 79.2 deg horizontal |
 | Intrinsics | `fx = fy = 467.7`, `cx = 320`, `cy = 240` | `fx = fy = 386.8`, `cx = 320`, `cy = 240` |
-| Clip | 0.05 m to 30 m | |
+| Clip | 0.45 m to 30 m | Near clip past the gimbal's CAD shell, which the camera link sits inside |
 
 The operator camera's intrinsics follow from its field of view:
 `fx = width / (2 tan(hfov / 2)) = 320 / tan(0.6) = 467.7`.
