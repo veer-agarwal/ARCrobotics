@@ -222,7 +222,9 @@ def test_odin_output_callback_handles_tuple_quaternions():
                   twist=NS(twist=NS(linear=vector(), angular=vector())))
 
     def transform():
-        return NS(header=None, child_frame_id='',
+        # Like the real TransformStamped, it comes with a header: _transform_from_matrix()
+        # stamps and names a fresh one for each TF edge it publishes.
+        return NS(header=NS(stamp=None, frame_id=''), child_frame_id='',
                   transform=NS(translation=vector(), rotation=quaternion()))
 
     def multiply(a, b):
