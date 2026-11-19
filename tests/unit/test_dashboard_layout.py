@@ -38,7 +38,8 @@ open-folder timeline timeline-note run-detail run-log debug log'''.split()
 # Ids the classic markup gained so the new layout can take those elements; none replaces an old one.
 ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note',
                     'typec-hud', 'typec-ctrl', 'typec-vision', 'typec-chassis',
-                    'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status'}
+                    'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status',
+                    'pov-boxes', 'pov-tools', 'pov-boxes-on', 'pov-truth-on', 'pov-boxes-note'}
 # Old elements the new layout does not move, and what stands in for them there.
 STAND_INS = {
     'simulation-title': 'v2-title',          # the heading of the classic Scenario card
