@@ -156,7 +156,8 @@
             "nav": {"type": "boolean"},
             "autoaim": {"type": "boolean"},
             "detector": {"enum": ["ground_truth", "real"]},
-            "localization": {"description": "truth: /robot/odometry is simulator truth (validation). production: reserved for the actual estimator. odin_emulated: ideal simulated Odin device pose output consumed by production Jetson nodes; onboard estimator absent.", "enum": ["truth", "production", "odin_emulated"]}
+            "localization": {"description": "truth: /robot/odometry is simulator truth (validation). production: reserved for the actual estimator. odin_emulated: simulated Odin device output consumed by production Jetson nodes; onboard estimator absent.", "enum": ["truth", "production", "odin_emulated"]},
+            "map": {"type": "string", "minLength": 1}
           }
         }
       }

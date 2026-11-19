@@ -75,7 +75,7 @@ opponent, Nav2, shooter, auto-aim), so the page holds no scenario names.
 | Advanced: Controls code, Windows | Setup | any | | Developer |
 | Health, ammo, heat and timer | Live | any | a referee | both |
 | Tactical map | Live | any | | both |
-| Robot camera (map inset) | Live | any | a camera | both |
+| Robot camera (map inset), with its detection-box switches | Live | any | a camera | both; the true outline is Developer |
 | Drive | Live | I drive, engineering tests | no Nav2 | both |
 | Fire | Live | any | a shooter | both |
 | Go to a point | Live | all but strategy | Nav2 | both |
@@ -157,6 +157,82 @@ never rearranges it.
 - **Behavior rules:** in a Match Autonomy run, the boxes the robot is running, with
   the box that is firing outlined and tagged "Running now". Operator view is
   read-only; see below for editing.
+
+## Detection boxes on the robot camera
+
+The robot camera shows a box around every opponent armor plate the detector reports in
+that frame, so you can see what the tracker is being fed. **Show detection boxes** (on by
+default, remembered) is under the camera's title; in Developer view **True plate outline**
+adds a dashed outline where the simulator says the plates are.
+
+![Battle Practice: the detector's box on the opponent's front plate, in the camera inset](images/pov-boxes-still.png)
+
+- **Where the boxes come from.** `/detector/armors` (`cv_auto_aim_interfaces/msg/Armors`), the
+  message `armor_tracker_node` consumes. Each armor carries a pixel box, four keypoints, a
+  confidence and a number; the page draws the box and the keypoints and labels it with the
+  number and confidence. In this simulation the detector is the ideal one
+  (`gt_armor_detector.py`): its detections are computed from the simulator's plate poses
+  behind a visibility gate, with a fixed confidence of 0.95 and the number 3 for every
+  plate, so every label reads the same. Its box is around the two light bars
+  (0.135 x 0.055 m), not the whole plate (0.140 x 0.125 m).
+- **Two cameras.** The detector's image is not the one you see. It uses
+  `sentry_autoaim_sim/config/camera.yaml` (640 x 480, fx 386.8, a 79.2° view); the robot
+  camera is rendered at 640 x 480 with fx 467.74 (a 68.75° view, `/camera/camera_info`).
+  Both sit at the same point on `pitch_link` and look the same way, so a detector pixel is
+  moved out from the image centre by 467.74 / 386.8 and nothing else. The JPEG is not
+  resized. A detection outside the narrower rendered view has no box; one on its edge is
+  clipped.
+- **Matched to the frame.** The bridge keeps each frame's own simulation stamp and sends
+  that frame's boxes in a header beside the JPEG (`X-Arc-Pov`), so a box is never drawn on
+  another frame. A frame gets boxes only when a detection is within two camera frames
+  (67 ms) of it; otherwise nothing is drawn. The ideal detector samples the plates half a
+  frame out of step with the camera, so a frame that falls between two detections gets
+  each box placed between its two positions by time; nothing is extrapolated past a
+  detection. The line beside the switches says how far the nearest real detection is. A
+  frame is held back for up to a quarter of a second until its own detection and camera
+  pose have arrived.
+- **The plate the tracker is aiming at** is the detection `/tracker/target` repeats: yellow,
+  a double line, labelled AIMED. The others are green with a single line.
+- **True plate outline** (Developer, off by default): the same light-bar keypoints from the
+  simulator's plate poses at the frame's time, through the rendered camera, dashed magenta
+  and labelled `truth N`. Only plates facing the camera. With it on, the line beside the
+  switches gives the largest distance between a detection and the nearest true plate.
+- **When data is old** the camera and its boxes dim together (below). When the target is
+  hidden the detector publishes nothing and no box is drawn.
+
+![Developer view, camera swapped with the map, true outline on: detection and truth coincide](images/pov-boxes-truth.png)
+
+![The target is hidden behind cover: no detection box, only the dashed truth outline](images/pov-boxes-hidden-target.png)
+
+Measured live on this PC (WSL2), each box against the plate's lit bars in the same JPEG:
+
+| Opponent | Box centre to the lit bars, px (median; p95; max) | Box to truth, px (median; p95) | Nearest detection to the frame |
+|---|---|---|---|
+| Still | 0.1; 0.1; 0.1 | 0.1; 0.1 | 11 ms median, 12 ms max (a third of a frame) |
+| Spinning | 0.6; 3.7; 6.5 | 0.2; 0.4 | 11 ms median, 12 ms max |
+| Strafing | 0.9; 6.5; 7.8 | 0.3; 0.6 | 8 ms median, 25 ms max |
+
+The plate is about 36 px wide at 1.8 m. In every layout (inset and swapped at 1366 x 768
+and 1920 x 1080, and the classic layout) the drawn box is within 0.4 px of where the image
+shows that part of the frame.
+
+**In RViz.** The same detections are published as `visualization_msgs/MarkerArray` on
+`/arc/detections/markers`: the plate body's outline at the pose the detector solved, and a
+label, in `pitch_link` (the camera's mount; the detector's own `camera_optical_frame` is
+not in TF) with the detection's stamp. Plates that are no longer detected are deleted.
+The bridge builds and publishes them only while something subscribes. **Open RViz** shows
+them without setup (`sentry_autoaim_sim/rviz/combined.rviz`, "Detected plates").
+
+![RViz opened from the dashboard: the detected plate outlines at the opponent](images/pov-boxes-rviz.png)
+
+**The camera's near clip is 0.45 m.** The camera link sits inside the CAD shell of the
+gimbal, and with the earlier 0.05 m the image was the inside of the Sentry's own turret,
+with nothing of the arena in it. Anything nearer than 0.45 m to the camera is not drawn.
+
+**Cost**, bridge CPU on Battle Practice with the camera on (100 % = one core), the old and
+the new bridge alternated on the same running scene: 73.8–74.2 % before, 75.1–76.3 % after;
+launcher 16.5–16.8 % before, 16.7–17.0 % after. With a marker subscriber the bridge costs
+about half a point more.
 
 ## Old data is never shown as live
 
@@ -291,6 +367,7 @@ under **Not used in this run** with a **Show** button.
 | Banners | Error box (`error`) | Message strip: over the top of the map in Live, top of the page otherwise | when there is an error |
 | Banners | Fault banner (`fault-banner`) | Message strip | while a fault scenario runs |
 | Tactical map | Map and its note (`map`, `map-note`), Map key | Centre of Live; the note and key at the map's bottom left | Live |
+| Robot POV (added since) | Show detection boxes, True plate outline, their status line, the box canvas (`pov-boxes-on`, `pov-truth-on`, `pov-boxes-note`, `pov-boxes`, in `pov-tools`) | Under the Robot camera's title in the inset; under the image in the classic layout | Live, when the run has a camera (True plate outline: Developer) |
 | Robot POV | Camera image, message, age (`pov`, `pov-msg`, `pov-note`) | Robot camera inset on the map, with **Swap with map** | Live, when the run has a camera |
 | Practice controls | Browser WASD, Terminal keyboard, Gamepad, input status (`use-browser-keyboard`, `use-keyboard`, `use-gamepad`, `practice-input`) | Rail: **Drive** ("Drive with this keyboard", "Drive from the ./arc terminal", "Use gamepad") | Live, I drive or an engineering test, when Nav2 does not drive |
 | Practice controls | Fire (F), impacts (`practice-fire`, `practice-impact`) | Rail: **Fire** ("Fire once (F)"); the F key as before | Live, when the run has a shooter |
@@ -321,7 +398,7 @@ under **Not used in this run** with a **Show** button.
 | Behavior rules | Panel, source, status, boxes, Otherwise, problems, warnings, notes (`rules-card`, `rules-source`, `rules-status`, `rules-boxes`, `rules-otherwise`, `rules-general`, `rules-warnings`, `rules-notes`) | Rail: **Behavior rules** | Live, The robot's strategy |
 | Behavior rules | Add box, Apply, Discard, unapplied mark, conflict and Reload, notice (`rules-add`, `rules-apply`, `rules-discard`, `rules-dirty`, `rules-conflict`, `rules-conflict-text`, `rules-reload`, `rules-notice`) | Rail: **Behavior rules**, the row under the boxes ("Add rule", "Apply to robot", "Discard") | Live, The robot's strategy, Developer |
 | Behavior rules | History and Revert (`rules-history-box`, `rules-history`) | Rail: **Behavior rules**, **History** | Live, The robot's strategy, Developer |
-| Behavior rules | Export XML, Import XML, file picker, Save as default (`rules-export`, `rules-import`, `rules-file`, `rules-save-default`) | Rail: **Behavior rules**, **More** | Live, The robot's strategy, Developer |
+| Behavior rules | Export XML, Import XML, file picker, Save as default (`rules-export`, `rules-import`, `rules-file`, `rules-save-default`) | Rail: **Behavior rules**, XML drop box at top; Export and Save as default in **More** | Live, The robot's strategy, Developer |
 | Saved runs | Run list, Replay Last Run, Play, Open Run Folder, timeline, its note, detail, log (`runs`, `replay`, `play`, `open-folder`, `timeline`, `timeline-note`, `run-detail`, `run-log`) | More: **Runs**; on the page in Review | Developer |
 | Debug | Debug table (`debug`) | More: **Logs**, under Debug | Developer |
 | Log | Log (`log`) | More: **Logs**; on the page in Review | Developer |
@@ -362,3 +439,8 @@ measure against.
 There is no browser 3D engine, streamed point-cloud viewer or browser physics
 replay. Use the existing Gazebo/RViz windows. Those future designs are intentionally
 not presented as installed components.
+
+The Behavior rules panel has a small XML drop box at the top in Developer mode.
+Drop one `.xml` file (up to 64 KB), or select **Choose XML**, to replace the draft
+rule boxes using the existing XML validator. Select **Apply to robot** to activate
+the imported rules. Invalid files leave the current draft and live rules intact.

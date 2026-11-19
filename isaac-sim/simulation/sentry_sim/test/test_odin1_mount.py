@@ -222,7 +222,9 @@ def test_odin_output_callback_handles_tuple_quaternions():
                   twist=NS(twist=NS(linear=vector(), angular=vector())))
 
     def transform():
-        return NS(header=None, child_frame_id='',
+        # Like the real TransformStamped, it comes with a header: _transform_from_matrix()
+        # stamps and names a fresh one for each TF edge it publishes.
+        return NS(header=NS(stamp=None, frame_id=''), child_frame_id='',
                   transform=NS(translation=vector(), rotation=quaternion()))
 
     def multiply(a, b):
@@ -236,19 +238,32 @@ def test_odin_output_callback_handles_tuple_quaternions():
         c, s = math.cos(yaw), math.sin(yaw)
         return np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
 
+    def from_matrix(value):
+        yaw = math.atan2(value[1, 0], value[0, 0])
+        return np.array([0., 0., math.sin(yaw / 2), math.cos(yaw / 2)])
+
     source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
     tree = ast.parse(source.read_text())
+    helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+               and n.name in ('_pose_matrix', '_transform_from_matrix')]
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
     namespace = dict(Node=object, np=np, copy=copy, Time=lambda: None,
                      Odometry=odometry, TransformStamped=transform,
-                     quaternion_matrix=matrix, quaternion_multiply=multiply)
-    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+                     quaternion_matrix=matrix, quaternion_from_matrix=from_matrix,
+                     quaternion_multiply=multiply)
+    exec(compile(ast.Module(body=helpers + [cls], type_ignores=[]), str(source), 'exec'), namespace)
     node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
     node.model = NS(lookup_transform=lambda *args: transform())
     emitted = []
     node.tf = NS(sendTransform=lambda msg: None)
     node.pubs = [NS(publish=lambda msg: emitted.append(msg))]
     node.previous = None
+    node.saved_map = ''
+    node.odom_anchor = None
+    node.first_stamp = None
+    node.localized = True
+    node.localization_error = ''
+    node.map_from_world = np.eye(4)
     for stamp, x, yaw, sign in ((0, 0., 0., 1), (100000000, .1, .1, 1),
                                 (200000000, .1, .1, -1)):
         msg = odometry()

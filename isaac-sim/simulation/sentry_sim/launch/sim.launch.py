@@ -470,7 +470,7 @@ def launch_setup(context, *args, **kwargs):
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
         'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'ros_clock_hz', 'profile_mapping_only',
-        'behavior', 'behavior_aim', 'referee_sim', 'behavior_tree')}
+        'behavior', 'behavior_aim', 'referee_sim', 'behavior_tree', 'saved_map')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -721,7 +721,8 @@ def launch_setup(context, *args, **kwargs):
                                         behavior=_as_bool(lc['behavior']),
                                         behavior_aim=_as_bool(lc['behavior_aim']),
                                         referee=_as_bool(lc['referee_sim']),
-                                        behavior_tree=lc['behavior_tree']))
+                                        behavior_tree=lc['behavior_tree'],
+                                        saved_map=lc['saved_map']))
     elif _as_bool(lc['referee_sim']):
         from sentry_sim.autonomy import referee_actions
         actions.extend(referee_actions())
@@ -871,6 +872,8 @@ def generate_launch_description():
                                           'practice or Match Autonomy 100, otherwise every tick). Physics unchanged.'),
         DeclareLaunchArgument('profile_mapping_only', default_value='false',
                               description='Benchmark isolation only: omit navigation and mission nodes'),
+        DeclareLaunchArgument('saved_map', default_value='',
+                              description='paired Nav2 YAML for saved-map localization; empty maps live'),
         DeclareLaunchArgument('behavior', default_value='false',
                               description='run referee-driven production-review Sentry behavior'),
         DeclareLaunchArgument('behavior_tree', default_value='',

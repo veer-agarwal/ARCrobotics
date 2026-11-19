@@ -1,0 +1,21 @@
+schema: arc-scenario/1
+name: check_mapping
+title: OctoMap Height Check
+category: test
+description: Stationary lidar mapping of 5 cm, 6 cm and 7 cm fixtures.
+backend: gazebo
+world: mapping_threshold
+mode: free
+ros: {domain_id: 42}
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: {x: -1.8, y: -1.5, yaw: 0.0}
+    control: stack
+    chassis: mcu
+    input: nav
+    sensors: {odin1_lidar: true, imu: true, operator_camera: false}
+    stack: {nav: true, autoaim: false, localization: odin_emulated}
+referee: {enabled: false}
+metrics: {bag: false}

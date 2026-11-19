@@ -43,6 +43,17 @@ for live evidence and remaining checks. Physical Odin SLAM, real camera-based CV
 AGX qualification and referee-controlled matches remain outstanding. HP/ammo/heat
 and match controls are placeholders, not firing authorization.
 
+To check the 6 cm mapping threshold in a dedicated stationary simulation, run
+`./arc check --mapping`. It builds the edited Controls checkout in Local Development
+mode, tests 5 cm and 7 cm fixtures, saves the 3D OctoMap and flattened Nav2 map,
+and opens RViz with both displays. The 6 cm fixture is diagnostic; the exact
+inclusive boundary is covered by the Controls C++ test. Navigation control stays
+off. Inspect the maps under the printed run directory, then use `./arc down`.
+For automated runs, `./arc check --mapping --headless` saves and stops the instance.
+An existing simulator must be stopped first. This requires a built ArcSim image,
+Docker access, and a desktop display for RViz. The first Local Development build
+can take several minutes.
+
 ## Repository ownership
 
 | Area | Purpose |
