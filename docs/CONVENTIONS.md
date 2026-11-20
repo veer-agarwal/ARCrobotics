@@ -21,6 +21,11 @@ The selected frame is the frame of
 - +Z is up.
 - Floor top surface is `z = 0.012`.
 
+Other worlds keep their own frame, described in their `.sdf` header and in
+`scenarios/worlds.yaml`. `arc_sentry_tournament.sdf` (the ARC 2027 Sentry
+Tournament field) uses the same conventions on a 5 x 5 m field: origin at the
+field centre, +X Red to Blue, floor top at `z = 0.012`.
+
 Named positions, from the same file:
 
 | Feature | Position |
@@ -170,7 +175,7 @@ measured.
 | Image | 640 x 480 at 30 Hz | 640 x 480 |
 | Field of view | 1.2 rad, 68.8 deg horizontal | 79.2 deg horizontal |
 | Intrinsics | `fx = fy = 467.7`, `cx = 320`, `cy = 240` | `fx = fy = 386.8`, `cx = 320`, `cy = 240` |
-| Clip | 0.05 m to 30 m | |
+| Clip | 0.45 m to 30 m | Near clip past the gimbal's CAD shell, which the camera link sits inside |
 
 The operator camera's intrinsics follow from its field of view:
 `fx = width / (2 tan(hfov / 2)) = 320 / tan(0.6) = 467.7`.

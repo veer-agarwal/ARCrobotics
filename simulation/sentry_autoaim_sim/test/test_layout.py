@@ -27,6 +27,13 @@ def test_start_poses_come_from_sim_launch(poses):
     assert poses['blue'] == (5.25, 0.0, math.pi)
 
 
+def test_a_world_with_its_own_starting_zones_uses_them():
+    poses = start_poses(SIM_LAUNCH, 'arc_sentry_tournament')
+    assert poses['red'] == pytest.approx((-2.0, 2.0, -math.pi / 4))
+    assert poses['blue'] == pytest.approx((2.0, -2.0, 3 * math.pi / 4))
+    assert start_poses(SIM_LAUNCH, 'test_arena')['red'] == (-5.25, 0.0, 0.0)
+
+
 @pytest.mark.parametrize('team', ['red', 'blue'])
 def test_auto_is_the_auto_aim_layout_of_before(team, poses):
     """start:=auto must reproduce the old launch arithmetic exactly, so run-autoaim.sh is unchanged."""

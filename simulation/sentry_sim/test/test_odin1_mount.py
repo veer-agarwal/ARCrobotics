@@ -242,7 +242,9 @@ def test_odin_output_callback_handles_tuple_quaternions():
                   twist=NS(twist=NS(linear=vector(), angular=vector())))
 
     def transform():
-        return NS(header=None, child_frame_id='',
+        # Like the real TransformStamped, it comes with a header: _transform_from_matrix()
+        # stamps and names a fresh one for each TF edge it publishes.
+        return NS(header=NS(stamp=None, frame_id=''), child_frame_id='',
                   transform=NS(translation=vector(), rotation=quaternion()))
 
     def multiply(a, b):
@@ -256,19 +258,32 @@ def test_odin_output_callback_handles_tuple_quaternions():
         c, s = math.cos(yaw), math.sin(yaw)
         return np.array([[c, -s, 0, 0], [s, c, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
 
+    def from_matrix(value):
+        yaw = math.atan2(value[1, 0], value[0, 0])
+        return np.array([0., 0., math.sin(yaw / 2), math.cos(yaw / 2)])
+
     source = TEST_DIR.parent / 'scripts' / 'odin_output_emulator.py'
     tree = ast.parse(source.read_text())
+    helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+               and n.name in ('_pose_matrix', '_transform_from_matrix')]
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'OdinOutput')
     namespace = dict(Node=object, np=np, copy=copy, Time=lambda: None,
                      Odometry=odometry, TransformStamped=transform,
-                     quaternion_matrix=matrix, quaternion_multiply=multiply)
-    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), 'exec'), namespace)
+                     quaternion_matrix=matrix, quaternion_from_matrix=from_matrix,
+                     quaternion_multiply=multiply)
+    exec(compile(ast.Module(body=helpers + [cls], type_ignores=[]), str(source), 'exec'), namespace)
     node = namespace['OdinOutput'].__new__(namespace['OdinOutput'])
     node.model = NS(lookup_transform=lambda *args: transform())
     emitted = []
     node.tf = NS(sendTransform=lambda msg: None)
     node.pubs = [NS(publish=lambda msg: emitted.append(msg))]
     node.previous = None
+    node.saved_map = ''
+    node.odom_anchor = None
+    node.first_stamp = None
+    node.localized = True
+    node.localization_error = ''
+    node.map_from_world = np.eye(4)
     for stamp, x, yaw, sign in ((0, 0., 0., 1), (100000000, .1, .1, 1),
                                 (200000000, .1, .1, -1)):
         msg = odometry()
@@ -310,7 +325,7 @@ def test_odin_static_snapshot_survives_late_subscribers():
     assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
 
 
-def test_simulation_inflation_covers_deployment_footprint():
+def test_simulation_costmap_buffers_match_controls_profile():
     import importlib.util
     from sentry_sim.autonomy import simulation_nav_overlay
 
@@ -323,7 +338,15 @@ def test_simulation_inflation_covers_deployment_footprint():
     original = profile.nav2_overlay()
     overlay = simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
-        radius = overlay[name][name]['ros__parameters']['inflation_layer']['inflation_radius']
-        assert radius > .53
-        assert original[name][name]['ros__parameters']['inflation_layer']['inflation_radius'] == .22
-    assert profile.nav2_overlay() == original
+        params = overlay[name][name]['ros__parameters']
+        assert params['inflation_layer']['inflation_radius'] == profile.data['nav2']['inflation_radius_m']
+        assert params['inflation_layer']['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
+        assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
+    assert overlay == original
+    # A different Controls tuning must flow through without a simulator clamp.
+    profile.data['nav2']['inflation_radius_m'] = .65
+    profile.data['nav2']['cost_scaling_factor'] = 5.0
+    changed = simulation_nav_overlay(profile)
+    for name in ('local_costmap', 'global_costmap'):
+        layer = changed[name][name]['ros__parameters']['inflation_layer']
+        assert layer == {'inflation_radius': .65, 'cost_scaling_factor': 5.0}

@@ -702,8 +702,9 @@ def check_bridge_static(bridge):
 
 def check_worlds():
     worlds = sorted(glob.glob(os.path.join(PKG, 'worlds', '*.sdf')))
-    check('worlds: arc_arena.sdf and test_arena.sdf exist',
-          {os.path.basename(w) for w in worlds} >= {'arc_arena.sdf', 'test_arena.sdf'},
+    check('worlds: arc_arena.sdf, arc_sentry_tournament.sdf and test_arena.sdf exist',
+          {os.path.basename(w) for w in worlds} >= {'arc_arena.sdf', 'arc_sentry_tournament.sdf',
+                                                    'test_arena.sdf'},
           ', '.join(os.path.basename(w) for w in worlds))
     need = {'Physics', 'UserCommands', 'SceneBroadcaster', 'Contact', 'Sensors', 'Imu'}
     for w in worlds:

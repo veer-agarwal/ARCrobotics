@@ -18,6 +18,7 @@ benchmark); the ArcSim dashboard server proxies it, so the browser needs no ROS.
     python3 dashboard_bridge.py [--port 8767] [--camera-fps 8]
 """
 import argparse
+import collections
 import fcntl
 import signal
 import math
@@ -34,7 +35,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dashboard_state import State  # noqa: E402
+from dashboard_state import State, load_pinhole, plate_geometry, Pinhole  # noqa: E402
 # The Sentry's HP scale. Installed in the image; from this checkout when run from it (host tests).
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sentry_sim'))
 from sentry_sim.health import SENTRY_MAX_HP  # noqa: E402
@@ -52,8 +53,11 @@ class Bridge(Node):
                          parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=True)])
         self.state, self.lock = state, threading.Lock()
         self.jpeg, self.jpeg_stamp = None, 0.0
+        self.frames = collections.deque(maxlen=3)      # (JPEG, its sim stamp as rclpy Time, wall time encoded)
+        self.markers_shown, self.markers_at = 0, 0.0
         self.camera_requested_until = 0.0
         self.clock_wall = 0.0
+        self.last_shot_wall = 0.0
         self.control_file, self.control_pub, self.control_owner = None, None, None
         self.control_at, self.fire_at = 0.0, 0.0
         self.referee_messages = {}
@@ -93,10 +97,16 @@ class Bridge(Node):
                 lambda m: self.state.autonomy.update(localization=m.data), retained)
             self.create_subscription(OccupancyGrid, '/map',
                 lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
+            if not match_autonomy:
+                # Nav2's own word on the operator's goal: published only when a goal changes state.
+                from action_msgs.msg import GoalStatusArray
+                self.create_subscription(GoalStatusArray, '/navigate_to_pose/_action/status',
+                                         self.on_goal_status, retained)
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
         from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
         self.opponent_params = self.create_client(SetParameters, '/aim_target_driver/set_parameters')
+        self.chassis_params = self.create_client(SetParameters, '/swerve_controller/set_parameters')
         self.behavior_get = self.create_client(GetParameters, '/sentry_behavior/get_parameters')
         # Atomic: the loader must see rules_xml and rules_base_revision in one call.
         self.behavior_set = self.create_client(SetParametersAtomically,
@@ -118,6 +128,19 @@ class Bridge(Node):
             self.create_subscription(Odometry, topic, lambda m, i=index: self.on_plate(m, i), 10)
         self.create_subscription(Bool, '/aim/plate_visible', self.on_visible, 10)
         self.create_subscription(Image, '/camera/image', self.on_image_raw, qos_profile_sensor_data, raw=True)
+        # The POV overlay needs two cameras: the detector's (its own file) and the rendered one,
+        # which says its intrinsics once and is then left alone.
+        from sensor_msgs.msg import CameraInfo
+        try:
+            self.state.detector_camera, self.state.plate_model = load_pinhole(), plate_geometry()
+        except (OSError, KeyError, ValueError) as error:
+            self.get_logger().warning(f'no detection boxes: {error}')
+        self.camera_info = self.create_subscription(CameraInfo, '/camera/camera_info', self.on_camera_info,
+                                                    qos_profile_sensor_data)
+        # Detected plates for RViz. Built and published only while something subscribes.
+        from visualization_msgs.msg import MarkerArray
+        self.marker_pub = self.create_publisher(MarkerArray, '/arc/detections/markers', 5)
+        self.create_timer(0.2, self.clear_markers, clock=Clock(clock_type=ClockType.STEADY_TIME))
         try:
             from cv_auto_aim_interfaces.msg import AimSolution, Armors, GimbalAttitude, Target
         except ImportError:
@@ -138,6 +161,11 @@ class Bridge(Node):
             pending = self.referee_pending
             if pending and topic == pending[0] and getattr(msg, pending[1]) == pending[2]:
                 self.referee_pending = None
+
+    def on_goal_status(self, msg):
+        with self.lock:
+            self.state.goal_statuses([(Time.from_msg(s.goal_info.stamp).nanoseconds / 1e9, s.status)
+                                      for s in msg.status_list])
 
     def on_behavior(self, msg):
         try:
@@ -202,6 +230,29 @@ class Bridge(Node):
             else:
                 raise ValueError('Supported test inputs: Running, idle, ended, HP, heat and simulated ammo')
         return {'ok': True, 'message': 'Test input submitted; displayed state comes from the referee publisher'}
+
+    def chassis_action(self, body):
+        """Change simulated drivetrain yaw without commanding the independent gimbal."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+        mode = body.get('motion')
+        rates = {'follow': 0.0, 'left': 1.0, 'right': -1.0}
+        if mode not in rates:
+            raise ValueError('Chassis motion must be follow, left or right')
+        if not self.chassis_params.wait_for_service(timeout_sec=.25):
+            raise ValueError('The simulated drivetrain is not running')
+        request = SetParameters.Request(parameters=[Parameter(
+            name='chassis_spin_rate', value=ParameterValue(
+                type=ParameterType.PARAMETER_DOUBLE, double_value=rates[mode]))])
+        future = self.chassis_params.call_async(request)
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(2.0):
+            raise ValueError('The simulated drivetrain did not answer')
+        response = future.result()
+        if not response or not response.results or not response.results[0].successful:
+            raise ValueError(response.results[0].reason if response and response.results else 'No response')
+        return {'ok': True, 'motion': mode, 'message': f'Chassis: {mode}'}
 
     def opponent_action(self, body):
         """Select the existing target driver's motion; it remains the sole motion owner."""
@@ -283,16 +334,21 @@ class Bridge(Node):
         clock) and show it. The node is on sim time already; a /clock subscription of its own
         took every Gazebo clock tick a second time."""
         sim_ns = self.get_clock().now().nanoseconds
-        if sim_ns != self._last_sim_ns:
-            self._last_sim_ns = sim_ns
-            with self.lock:
-                self.clock_wall = time.monotonic()
+        now = time.monotonic()
+        with self.lock:
+            if self.state.shooting['firing'] and now - self.last_shot_wall >= 0.8:
+                self.state.shooting['firing'] = False
+            if sim_ns != self._last_sim_ns:
+                self._last_sim_ns = sim_ns
+                self.clock_wall = now
                 self.state.sim_time = sim_ns * 1e-9
 
     def on_shot(self, msg):
         if msg.data.startswith('sentry/small_shooter,'):
             with self.lock:
                 self.state.shooting['shots'] += 1
+                self.state.shooting['firing'] = True
+                self.last_shot_wall = time.monotonic()
 
     def on_impact(self, msg):
         from sentry_sim.shooting import impact_event
@@ -341,7 +397,8 @@ class Bridge(Node):
                 msg.pose.position.x, msg.pose.position.y = x, y
                 msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
                 self.goal_pub.publish(msg)
-                return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface'}
+                seq = self.state.goal_sent(x, y, Time.from_msg(msg.header.stamp).nanoseconds / 1e9)
+                return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface', 'seq': seq}
             if path == '/fire':
                 if not self.fire_pub:
                     raise ValueError('Shooting is disabled in this scenario')
@@ -413,16 +470,78 @@ class Bridge(Node):
 
     def on_plate(self, msg, index):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        stamp = msg.header.stamp          # read directly: this runs for every plate at the physics rate
         with self.lock:
-            self.state.plates[index] = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+            self.state.add_plate(index, stamp.sec + stamp.nanosec * 1e-9, (p.x, p.y, p.z, q.x, q.y, q.z, q.w))
 
     def on_visible(self, msg):
         with self.lock:
             self.state.plate_visible = bool(msg.data)
 
     def on_armors(self, msg):
+        # Kept as published: the same message the tracker consumes, by its own stamp.
+        armors = []
+        for a in msg.armors:
+            p, q = a.pose_camera.position, a.pose_camera.orientation
+            armors.append({'bbox': [int(v) for v in a.bbox_xyxy],
+                           'corners': [(c.x, c.y) for c in a.corners] if a.has_corners else [],
+                           'confidence': float(a.confidence), 'number': int(a.armor_number),
+                           'position': (p.x, p.y, p.z) if a.has_pose else None,
+                           'orientation': (q.x, q.y, q.z, q.w)})
         with self.lock:
-            self.state.armors = len(msg.armors)
+            self.state.add_detection(Time.from_msg(msg.header.stamp).nanoseconds / 1e9, armors)
+            wanted = self.marker_pub.get_subscription_count() > 0
+            drawn = self.state.detection_markers() if wanted else None
+        if drawn:
+            self.publish_markers(drawn, msg.header.stamp)
+
+    def on_camera_info(self, msg):
+        if self.camera_info is None or not msg.k[0]:
+            return
+        with self.lock:
+            self.state.pov_camera = Pinhole(int(msg.width), int(msg.height), float(msg.k[0]), float(msg.k[4]),
+                                            float(msg.k[2]), float(msg.k[5]))
+        subscription, self.camera_info = self.camera_info, None
+        self.destroy_subscription(subscription)
+
+    def publish_markers(self, drawn, stamp):
+        """One outline and one label per detected plate; plates no longer detected are deleted."""
+        from geometry_msgs.msg import Point
+        from visualization_msgs.msg import Marker, MarkerArray
+        out = MarkerArray()
+        for index, plate in enumerate(drawn['plates']):
+            for kind, namespace in ((Marker.LINE_STRIP, 'detected_plate'), (Marker.TEXT_VIEW_FACING, 'detected_label')):
+                m = Marker()
+                m.header.frame_id, m.header.stamp = drawn['frame'], stamp
+                m.ns, m.id, m.type, m.action = namespace, index, kind, Marker.ADD
+                m.pose.position.x, m.pose.position.y, m.pose.position.z = plate['position']
+                (m.pose.orientation.x, m.pose.orientation.y, m.pose.orientation.z,
+                 m.pose.orientation.w) = plate['orientation']
+                # The aimed plate is yellow, thicker and says AIMED; the others are green.
+                m.color.r, m.color.g, m.color.b, m.color.a = (1.0, 0.85, 0.2, 1.0) if plate['aimed'] else (0.3, 0.9, 0.45, 1.0)
+                if kind == Marker.LINE_STRIP:
+                    m.scale.x = 0.012 if plate['aimed'] else 0.006
+                    m.points = [Point(x=x, y=y, z=z) for x, y, z in plate['outline']]
+                else:
+                    m.pose.position.z += 0.12
+                    m.scale.z, m.text = 0.06, plate['label']
+                out.markers.append(m)
+        for index in range(len(drawn['plates']), self.markers_shown):
+            for namespace in ('detected_plate', 'detected_label'):
+                m = Marker()
+                m.header.frame_id, m.header.stamp = drawn['frame'], stamp
+                m.ns, m.id, m.action = namespace, index, Marker.DELETE
+                out.markers.append(m)
+        self.markers_shown, self.markers_at = len(drawn['plates']), time.monotonic()
+        self.marker_pub.publish(out)
+
+    def clear_markers(self):
+        """The detector publishes nothing while no plate is detected, so its last outlines are
+        deleted here once it has been silent for a moment."""
+        if self.markers_shown and time.monotonic() - self.markers_at > 0.3:
+            from visualization_msgs.msg import Marker, MarkerArray
+            self.markers_shown = 0
+            self.marker_pub.publish(MarkerArray(markers=[Marker(action=Marker.DELETEALL)]))
 
     def on_target(self, msg, which):
         p, c = msg.pose.position, msg.robot_center
@@ -432,6 +551,9 @@ class Bridge(Node):
                 [p.x, p.y, p.z] if msg.has_pose else None,
                 [c.x, c.y, c.z] if msg.has_robot_state else None,
                 bool(msg.tracking), bool(msg.suggest_fire))
+            if which == 'tracker':
+                self.state.set_tracker_pick(bool(msg.has_target), msg.measurement_stamp_ns / 1e9,
+                                            msg.bbox_xyxy, int(msg.track_id), bool(msg.is_coasting))
 
     def on_aim(self, msg):
         with self.lock:
@@ -442,6 +564,36 @@ class Bridge(Node):
     def on_gimbal(self, msg):
         with self.lock:
             self.state.gimbal = (float(msg.yaw), float(msg.pitch))
+
+    def frame_to_serve(self):
+        """(JPEG, stamp) for the POV: the newest frame whose own data has arrived.
+
+        An image reaches the bridge before the detection and the TF of the same instant do. A
+        frame is held back, for at most a quarter of a second, until TF covers it and the
+        detector has published up to it; the frame before it is served meanwhile. When the
+        detector is silent (no plate in view) only TF is waited for. Caller holds self.lock."""
+        now, newest = time.monotonic(), (self.state.detections[-1][0] if self.state.detections else None)
+        for jpeg, stamp, encoded in reversed(self.frames):
+            at = stamp.nanoseconds / 1e9
+            detecting = newest is not None and at - newest < 0.1
+            if now - encoded > 0.25 or (self.tf.can_transform('odom', 'pitch_link', stamp)
+                                        and (not detecting or newest >= at)):
+                return jpeg, stamp
+        return self.frames[-1][:2]
+
+    def frame_camera(self, stamp):
+        """(stamp s, camera pose at that stamp) of a frame; no pose when TF does not cover the
+        frame's time, so a true outline is never drawn from another moment's camera."""
+        from dashboard_state import CAMERA_OFFSET_M, mat_vec, quat_to_matrix
+        from tf2_ros import TransformException
+        try:
+            t = self.tf.lookup_transform('odom', 'pitch_link', stamp)
+        except TransformException:
+            return stamp.nanoseconds / 1e9, None
+        tr, q = t.transform.translation, t.transform.rotation
+        r = quat_to_matrix(q.x, q.y, q.z, q.w)
+        offset = mat_vec(r, CAMERA_OFFSET_M)
+        return stamp.nanoseconds / 1e9, ([tr.x + offset[0], tr.y + offset[1], tr.z + offset[2]], r)
 
     def on_tf(self):
         from tf2_ros import TransformException
@@ -489,8 +641,11 @@ class Bridge(Node):
             self.get_logger().warning(f'camera frame not encoded: {error}', throttle_duration_sec=10)
             return
         if ok:
+            # The frame keeps its own stamp, so boxes are matched to this frame and not to
+            # whenever it is fetched.
             with self.lock:
                 self.jpeg, self.jpeg_stamp = data.tobytes(), time.time()
+                self.frames.append((self.jpeg, Time.from_msg(msg.header.stamp), time.monotonic()))
 
 
 class EvaluationLog:
@@ -531,9 +686,11 @@ def serve(bridge, port):
         def log_message(self, *args):
             pass
 
-        def _send(self, code, body, content_type):
+        def _send(self, code, body, content_type, pov=None):
             self.send_response(code)
             self.send_header('Content-Type', content_type)
+            if pov:
+                self.send_header('X-Arc-Pov', pov)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
@@ -543,7 +700,7 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/rules'):
+            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/chassis', '/rules'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -554,6 +711,7 @@ def serve(bridge, port):
                     raise ValueError('Expected a JSON object')
                 result = (bridge.referee_action(body) if self.path == '/referee'
                           else bridge.opponent_action(body) if self.path == '/opponent'
+                          else bridge.chassis_action(body) if self.path == '/chassis'
                           else bridge.rules_apply(body) if self.path == '/rules'
                           else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')
@@ -593,10 +751,14 @@ def serve(bridge, port):
             if self.path == '/camera.jpg':
                 with bridge.lock:
                     bridge.camera_requested_until = time.monotonic() + 1.0
-                    jpeg = bridge.jpeg
+                    jpeg, pov = bridge.jpeg, None
+                    if bridge.frames:
+                        # The boxes travel with the frame they belong to (a few hundred bytes).
+                        jpeg, stamp = bridge.frame_to_serve()
+                        pov = json.dumps(bridge.state.pov_overlay(*bridge.frame_camera(stamp)), separators=(',', ':'))
                 if jpeg is None:
                     return self._send(404, b'{"error": "no camera frame"}', 'application/json')
-                return self._send(200, jpeg, 'image/jpeg')
+                return self._send(200, jpeg, 'image/jpeg', pov)
             self._send(404, b'{"error": "not found"}', 'application/json')
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)

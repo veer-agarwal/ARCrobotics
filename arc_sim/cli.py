@@ -34,7 +34,8 @@ import subprocess
 import sys
 import time
 
-from . import contract, docker, hostgpu, paths, repos, runs, runsummary, scenario as scenario_mod
+from . import (contract, docker, hostgpu, paths, repos, runs, runsummary, savedmap,
+               scenario as scenario_mod)
 from .backends import get as get_backend
 
 
@@ -111,9 +112,9 @@ def cmd_bootstrap(args):
 
 # ---------------------------------------------------------------- up / down
 
-def _load_scenario(path, control_mode=None):
+def _load_scenario(path, control_mode=None, saved_map=None):
     try:
-        loaded = scenario_mod.load(path, control_mode)
+        loaded = scenario_mod.with_saved_map(scenario_mod.load(path, control_mode), saved_map)
     except scenario_mod.ScenarioError as error:
         raise Abort(f'Invalid scenario {error.path}:\n  ' + '\n  '.join(error.problems))
     backend = get_backend(loaded['backend'])
@@ -122,6 +123,16 @@ def _load_scenario(path, control_mode=None):
         raise Abort(f'{loaded["name"]}: the {loaded["backend"]} backend cannot run this '
                     'scenario yet:\n  ' + '\n  '.join(problems))
     return loaded, backend
+
+
+def _run_scenario(state):
+    """Reload the exact scenario configuration recorded for a running world."""
+    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded['mapping_only'] = state.get('mapping_only', False)
+    try:
+        return scenario_mod.with_saved_map(loaded, state.get('saved_map')), backend
+    except scenario_mod.ScenarioError as error:
+        raise Abort('; '.join(error.problems))
 
 
 def _check_deps(backend):
@@ -412,6 +423,11 @@ def start(loaded, backend, args):
         raise Abort('Autonomy Practice requires a navigation scenario')
     if loaded['autonomy_profile'] == 'practice' and backend.sentry(loaded)['stack']['nav']:
         backend.sentry(loaded)['sensors']['operator_camera'] = False
+    saved_map = backend.sentry(loaded)['stack'].get('map')
+    if saved_map:
+        problems = savedmap.problems(saved_map)
+        if problems:
+            raise Abort('Cannot localize on the saved map:\n  ' + '\n  '.join(problems))
     source = _configure_sources(backend, args)
     _check_deps(backend)
     view = _view_of(args)
@@ -480,7 +496,8 @@ def start(loaded, backend, args):
                scenario=loaded['path'], control_mode=loaded.get('control_mode'), container=backend.CONTAINER, pid=process.pid,
                pgid=os.getpgid(process.pid), argv=[str(a) for a in argv],
                gpu_file=gpu_file, display_granted=granted, view=view, foxglove=foxglove,
-               autonomy_profile=loaded['autonomy_profile'],
+               autonomy_profile=loaded['autonomy_profile'], saved_map=saved_map,
+               mapping_only=loaded.get('mapping_only', False),
                chassis=backend.sentry(loaded).get('chassis', 'direct') if hasattr(backend, 'sentry') else None,
                faults=loaded.get('faults', {}),
                debug_gui=view == 'gui',
@@ -532,7 +549,8 @@ def _interrupt_on_signals():
 
 
 def cmd_up(args):
-    loaded, backend = _load_scenario(args.scenario, getattr(args, 'control_mode', None))
+    loaded, backend = _load_scenario(args.scenario, getattr(args, 'control_mode', None),
+                                     getattr(args, 'saved_map', None))
     if getattr(args, 'verify_controls', False):
         if args.source_mode != 'local' or not backend.sentry(loaded)['stack']['nav']:
             raise Abort('Controls verification requires Local Development and an autonomy scenario')
@@ -618,7 +636,7 @@ def _current_run_scenario():
 def cmd_view(args):
     """Open the Gazebo GUI or RViz on the running world, also a headless one."""
     run_dir, state = _current_run_scenario()
-    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded, backend = _run_scenario(state)
     log = f'{backend.RUNS_MOUNT}/{os.path.basename(run_dir)}/{args.which}_window.log'
     # A Mac shows the window over VNC (no XQuartz): see _open_vnc_view.
     vnc = hostgpu.host_kind() == 'macos'
@@ -690,7 +708,7 @@ def _ready_run():
     run_dir, state = _current_run_scenario()
     if state.get('state') != 'ready':
         raise Abort(f'The run {os.path.basename(run_dir)} is {state.get("state")}, not ready yet.')
-    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded, backend = _run_scenario(state)
     return run_dir, state, loaded, backend
 
 
@@ -705,12 +723,69 @@ def _in_container(backend, shell, dry_run, timeout=60):
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
+def _save_map(name, dry_run=False, timeout=180):
+    """Save the running production OctoMap projection and seal its frame pair."""
+    if not savedmap.valid_name(name):
+        raise Abort(f'Map name {name!r}: use letters, digits, dot, underscore or dash')
+    run_dir, state, loaded, backend = _ready_run()
+    robot = backend.sentry(loaded)
+    if not robot['stack']['nav']:
+        raise Abort('This run has no navigation stack or mapping output.')
+    if robot['stack'].get('map'):
+        raise Abort('This run is already localizing on a saved map; start a live mapping run.')
+    free, occupied = savedmap.thresholds()
+    host = savedmap.map_dir(run_dir, name)
+    if os.path.exists(host):
+        raise Abort(f'{os.path.relpath(host, paths.REPO_ROOT)} already exists')
+    shell = savedmap.save_shell(savedmap.container_path(host), free, occupied)
+    say(f'Saving the production OctoMap projection to {os.path.relpath(host, paths.REPO_ROOT)}')
+    if dry_run:
+        _in_container(backend, shell, True)
+        return host
+    os.makedirs(host)
+    try:
+        code, text = _in_container(backend, shell, False, timeout=timeout)
+        if code:
+            raise Abort(f'Map save failed: {text[-800:] or f"exit code {code}"}')
+        savedmap.write_simulated_odin_map(host, robot['spawn'])
+        savedmap.write_manifest(host, savedmap.manifest(
+            name, run_dir, state, free, occupied, robot['spawn']))
+        path = os.path.join(host, savedmap.MAP_FILE)
+        problems = savedmap.problems(path)
+        if problems:
+            raise Abort('The saved map pair is unusable: ' + '; '.join(problems))
+    except Exception:
+        import shutil
+        shutil.rmtree(host, ignore_errors=True)
+        raise
+    runsummary.add_bookmark(run_dir, f'map saved: {name}')
+    say(f'Saved paired map: {os.path.relpath(path, paths.REPO_ROOT)}')
+    return host
+
+
+def cmd_map(args):
+    if args.action == 'save':
+        _save_map(args.name, args.dry_run)
+        return 0
+    found = savedmap.list_maps()
+    if args.json:
+        import json
+        say(json.dumps(found, indent=2))
+        return 0
+    if not found:
+        say('No saved ArcSim maps. Start Navigate mode, then run: ./arc map save NAME')
+    for item in found:
+        note = '' if not item['problems'] else ' (unusable: ' + '; '.join(item['problems']) + ')'
+        say(f'{os.path.relpath(item["path"], paths.REPO_ROOT)}{note}')
+    return 0
+
+
 def cmd_reset(args):
     """Put things back, without a Gazebo world reset (which also resets
     simulation time and desyncs the aim stack)."""
     if args.what == 'scenario':
         run_dir, state = _current_run_scenario()
-        loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+        loaded, backend = _run_scenario(state)
         say(f'Reset scenario: stopping {os.path.basename(run_dir)}, then starting '
             f'{loaded["name"]} again in a fresh world.')
         if not args.dry_run:
@@ -863,7 +938,7 @@ def cmd_parity(args):
             say('No simulation is ready: static parity only (start one for the live checks).\n')
         say(parity.render_text(parity.report(None, {})))
         return 0
-    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded, backend = _run_scenario(state)
     if not args.dry_run and not docker.ensure_access(say):
         return 1
     if args.drive:
@@ -941,7 +1016,7 @@ def cmd_match(args):
 def cmd_control(args):
     """The scenario's controller, attached to the run that is already up."""
     run_dir, state = _current_run_scenario()
-    loaded, backend = _load_scenario(state['scenario'], state.get('control_mode'))
+    loaded, backend = _run_scenario(state)
     if backend.sentry(loaded)['stack']['nav']:
         raise Abort('Nav2 owns driving in autonomy mode. Use an RViz Nav2 goal; stop with ./arc down.')
     if args.dry_run:
@@ -1026,6 +1101,7 @@ def status_data(deps=True, probe=True):
             'scenario': state.get('scenario'), 'backend': state.get('backend'),
             'controls_source': state.get('controls_source'), 'control_mode': state.get('control_mode'),
             'autonomy_profile': state.get('autonomy_profile', 'validation'),
+            'saved_map': state.get('saved_map'),
             'events': state.get('events', {}), 'debug_gui': bool(state.get('debug_gui')),
             'view': state.get('view') or ('gui' if state.get('debug_gui') else 'visual'),
             'container_running': alive, 'log': os.path.join(run_dir, 'backend.log')}
@@ -1383,7 +1459,211 @@ def _check_autonomy(args):
     return 0 if report['status'] == 'pass' else 1
 
 
+def _check_saved_map(args):
+    """Map, seal, restart elsewhere, relocalize, navigate, and reject bad origin."""
+    import copy
+    import json
+    import shlex
+    import shutil
+    import tempfile
+
+    scenario_path = os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml')
+    mapping, backend = _load_scenario(scenario_path, 'nav')
+    mapping['mapping_only'] = True
+    _check_deps(backend)
+    if not args.dry_run and not docker.ensure_access(say):
+        return 1
+    dock_env, gpu_file = _docker_for(backend, mapping, args.dry_run)
+    commands = backend.prepare_commands(dock_env, image_present=False,
+        workspace_built=False, gpu_file=gpu_file)
+    # Saved-map acceptance targets the production ROS action directly. It does
+    # not need the operator bridge or its fixed host port.
+    args.view, args.no_bridge, args.autonomy_profile = 'headless', True, 'practice'
+    args.source_mode, args.controls_checkout = None, ''
+    args.dev_max_linear_speed, args.verify_controls = None, False
+    dock = ['docker'] if args.dry_run else docker.command()
+
+    def navigation_acceptance(output, saved_map, start):
+        shell = ('set -e; python3 /arc/simulation/arc_checks/check_autonomy.py '
+                 '--profile practice --output-dir ' + shlex.quote(output) +
+                 f' --expected-start-x {start[0]:g} --expected-start-y {start[1]:g}')
+        shell += ' --saved-map ' + shlex.quote(savedmap.container_path(saved_map))
+        return backend.exec_command(dock, shell)
+
+    mapping_acceptance = backend.exec_command(dock,
+        'set -e; nodes=$(ros2 node list); echo "$nodes"; '
+        'grep -qx /octomap_server <<<"$nodes"; '
+        'grep -qx /mapping_cloud_filter <<<"$nodes"; '
+        '! grep -qx /controller_server <<<"$nodes"; '
+        '! grep -qx /planner_server <<<"$nodes"; '
+        'timeout 60 ros2 topic echo --once /mapping/cloud_filtered sensor_msgs/msg/PointCloud2 >/dev/null; '
+        'timeout 60 ros2 topic echo --once /mapping/occupancy nav_msgs/msg/OccupancyGrid >/dev/null; '
+        'timeout 60 ros2 topic echo --once /map nav_msgs/msg/OccupancyGrid >/dev/null; '
+        'timeout 10 ros2 topic echo --once --field data /odin1/localization_source '
+        'std_msgs/msg/String | grep -q "MAPPING OUTPUT"')
+
+    if args.dry_run:
+        for command in commands:
+            _run(command, True)
+        start(mapping, backend, args)
+        _run(mapping_acceptance, True)
+        free, occupied = savedmap.thresholds()
+        _run(backend.exec_command(dock, savedmap.save_shell(
+            '/runs/<mapping run>/maps/' + savedmap.DEFAULT_NAME, free, occupied)), True)
+        say('then restart at (-1.2, -1.5), localize on the paired map, and navigate')
+        return 0
+
+    _interrupt_on_signals()
+    os.makedirs(paths.RUNS_DIR, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-') +
+                              'saved-map-verification-', dir=paths.RUNS_DIR)
+    inside = '/runs/' + os.path.basename(folder)
+    report = {'status': 'running', 'checks': {}, 'mapping_run': None,
+              'navigation_run': None, 'saved_map': None,
+              'mapping_spawn': [-1.8, -1.5], 'navigation_spawn': [-1.2, -1.5],
+              'host': hostgpu.environment_report(), 'gpu_overlay': gpu_file}
+    run_dir = process = None
+    previous = runs.current()
+
+    def phase(name, command, timeout):
+        say(f'{name}: log {folder}/{name}.log')
+        with open(os.path.join(folder, name + '.log'), 'w') as log:
+            code = _run(command, False, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+        report['checks'][name] = code
+        if code:
+            raise Abort(f'{name} failed; logs saved in {folder}')
+
+    def stop_current():
+        nonlocal run_dir, process
+        candidate = run_dir or (runs.current() if runs.current() != previous else None)
+        if candidate:
+            _stop(backend, candidate, process)
+        run_dir = process = None
+
+    try:
+        if _running(backend):
+            old = runs.read(previous) or {}
+            if old.get('container') != backend.CONTAINER or old.get('state') == 'stopped':
+                raise Abort('Refusing to stop an unowned container')
+            _stop(backend, previous)
+        for directory in backend.host_dirs():
+            os.makedirs(directory, exist_ok=True)
+        for index, command in enumerate(commands):
+            timeout = 14400 if report['host']['architecture'] in ('aarch64', 'arm64') else 2400
+            phase(f'build_{index}', command, timeout)
+
+        # 1. Production cloud filter + calibrated OctoMap + 2D projection.
+        run_dir, process = start(mapping, backend, args)
+        report['mapping_run'] = run_dir
+        phase('mapping', mapping_acceptance, 120)
+
+        # 2. Save the Nav2 grid, OctoMap, and an explicit simulated-Odin frame pair.
+        host = _save_map(savedmap.DEFAULT_NAME)
+        saved = os.path.join(host, savedmap.MAP_FILE)
+        report['saved_map'], report['checks']['save'] = saved, 0
+        stop_current()
+        if _running(backend):
+            raise Abort('The mapping run did not stop')
+
+        # 3. A different spawn gives the new Odin odom frame a different origin.
+        navigation, backend = _load_scenario(scenario_path, 'nav', saved)
+        navigation = copy.deepcopy(navigation)
+        robot = backend.sentry(navigation)
+        robot['spawn'].update(x=-1.2, y=-1.5, yaw=0.0, name=None)
+        run_dir, process = start(navigation, backend, args)
+        report['navigation_run'] = run_dir
+        phase('saved_map_relocalization', navigation_acceptance(
+            inside + '/navigation', saved, (-1.2, -1.5)), 420)
+        stop_current()
+
+        # 4. Break only the Nav2 origin. Pair validation must reject it.
+        bad_dir = os.path.join(folder, 'wrong-origin-map')
+        shutil.copytree(host, bad_dir)
+        bad_map = os.path.join(bad_dir, savedmap.MAP_FILE)
+        import yaml
+        with open(bad_map, encoding='utf-8') as handle:
+            bad_data = yaml.safe_load(handle)
+        bad_data['origin'][0] = float(bad_data['origin'][0]) + 1.0
+        with open(bad_map, 'w', encoding='utf-8') as handle:
+            yaml.safe_dump(bad_data, handle, sort_keys=False)
+        problems = savedmap.problems(bad_map)
+        if not any('origin' in problem for problem in problems):
+            raise Abort('Wrong-origin map was not rejected')
+        report['checks']['wrong_origin_rejected'] = 0
+        report['wrong_origin_error'] = problems
+        report['status'] = 'pass'
+    except (Abort, RuntimeError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+        report['status'], report['error'] = 'fail', str(error) or 'Interrupted'
+        say(str(error))
+    finally:
+        try:
+            stop_current()
+            if _running(backend):
+                report['status'] = 'fail'
+                report['shutdown_error'] = 'Container remains running'
+        finally:
+            with open(os.path.join(folder, 'verification.json'), 'w') as handle:
+                json.dump(report, handle, indent=2)
+            say(f'Saved-map verification: {report["status"].upper()}. Results: {folder}')
+    return 0 if report['status'] == 'pass' else 1
+
+
+def _check_mapping(args):
+    """Start a mapping-only fixture sim, check/save it, and leave it for RViz."""
+    import argparse
+    import shlex
+
+    loaded, backend = _load_scenario(
+        os.path.join(paths.SCENARIOS_DIR, 'check_mapping.yaml'), 'configured')
+    loaded['mapping_only'] = True
+    args.autonomy_profile, args.no_bridge = 'practice', True
+    args.source_mode = 'local'
+    args.controls_checkout = paths.dep('controls_odin1_nav')
+    args.dev_max_linear_speed, args.verify_controls = None, False
+    args.view = 'headless' if args.headless else 'visual'
+    _interrupt_on_signals()
+    if not args.dry_run:
+        if not docker.ensure_access(say):
+            return 1
+        if _running(backend):
+            raise Abort('A simulator is already running. Stop it with ./arc down before this check.')
+    run_dir = process = None
+    try:
+        run_dir, process = start(loaded, backend, args)
+        inside = '/runs/' + os.path.basename(run_dir)
+        command = backend.exec_command(['docker'] if args.dry_run else docker.command(),
+            'python3 /arc/simulation/arc_checks/check_mapping.py --output-dir ' + shlex.quote(inside))
+        if _run(command, args.dry_run, timeout=260):
+            raise Abort('Mapping check failed; see ' + str(run_dir))
+        if args.dry_run:
+            free, occupied = savedmap.thresholds()
+            _run(backend.exec_command(['docker'], savedmap.save_shell(
+                inside + '/maps/' + savedmap.DEFAULT_NAME, free, occupied)), True)
+            say('then open RViz; leave mapping running for inspection; ./arc down stops it')
+            return 0
+        host = _save_map(savedmap.DEFAULT_NAME)
+        say('Mapping check PASS. OctoMap and Nav2 map: ' + host)
+        if not args.headless and os.environ.get('DISPLAY'):
+            if cmd_view(argparse.Namespace(which='rviz', dry_run=False)):
+                raise Abort('RViz did not open; the saved maps remain in ' + host)
+        elif not args.headless:
+            say('No DISPLAY: RViz cannot open here. Use --headless on SSH or run from a desktop.')
+        if args.headless:
+            _stop(backend, run_dir, process)
+        else:
+            say('Mapping-only test instance remains open. Stop it with ./arc down.')
+        return 0
+    except (Exception, KeyboardInterrupt):
+        if run_dir and not args.dry_run:
+            _stop(backend, run_dir, process)
+        raise
+
+
 def cmd_check(args):
+    if getattr(args, 'mapping', False):
+        return _check_mapping(args)
+    if getattr(args, 'saved_map', False):
+        return _check_saved_map(args)
     if getattr(args, 'autonomy', False):
         return _check_autonomy(args)
     if getattr(args, 'hardware', False):
@@ -1402,8 +1682,7 @@ def cmd_check(args):
             # scenario files.
             active = runs.read(runs.current()) or {}
             if active.get('scenario'):
-                loaded, backend = _load_scenario(
-                    active['scenario'], active.get('control_mode'))
+                loaded, backend = _run_scenario(active)
                 loaded['autonomy_profile'] = active.get('autonomy_profile', 'validation')
         process = run_dir = None
         try:
@@ -1527,6 +1806,8 @@ def main(argv=None):
                    help='do not start the dashboard bridge (benchmarks; the live map needs it)')
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--control-mode', choices=['manual', 'nav', 'aim', 'full', 'configured'])
+    p.add_argument('--saved-map', metavar='NAV2_MAP_YAML',
+                   help='localize and navigate on a paired map saved by ./arc map save')
     p.add_argument('--source-mode', choices=['stable', 'local'])
     p.add_argument('--controls-checkout', default='')
     p.add_argument('--dev-max-linear-speed', type=float)
@@ -1576,6 +1857,13 @@ def main(argv=None):
     p.add_argument('--json', action='store_true')
     p.set_defaults(func=cmd_runs)
 
+    p = sub.add_parser('map', help='save or list paired simulation maps')
+    p.add_argument('action', choices=['save', 'list'])
+    p.add_argument('name', nargs='?', default=savedmap.DEFAULT_NAME)
+    p.add_argument('--json', action='store_true')
+    p.add_argument('--dry-run', action='store_true')
+    p.set_defaults(func=cmd_map)
+
     p = sub.add_parser('test', help="the simulator packages' unit tests, in the image")
     p.add_argument('--dry-run', action='store_true')
     p.set_defaults(func=cmd_test)
@@ -1594,8 +1882,14 @@ def main(argv=None):
     p.set_defaults(func=cmd_launcher)
 
     p = sub.add_parser('check', help='offline checks; --live also checks a running world')
+    p.add_argument('--mapping', action='store_true',
+                   help='check 6 cm OctoMap projection in a dedicated mapping-only sim; open RViz and retain it')
+    p.add_argument('--headless', action='store_true',
+                   help='mapping check: no windows; stop the test instance after saving')
     p.add_argument('--autonomy', action='store_true',
                    help='build, run production autonomy around an obstacle, save logs, shut down')
+    p.add_argument('--saved-map', action='store_true',
+                   help='map, save, relocalize from a different spawn, navigate, and reject a bad origin')
     p.add_argument('--hardware', action='store_true',
                    help='incremental build, production serial and camera verification, logs, clean shutdown')
     p.add_argument('--live', action='store_true',

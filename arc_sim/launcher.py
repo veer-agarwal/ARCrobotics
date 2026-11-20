@@ -66,6 +66,13 @@ TIMELINE_POINTS = 600
 DEFAULT_RULES_FILE = os.environ.get('ARC_SENTRY_RULES_FILE') or os.path.join(
     paths.REPO_ROOT, 'simulation', 'sentry_sim', 'behavior_trees', 'sentry_rules.xml')
 RULES_VERSION = re.compile(r'(\d{8})-(\d{6})-\d{3}-r(\d+)-(start|apply|revert)\.xml')
+# The team logo is optional: drop logo.svg or logo.png in arc_sim/assets/ and the page shows it.
+ASSETS_DIR = os.path.join(WEB_DIR, 'assets')
+ASSETS = {'/assets/logo.svg': 'image/svg+xml', '/assets/logo.png': 'image/png'}
+WEB_ASSETS = {**ASSETS, '/assets/typec-ultraviolet.png': 'image/png'}
+# The page works offline: it may load only itself, its own API and those assets.
+PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+               "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'")
 
 
 def _string_constant(path, name):
@@ -78,13 +85,53 @@ def _string_constant(path, name):
     return None
 
 
+def _floor_markings(world_path):
+    """Visual-only floor decals (zone_*) of an arc_arena-style world: where they are, and their colour."""
+    import xml.etree.ElementTree as ET
+    out = []
+    for visual in ET.parse(world_path).getroot().iter('visual'):
+        name = visual.get('name', '')
+        size = visual.findtext('geometry/box/size')
+        if not name.startswith('zone') or size is None:
+            continue
+        x, y, _, _, _, yaw = (float(v) for v in visual.findtext('pose', '0 0 0 0 0 0').split())
+        sx, sy, _ = (float(v) for v in size.split())
+        r, g, b = (float(v) for v in (visual.findtext('material/diffuse') or '0.5 0.5 0.5 1').split()[:3])
+        out.append({'name': name[:-2] if name.endswith('_v') else name, 'x': x, 'y': y, 'yaw': yaw,
+                    'length': sx, 'width': sy,
+                    'color': f'rgb({round(r * 255)}, {round(g * 255)}, {round(b * 255)})'})
+    return out
+
+
+def _map_bounds(geometry, margin=0.1):
+    """The map's extent: every structural box's footprint, rounded out to 0.1 m, plus `margin`."""
+    import math
+    xs, ys = [], []
+    for b in geometry:
+        if b.name == 'floor':
+            continue
+        c, s = math.cos(b.rpy[2]), math.sin(b.rpy[2])
+        for dx in (-b.size[0] / 2, b.size[0] / 2):
+            for dy in (-b.size[1] / 2, b.size[1] / 2):
+                xs.append(b.pos[0] + c * dx - s * dy)
+                ys.append(b.pos[1] + s * dx + c * dy)
+    out = lambda v: math.ceil(round(v * 10, 6)) / 10 + margin   # noqa: E731
+    return {'xmin': -out(-min(xs)), 'xmax': out(max(xs)), 'ymin': -out(-min(ys)), 'ymax': out(max(ys))}
+
+
 def scene(world_name='arc_2026_3v3'):
     """The tactical map's static content, from the files Gazebo itself loads:
     the arena's structural boxes (arc_arena.sdf through field_geometry), the
     named spawns and the capture point (scenarios/worlds.yaml), the Sentry's
-    footprint (sentry_dims.xacro) and the opponent's (robot_model.py)."""
+    footprint (sentry_dims.xacro) and the opponent's (robot_model.py).
+
+    Other arc_arena-style worlds (one static model of boxes, such as
+    arc_sentry_tournament.sdf) are read the same way from their own file, and
+    also give the map its extent and the floor markings to draw. arc_arena and
+    test_arena keep the page's fixed 12 x 8 m frame."""
     from .sources import field_geometry, sentry_dims
     world = scenario_mod.worlds()[world_name]
+    extra = {}
     if world_name == 'test_arena':
         import math
         import xml.etree.ElementTree as ET
@@ -112,8 +159,12 @@ def scene(world_name='arc_2026_3v3'):
                         (m[0] + math.cos(m[5])*x - math.sin(m[5])*y,
                          m[1] + math.sin(m[5])*x + math.cos(m[5])*y, m[2]+l[2]+p[2]),
                         (m[3]+l[3]+p[3], m[4]+l[4]+p[4], m[5]+l[5]+p[5]), dims))
-    else:
+    elif world.get('gazebo_world', 'arc_arena') == 'arc_arena':
         geometry = field_geometry.structural_boxes()
+    else:
+        source = os.path.join(paths.SIMULATION_DIR, 'sentry_sim', 'worlds', world['gazebo_world'] + '.sdf')
+        geometry = field_geometry.structural_boxes(source)
+        extra = {'bounds': _map_bounds(geometry), 'markings': _floor_markings(source)}
     boxes = []
     for b in geometry:
         if b.name == 'floor':
@@ -135,7 +186,24 @@ def scene(world_name='arc_2026_3v3'):
         'robots': {'sentry': {'length': dims['armor_len'], 'width': dims['armor_wid']},
                    'opponent_4plate': {'length': opponent_box[0], 'width': opponent_box[1],
                                        'plate_width': 0.135}},
+        **extra,
     }
+def provides(loaded, backend, run):
+    """What a run gives the dashboard to show, from the scenario as it was started
+    (control mode applied). The page lays its panels out from this, so it holds
+    no scenario names. The same facts the bridge is started with (cli._start_bridge)."""
+    robot = backend.sentry(loaded)
+    nav = bool(robot['stack']['nav'])
+    camera = bool(robot['sensors']['operator_camera'])
+    return {'camera': camera and not (nav and run.get('autonomy_profile') == 'practice'),
+            'camera_in_scenario': camera,
+            'referee': bool(loaded['referee']['enabled']),
+            'opponent': backend.opponent(loaded) is not None,
+            'nav': nav,
+            'shooter': bool(robot.get('shooter')),
+            'autoaim': bool(robot['stack']['autoaim'])}
+
+
 # Which readiness gates (arc_sim/backends/gazebo.py gates()) each status light stands for.
 LIGHTS = {'sensors': ('clock', 'odometry', 'lidar'), 'cv': ('detections', 'aim_solution'),
           'autoaim': ('gimbal',)}
@@ -166,7 +234,7 @@ def list_scenarios():
             default_mode = ('configured' if loaded['category'] == 'test' else
                             'nav' if robot['stack']['nav'] else
                             'aim' if robot['stack']['autoaim'] else 'manual')
-            item.update(name=loaded['name'], title=loaded['title'],
+            item.update(name=loaded['name'], title=loaded['title'], world=loaded['world'],
                         target_visibility=loaded['run']['target_visibility'],
                         description=loaded.get('description', ''),
                         category=loaded['category'], runnable=not problems, problems=problems,
@@ -517,10 +585,10 @@ class Launcher:
         if kind in ('gamepad', 'browser_keyboard'):
             self.want_controller.clear()
             self.stop_controller()
-        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent'):
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent', 'chassis'):
             raise ActionError('Unknown operator action')
         result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire'
-            else '/opponent' if kind == 'opponent' else '/control',
+            else '/opponent' if kind == 'opponent' else '/chassis' if kind == 'chassis' else '/control',
             body=dict(body, release=True) if kind == 'release' else body)
         if result is None:
             raise ActionError(reason)
@@ -538,12 +606,16 @@ class Launcher:
         return data
 
     def live_camera(self):
+        return self.live_camera_frame()[0]
+
+    def live_camera_frame(self):
+        """(JPEG bytes, the detection boxes of that frame as the bridge sent them, or None)."""
         result, reason = self._bridge('/camera.jpg', timeout=2.0)
         if result is None:
             raise ActionError(reason)
         if result[0] != 200:
             raise ActionError('no camera frame yet')
-        return result[1]
+        return result[1], getattr(result, 'pov', None)
 
     def _match_run(self, need_active=True):
         run = cli.status_data(deps=False, probe=False)['run']
@@ -922,6 +994,7 @@ class Launcher:
                 views.update(self._views[2])
         summary = backend.summary(loaded) if loaded else None
         raw = runs.read(run['dir']) if run else {}
+        given = provides(loaded, backend, run) if loaded else None
         return {
             'run': run, 'active': active, 'lights': lights, 'views': views, 'summary': summary,
             'scenario_name': loaded['name'] if loaded else None,
@@ -932,9 +1005,8 @@ class Launcher:
             'recordings': len((raw or {}).get('recordings', [])),
             'display': (raw or {}).get('display'),
             'view': run['view'] if run else None,
-            'camera': bool(loaded and backend.sentry(loaded)['sensors']['operator_camera']
-                           and not (backend.sentry(loaded)['stack']['nav']
-                                    and run.get('autonomy_profile') == 'practice')),
+            'camera': bool(given and given['camera']),
+            'provides': given,
             'faults': (loaded or {}).get('faults') or {},
             'modes': ({'detector': backend.sentry(loaded)['stack']['detector'],
                        'localization': backend.sentry(loaded)['stack'].get('localization', 'truth'),
@@ -1033,10 +1105,14 @@ def make_handler(launcher, port_ref):
             host = self.headers.get('Host', '')
             return host in (f'127.0.0.1:{port_ref[0]}', f'localhost:{port_ref[0]}')
 
-        def _send(self, code, body, content_type='application/json'):
+        def _send(self, code, body, content_type='application/json', policy=None, pov=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header('Content-Type', content_type)
+            if policy:
+                self.send_header('Content-Security-Policy', policy)
+            if pov:
+                self.send_header('X-Arc-Pov', pov)       # the frame's detection boxes, with the frame
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
@@ -1058,7 +1134,16 @@ def make_handler(launcher, port_ref):
                 if not self._allowed_host():
                     return self._send(403, {'error': 'bad host'})
                 with open(PAGE, 'rb') as handle:
-                    return self._send(200, handle.read(), 'text/html; charset=utf-8')
+                    return self._send(200, handle.read(), 'text/html; charset=utf-8', PAGE_POLICY)
+            if path in WEB_ASSETS:
+                # An <img> cannot send the token; like the page, the logo needs only a local Host.
+                if not self._allowed_host():
+                    return self._send(403, {'error': 'bad host'})
+                try:
+                    with open(os.path.join(ASSETS_DIR, os.path.basename(path)), 'rb') as handle:
+                        return self._send(200, handle.read(), WEB_ASSETS[path], "default-src 'none'")
+                except OSError:
+                    return self._send(404, {'error': 'no logo file'})
             if not path.startswith('/api/') or not self._authorized():
                 if not path.startswith('/api/'):
                     self._send(404, {'error': 'not found'})
@@ -1086,7 +1171,8 @@ def make_handler(launcher, port_ref):
                 return self._send(200, launcher.live_state())
             if path == '/api/live/camera.jpg':
                 try:
-                    return self._send(200, launcher.live_camera(), 'image/jpeg')
+                    jpeg, pov = launcher.live_camera_frame()
+                    return self._send(200, jpeg, 'image/jpeg', pov=pov)
                 except ActionError as error:
                     return self._send(404, {'error': str(error)})
             if path == '/api/match':

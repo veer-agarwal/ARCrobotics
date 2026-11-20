@@ -61,11 +61,13 @@ case "${1:-}" in
         cd /arc
         shooter=OFF
         [[ "${2:-}" != --shooter ]] || shooter=ON
-        exec colcon --log-base "${workspace}/log" build --executor sequential \
+        colcon --log-base "${workspace}/log" build --executor sequential \
             --build-base "${workspace}/build" --install-base "${workspace}/install" \
             --symlink-install --base-paths "${base_paths[@]}" \
             --packages-up-to sentry_autoaim_sim ultraviolet_odin1_nav ultraviolet_mission_manager ultraviolet_referee_sim \
             --cmake-args -DBUILD_TESTING=OFF -DARC_BUILD_SHOOTER="${shooter}" -DYOLO_CPP_ENABLE_NATIVE_TENSORRT=OFF
+        touch "${workspace}/.arc-sim-source-built"
+        exit 0
         ;;
     build-controls)
         shift

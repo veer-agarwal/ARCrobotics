@@ -23,7 +23,7 @@ import os
 import re
 import shlex
 
-from .. import hostgpu, contract, paths
+from .. import hostgpu, contract, paths, savedmap
 
 NAME = 'gazebo'
 CONTAINER = 'arc-sim'
@@ -36,13 +36,17 @@ DOCKER_DIR = os.path.join(paths.REPO_ROOT, 'docker')
 COMPOSE_FILE = os.path.join(DOCKER_DIR, 'compose.yaml')
 VERSIONS_FILE = os.path.join(DOCKER_DIR, 'versions.env')
 WORKSPACE = os.environ.get('ARC_WORKSPACE_DIR') or os.path.join(paths.REPO_ROOT, 'workspace')
+BUILD_STAMP = '.arc-sim-source-built'
 # Inside the container.
 ENTRY = '/arc/docker/entry.sh'
 RUNS_MOUNT = '/runs'
 # The dependencies the container mounts, read-only, at /deps/<name>.
 DEPS = {'CV_Detection': 'ARC_DEP_CV_DIR', 'controls_odin1_nav': 'ARC_DEP_CONTROLS_DIR'}
 # Named spawns sim.launch.py knows as start:=red / start:=blue.
-NAMED_STARTS = {('arc_2026_3v3', 'red_start'): 'red', ('arc_2026_3v3', 'blue_start'): 'blue'}
+NAMED_STARTS = {('arc_2026_3v3', 'red_start'): 'red', ('arc_2026_3v3', 'blue_start'): 'blue',
+                # WORLD_START_POSES in sim.launch.py: start:=red | blue follow the world.
+                ('arc_2027_sentry_tournament', 'red_start'): 'red',
+                ('arc_2027_sentry_tournament', 'blue_start'): 'blue'}
 # autoaim_sim.launch.py's CAPTURE_POINT: the opponent's trajectory is laid out around it.
 CAPTURE_POINT = (0.0, 0.0)
 PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
@@ -117,6 +121,14 @@ def capability_errors(scenario):
                 or r['chassis'] != 'mcu' or not r['sensors']['odin1_lidar']
                 or r.get('input') != 'nav'):
             errors.append('stack.nav requires odin_emulated, chassis mcu, Odin sensors, and input nav')
+        if r['stack'].get('map'):
+            if not r['stack']['nav']:
+                errors.append('stack.map requires a navigation control mode')
+            errors += savedmap.problems(r['stack']['map'])
+            try:
+                savedmap.container_path(r['stack']['map'])
+            except savedmap.MapError as error:
+                errors.append(str(error))
         if r.get('input') == 'nav' and not r['stack']['nav']:
             errors.append('input nav requires stack.nav and odin_emulated; select a navigation control mode')
         if r['stack']['detector'] != 'ground_truth':
@@ -242,6 +254,10 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     if robot['stack']['nav']:
         args.append('autonomy:=true')
         args.append('autonomy_profile:=' + scenario.get('autonomy_profile', 'validation'))
+        if scenario.get('mapping_only'):
+            args.append('profile_mapping_only:=true')
+        if robot['stack'].get('map'):
+            args.append('saved_map:=' + savedmap.container_path(robot['stack']['map']))
     # Opt-in, for every run started from this environment: the ROS /clock rate (sim.launch.py
     # ros_clock_hz). Unset: each launch's own default.
     clock_hz = os.environ.get('ARC_ROS_CLOCK_HZ', '').strip()
@@ -351,8 +367,27 @@ def compose(dock_env, gpu_file=None):
 
 
 def built():
-    return os.path.isfile(os.path.join(WORKSPACE, 'install', 'setup.bash')) and os.path.isdir(
-        os.path.join(WORKSPACE, 'install', 'sentry_autoaim_sim'))
+    """Whether compiled ArcSim packages match the current checkout.
+
+    Python, launch and XML files use the symlink install directly. C/C++ and
+    CMake changes need colcon again after a branch switch or local edit.
+    """
+    setup = os.path.join(WORKSPACE, 'install', 'setup.bash')
+    package = os.path.join(WORKSPACE, 'install', 'sentry_autoaim_sim')
+    stamp = os.path.join(WORKSPACE, BUILD_STAMP)
+    if not (os.path.isfile(setup) and os.path.isdir(package) and os.path.isfile(stamp)):
+        return False
+    built_at = os.path.getmtime(stamp)
+    compiled = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
+    for package_name in ('sentry_sim', 'sentry_autoaim_sim'):
+        root = os.path.join(paths.SIMULATION_DIR, package_name)
+        for directory, _subdirs, files in os.walk(root):
+            for name in files:
+                if (name in ('CMakeLists.txt', 'package.xml')
+                        or os.path.splitext(name)[1] in compiled):
+                    if os.path.getmtime(os.path.join(directory, name)) > built_at:
+                        return False
+    return True
 
 
 def missing_deps():
@@ -459,10 +494,16 @@ def view_shell(scenario, which, log_path, vnc_password=None):
                    '"$(ros2 pkg prefix sentry_sim)/share/sentry_sim/config/gui.config"')
     else:
         package, config = (('sentry_autoaim_sim', 'combined.rviz') if combined(scenario)
-                           else ('sentry_sim', 'sentry.rviz'))
+                           else ('sentry_sim', 'mapping.rviz' if scenario.get('mapping_only') else
+                                 'navigation.rviz' if sentry(scenario)['stack']['nav'] else 'sentry.rviz'))
         # A copy: the workspace is a symlink install, so RViz saving its config
         # on close would otherwise write into the repository's source file.
-        command = (f'cp "$(ros2 pkg prefix {package})/share/{package}/rviz/{config}" '
+        # Newly added layouts are immediately available through the source mount;
+        # a symlink install only discovers new files during a workspace rebuild.
+        layout_source = (f'/arc/simulation/{package}/rviz/{config}'
+                         if config in ('navigation.rviz', 'mapping.rviz') else
+                         f'$(ros2 pkg prefix {package})/share/{package}/rviz/{config}')
+        command = (f'cp "{layout_source}" '
                    f'/tmp/arc_view_{config} || exit 1; '
                    + (f"sed -i 's/Fixed Frame: odom/Fixed Frame: map/' /tmp/arc_view_{config}; "
                       if sentry(scenario)['stack']['nav'] else '') +
@@ -520,7 +561,11 @@ def required_topics(scenario):
     robot = sentry(scenario)
     names = ['/clock', '/robot/odometry', '/joint_states', '/tf']
     if robot['stack']['nav']:
-        names += ['/odin1/odometry_highfreq', '/map', '/odin1/cloud_obstacles_host_time']
+        names += ['/odin1/odometry_highfreq', '/map']
+        if not scenario.get('mapping_only'):
+            names += ['/odin1/cloud_obstacles_host_time']
+        else:
+            names += ['/mapping/occupancy']
         if scenario.get('control_mode') == 'full' or scenario.get('autonomy_profile') != 'practice':
             names += ['/mission/state']
     if robot['sensors']['odin1_lidar']:
@@ -587,12 +632,19 @@ def _gates(scenario):
     if robot['stack']['nav']:
         # One `ros2 lifecycle get` takes 6-9 s in a loaded Mac Docker VM (Python
         # start-up and discovery), so 5 s attempts never finish there.
-        attempts, probe, budget = ((5, ros_cli_s(5), 150) if hostgpu.host_kind() == 'macos'
-                                   else (12, 5, 90))
-        out += [('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100),
-                # A lost service response can leave ros2 lifecycle waiting forever.
-                # Bound each attempt so discovery / transport failures can retry.
-                ('Nav2 active', f'for i in $(seq {attempts}); do timeout -k 1 {probe} ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', budget)]
+        mac = hostgpu.host_kind() == 'macos'
+        attempts, probe, budget = (5, ros_cli_s(5), 150) if mac else (12, 5, 90)
+        if robot['stack'].get('map'):
+            tries, wait = (6, 150) if mac else (30, 45)
+            out.append(('Odin localized',
+                        f'for i in $(seq {tries}); do timeout {ros_cli_s(2)} ros2 topic echo --once --field data '
+                        '/odin1/localization_source std_msgs/msg/String 2>/dev/null | '
+                        'grep -q "LOCALIZED:" && exit 0; sleep 1; done; exit 1', wait))
+        out.append(('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100))
+        if not scenario.get('mapping_only'):
+            # A lost service response can leave ros2 lifecycle waiting forever.
+            # Bound each attempt so discovery / transport failures can retry.
+            out.append(('Nav2 active', f'for i in $(seq {attempts}); do timeout -k 1 {probe} ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', budget))
     if combined(scenario):
         visibility = scenario['run']['target_visibility']
         out.append(('plates', ' && '.join(_echo_once(t, 30, 'nav_msgs/msg/Odometry')
@@ -733,7 +785,9 @@ def services(scenario, run_name):
                    f'--config {shlex.quote(json_dumps(faults))} --chassis-source {source}')
         out['early'].append(('fault relay', _service_shell(
             'fault relay', '[f]ault_relay[.]py', command, log('fault_relay'))))
-    if robot['chassis'] == 'mcu':
+    # Mapping is stationary on the physical robot. It needs the Odin output and
+    # production map pipeline, but not the command/safety chain used to drive.
+    if robot['chassis'] == 'mcu' and not scenario.get('mapping_only'):
         d = adapter_defaults()
         signs = lambda *keys: ','.join(_num(d[k]) for k in keys)  # noqa: E731
         vmcu = ('v=virtual_mcu; exec python3 /arc/simulation/arc_hardware/$v.py '
@@ -1022,4 +1076,6 @@ def summary(scenario):
     if target:
         text += (f', auto-aim on, {target["id"]} ({target["motion"]["trajectory"]}) at '
                  f'({target["spawn"]["x"]:.2f}, {target["spawn"]["y"]:.2f})')
+    if robot['stack'].get('map'):
+        text += f', saved map {os.path.relpath(robot["stack"]["map"], paths.REPO_ROOT)}'
     return text + f', domain {scenario["ros"]["domain_id"]}'

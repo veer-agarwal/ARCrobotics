@@ -162,7 +162,7 @@ SIM_PASSTHROUGH = {
     # Production autonomy and the referee can share this launch's world and
     # Sentry. behavior_aim is false in Battle Practice because auto-aim owns
     # the existing Type C/gimbal path there.
-    'autonomy': 'false', 'autonomy_profile': 'validation', 'ros_clock_hz': '',
+    'autonomy': 'false', 'autonomy_profile': 'validation', 'ros_clock_hz': '', 'saved_map': '',
     'behavior_tree': '',
     'behavior': 'false', 'behavior_aim': 'true', 'referee_sim': 'false',
     # ArcSim hardware/fault layer (empty: sim.launch.py's defaults, unchanged).
@@ -343,7 +343,7 @@ def launch_setup(context):
     try:
         sentry_x, sentry_y, sentry_yaw = layout.sentry_pose(
             a['start'], a['x'], a['y'], a['yaw'], team, float(a['camera_standoff']), CAMERA_MOUNT[0],
-            layout.start_poses(os.path.join(sim_share, 'launch', 'sim.launch.py')))
+            layout.start_poses(os.path.join(sim_share, 'launch', 'sim.launch.py'), a['world']))
     except ValueError as error:
         raise RuntimeError(str(error)) from None
     camera_x, camera_y = layout.camera_xy(sentry_x, sentry_y, sentry_yaw, CAMERA_MOUNT[0])

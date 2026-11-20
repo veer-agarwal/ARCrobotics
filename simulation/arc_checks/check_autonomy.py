@@ -8,6 +8,7 @@ import time
 import urllib.request
 
 import rclpy
+from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
 from rclpy.time import Time
@@ -16,6 +17,7 @@ from action_msgs.srv import CancelGoal
 from sentry_sim.health import SENTRY_MAX_HP
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
+from nav2_msgs.action import NavigateToPose
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, Bool
 from cv_auto_aim_interfaces.msg import GimbalAttitude
@@ -25,6 +27,40 @@ from tf2_ros import Buffer, TransformListener
 from lifecycle_msgs.srv import GetState
 
 
+def load_saved_map(path):
+    """Read map_saver's binary PGM as nav2_map_server publishes it."""
+    import yaml
+    meta = yaml.safe_load(FilePath(path).read_text())
+    image = FilePath(meta['image'])
+    image = image if image.is_absolute() else FilePath(path).parent / image
+    raw = image.read_bytes()
+    fields, index = [], 0
+    while len(fields) < 4:
+        while raw[index:index + 1].isspace():
+            index += 1
+        if raw[index:index + 1] == b'#':
+            index = raw.index(b'\n', index) + 1
+            continue
+        end = index
+        while not raw[end:end + 1].isspace():
+            end += 1
+        fields.append(raw[index:end])
+        index = end
+    assert fields[0] == b'P5', 'saved map image is not a binary PGM'
+    width, height, maxval = (int(field) for field in fields[1:])
+    pixels = raw[index + 1:index + 1 + width * height]
+    assert len(pixels) == width * height, 'truncated PGM'
+    negate = int(meta.get('negate', 0))
+    free, occupied = float(meta['free_thresh']), float(meta['occupied_thresh'])
+    data = []
+    for row in range(height - 1, -1, -1):
+        for value in pixels[row * width:(row + 1) * width]:
+            shade = value / maxval if negate else (maxval - value) / maxval
+            data.append(100 if shade > occupied else 0 if shade < free else -1)
+    return dict(width=width, height=height, resolution=float(meta['resolution']),
+                origin=[float(v) for v in meta['origin']], data=data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', help='Persist sensor and costmap evidence before shutdown')
@@ -32,12 +68,16 @@ def main():
     parser.add_argument('--controls-sha')
     parser.add_argument('--max-linear-speed', type=float)
     parser.add_argument('--behavior', action='store_true')
+    parser.add_argument('--saved-map', default='')
+    parser.add_argument('--expected-start-x', type=float, default=-1.8)
+    parser.add_argument('--expected-start-y', type=float, default=-1.5)
     args = parser.parse_args()
+    saved = load_saved_map(args.saved_map) if args.saved_map else None
     profile = 'validation' if args.behavior else args.profile
     rclpy.init()
     node = Node('arc_autonomy_acceptance', parameter_overrides=[
         rclpy.parameter.Parameter('use_sim_time', value=True)])
-    latest, counts, trajectory, paths, parents, conflicts = {}, {}, [], [], {}, []
+    latest, counts, trajectory, map_trajectory, paths, parents, conflicts = {}, {}, [], [], [], {}, []
     peak_commands = {}
     def receive(topic, msg):
         latest[topic] = msg
@@ -82,8 +122,9 @@ def main():
         folder = FilePath(args.output_dir) / f'{snapshot_index:03d}'
         folder.mkdir(parents=True, exist_ok=True)
         snapshot_index += 1
+        positions = map_trajectory or trajectory
         evidence = {'simulation_time': node.get_clock().now().nanoseconds * 1e-9,
-                    'position': trajectory[-1] if trajectory else None,
+                    'position': positions[-1] if positions else None,
                     'plans_received': len(paths), 'stream_counts': counts,
                     'peak_commands': peak_commands, 'tf_parents': parents,
                     'transforms': {}, 'grids': {}, 'clouds': {}}
@@ -122,6 +163,13 @@ def main():
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=0.1)
+            try:
+                position = tf.lookup_transform('map', 'base_footprint', Time()).transform.translation
+                point = (position.x, position.y)
+                if not map_trajectory or point != map_trajectory[-1]:
+                    map_trajectory.append(point)
+            except Exception:
+                pass
             if time.monotonic() >= next_snapshot:
                 snapshot()
                 next_snapshot = time.monotonic() + 5
@@ -135,7 +183,22 @@ def main():
         wait(future.done, 10, name + ' state request timeout')
         assert future.result().current_state.id == 3, name + ' is not active'
         node.destroy_client(client)
+    direct_client = direct_handle = None
     def post_goal(x, y):
+        nonlocal direct_client, direct_handle
+        if saved:
+            direct_client = ActionClient(node, NavigateToPose, '/navigate_to_pose')
+            assert direct_client.wait_for_server(timeout_sec=10), 'NavigateToPose action is unavailable'
+            goal = NavigateToPose.Goal()
+            goal.pose.header.frame_id = 'map'
+            goal.pose.header.stamp = node.get_clock().now().to_msg()
+            goal.pose.pose.position.x, goal.pose.pose.position.y = x, y
+            goal.pose.pose.orientation.w = 1.0
+            future = direct_client.send_goal_async(goal)
+            wait(future.done, 10, 'NavigateToPose goal response timed out')
+            direct_handle = future.result()
+            assert direct_handle.accepted, 'Production Nav2 rejected the saved-map goal'
+            return
         data = json.dumps({'x': x, 'y': y, 'yaw': 0}).encode()
         request = urllib.request.Request('http://127.0.0.1:8767/goal', data=data,
                                          headers={'Content-Type': 'application/json'})
@@ -146,16 +209,22 @@ def main():
               'passed': False}
     try:
         required = {'/robot/odometry', '/arc/nav/odometry', '/odin1/odometry_highfreq', '/odin1/cloud_raw',
-                    '/mapping/cloud_filtered', '/map', '/odin1/cloud_obstacles',
+                    '/map', '/odin1/cloud_obstacles',
                     '/odin1/cloud_clearing', '/odin1/cloud_obstacles_host_time',
                     '/odin1/localization_source', '/mcu/bridge_healthy'}
+        if not saved:
+            required.add('/mapping/cloud_filtered')
         if profile == 'validation':
             required.add('/mission/state')
         wait(lambda: required <= latest.keys(), 90, 'Missing streams: ' + str(required - latest.keys()))
         assert 'SIMULATED' in latest['/odin1/localization_source'].data
-        with urllib.request.urlopen('http://127.0.0.1:8767/state', timeout=3) as response:
-            dashboard = json.load(response)
-        assert dashboard['autonomy']['enabled'] and dashboard['autonomy']['map_cells'] > 0
+        if saved:
+            wait(lambda: 'LOCALIZED:' in latest['/odin1/localization_source'].data, 20,
+                 'Simulated Odin did not relocalize: ' + latest['/odin1/localization_source'].data)
+        if not saved:
+            with urllib.request.urlopen('http://127.0.0.1:8767/state', timeout=3) as response:
+                dashboard = json.load(response)
+            assert dashboard['autonomy']['enabled'] and dashboard['autonomy']['map_cells'] > 0
         if profile == 'validation':
             jpeg = b''
             def camera_ready():
@@ -191,9 +260,15 @@ def main():
                 assert len(sources) == 1 and sources[0].node_name == 'fake_referee', sources
         assert latest['/mcu/bridge_healthy'].data
         nodes = dict(node.get_node_names_and_namespaces())
-        expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'mapping_cloud_filter',
-                    'octomap_server', 'mapping_occupancy_relay', 'odin_cloud_restamper',
+        live_mapping = {'mapping_cloud_filter', 'octomap_server', 'mapping_occupancy_relay'}
+        expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'odin_cloud_restamper',
                     'mcu_velocity_adapter'}
+        if saved:
+            expected |= {'localization_map_server', 'localization_map_lifecycle_manager'}
+            assert not live_mapping & nodes.keys(), ('Live OctoMap is running during navigation',
+                                                     live_mapping & nodes.keys())
+        else:
+            expected |= live_mapping
         assert expected <= nodes.keys(), expected - nodes.keys()
         expected_behavior = {'sentry_behavior', 'fake_referee',
                              'typec_gimbal_emulator', 'stm32_serial_bridge_node',
@@ -219,6 +294,16 @@ def main():
         for name in ('controller_server', 'planner_server', 'bt_navigator',
                      'velocity_smoother', 'collision_monitor'):
             lifecycle('/' + name)
+        if saved:
+            lifecycle('/localization_map_server')
+            publishers = {entry.node_name for entry in node.get_publishers_info_by_topic('/map')}
+            assert publishers == {'localization_map_server'}, publishers
+            served = latest['/map']
+            origin = served.info.origin.position
+            assert (served.info.width, served.info.height) == (saved['width'], saved['height'])
+            assert abs(served.info.resolution - saved['resolution']) < 1e-6
+            assert math.dist((origin.x, origin.y), saved['origin'][:2]) < 1e-6
+            assert list(served.data) == saved['data'], 'Map server output differs from saved map'
         for child in ('base_footprint', 'imu', 'lidar', 'turret_link'):
             assert tf.can_transform('map', child, Time()), child
         assert not conflicts, conflicts
@@ -246,17 +331,18 @@ def main():
                     pass
             assert len(processes) == 1, ('Expected exactly one selected production adapter', processes)
             report['production_adapter'] = dict(sha256=actual, script=str(script), pid=processes[0])
-            binary = FilePath('/arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/calibrated_octomap_server')
-            running = []
-            for exe in FilePath('/proc').glob('[0-9]*/exe'):
-                try:
-                    if exe.resolve() == binary.resolve():
-                        running.append(exe.parent.name)
-                except OSError:
-                    pass
-            assert len(running) == 1, ('Selected workspace mapping executable is not running', running)
-            report['production_mapping_binary'] = dict(path=str(binary.resolve()), pid=running[0],
-                sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
+            if not saved:
+                binary = FilePath('/arc/workspace/install/ultraviolet_odin1_nav/lib/ultraviolet_odin1_nav/calibrated_octomap_server')
+                running = []
+                for exe in FilePath('/proc').glob('[0-9]*/exe'):
+                    try:
+                        if exe.resolve() == binary.resolve():
+                            running.append(exe.parent.name)
+                    except OSError:
+                        pass
+                assert len(running) == 1, ('Selected workspace mapping executable is not running', running)
+                report['production_mapping_binary'] = dict(path=str(binary.resolve()), pid=running[0],
+                    sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
         if args.max_linear_speed is not None:
             from rcl_interfaces.srv import GetParameters
             client = node.create_client(GetParameters, '/mcu_velocity_adapter/get_parameters')
@@ -271,8 +357,11 @@ def main():
             node.destroy_client(client)
         grid = latest['/map']
         assert any(v == 0 for v in grid.data) and any(v > 50 for v in grid.data), 'No free/occupied sensor map'
-        start = trajectory[-1]
-        assert math.dist(start, (-1.8, -1.5)) < 0.5, ('Unexpected acceptance spawn', start)
+        assert map_trajectory, 'No localized map-frame robot pose'
+        positions = map_trajectory
+        start = positions[-1]
+        expected_start = (args.expected_start_x, args.expected_start_y)
+        assert math.dist(start, expected_start) < 0.5, ('Unexpected acceptance spawn', start)
         snapshot()
         if args.behavior:
             assert latest['/robot_status'].current_hp == SENTRY_MAX_HP     # full health, real HP
@@ -287,7 +376,7 @@ def main():
                     return {}
             wait(lambda: behavior().get('mission') == 'APPROACH_OBJECTIVE', 10,
                  'Behavior did not enter patrol')
-            wait(lambda: math.dist(start, trajectory[-1]) > 2.0, 180,
+            wait(lambda: math.dist(start, positions[-1]) > 2.0, 180,
                  'Behavior patrol did not move through production Nav2/chassis')
             wait(lambda: behavior().get('mode') == 'spin', 90,
                  'Behavior did not invoke production Nav2 Spin')
@@ -304,7 +393,7 @@ def main():
                     '/robot_status', 'current_hp', 100)
             wait(lambda: behavior().get('mission') == 'RECOVER_HOME', 10,
                  'Low HP did not select retreat')
-            wait(lambda: math.dist(trajectory[-1], (-1.8, -1.5)) < .35, 180,
+            wait(lambda: math.dist(positions[-1], (-1.8, -1.5)) < .35, 180,
                  'Retreat did not reach red home')
             referee({'action': 'end'}, '/game_status', 'game_progress', 5)
             wait(lambda: behavior().get('mode') == 'stopped', 10,
@@ -326,7 +415,7 @@ def main():
                 code = status.status_list[-1].status
                 if code in (5, 6):
                     raise AssertionError('Production Nav2 canceled/aborted: ' + str(code))
-                return code == 4 and math.dist(trajectory[-1], goal) < 0.35
+                return code == 4 and math.dist(positions[-1], goal) < 0.35
             wait(completed, 240, 'Navigation did not reach the goal')
         moving = {'/cmd_vel_nav', '/cmd_vel_smoothed', '/cmd_vel', '/arc/vmcu/cmd_vel', '/mcu/cmd_vel_echo'}
         assert moving <= latest.keys(), moving - latest.keys()
@@ -335,23 +424,23 @@ def main():
             assert peak_commands['/cmd_vel'] > args.max_linear_speed + .02, peak_commands
             assert .01 < peak_commands['/arc/vmcu/cmd_vel'] <= args.max_linear_speed + .002, peak_commands
             assert .01 < peak_commands['/mcu/cmd_vel_echo'] <= args.max_linear_speed + .002, peak_commands
-        assert math.dist(start, trajectory[-1]) > 2.0 or args.behavior
+        assert math.dist(start, positions[-1]) > 2.0 or args.behavior
         # Distance from robot center to the real 0.6 x 0.6 box at (0,-1.5).
-        clearance = min(math.hypot(max(abs(x)-0.3, 0), max(abs(y+1.5)-0.3, 0)) for x,y in trajectory)
+        clearance = min(math.hypot(max(abs(x)-0.3, 0), max(abs(y+1.5)-0.3, 0)) for x,y in positions)
         assert clearance > 0.39, ('Insufficient actual box clearance', clearance)
         assert paths and any(len(p) > 2 for p in paths), 'No production plan received'
         wait(lambda: abs(latest['/robot/odometry'].twist.twist.linear.x) < .02 and
                      abs(latest['/robot/odometry'].twist.twist.linear.y) < .02, 10, 'Robot did not stop')
-        report.update(passed=True, start=start, finish=trajectory[-1], minimum_box_clearance=clearance,
-                      samples=len(trajectory), stream_counts=counts, tf_parents=parents,
+        report.update(passed=True, start=start, finish=positions[-1], minimum_box_clearance=clearance,
+                      samples=len(positions), odometry_samples=len(trajectory), stream_counts=counts, tf_parents=parents,
                       peak_commands=peak_commands)
     except Exception as error:
         report['error'] = str(error)
         raise
     finally:
         report.update(stream_counts=counts, tf_parents=parents, peak_commands=peak_commands,
-                      samples=len(trajectory), plans_received=len(paths),
-                      finish=trajectory[-1] if trajectory else None)
+                      samples=len(map_trajectory), odometry_samples=len(trajectory), plans_received=len(paths),
+                      finish=map_trajectory[-1] if map_trajectory else None)
         try:
             snapshot(final=True)
         except Exception as error:

@@ -481,7 +481,11 @@
             <format>R8G8B8</format>
           </image>
           <clip>
-            <near>0.05</near>
+            <!-- 0.45 m, not 0.05: the camera link sits inside the CAD shell of the gimbal (cad_visuals),
+                 and with a nearer clip the image was the inside of the Sentry's own turret, with nothing
+                 of the arena or the opponent in it. The CAD visuals carry names, so the URDF-to-SDF
+                 conversion cannot give them a visibility flag for this camera to skip instead. -->
+            <near>0.45</near>
             <far>30</far>
           </clip>
           <!-- fx = width / (2 tan(hfov/2)), fy = fx (square pixels), principal point at the image

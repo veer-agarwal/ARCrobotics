@@ -5,8 +5,6 @@ map loading are omitted. Their output is explicitly emulated, while the real
 cloud processors, OctoMap and Nav2 actions run in this same launch/world.
 """
 import importlib.util
-import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -35,16 +33,8 @@ def simulation_time(value):
 
 
 def simulation_nav_overlay(profile):
-    overlay = profile.nav2_overlay()
-    for name in ('local_costmap', 'global_costmap'):
-        params = overlay[name][name]['ros__parameters']
-        # Bound the padded footprint, then leave a 10 cm cost gradient beyond
-        # it. The deployment's 22 cm inflation is inside its 42 cm footprint.
-        radius = max(math.hypot(x, y) for x, y in json.loads(params['footprint']))
-        radius += math.sqrt(2) * params['footprint_padding'] + 0.10
-        layer = params['inflation_layer']
-        layer['inflation_radius'] = max(layer['inflation_radius'], radius)
-    return overlay
+    """Use the selected Controls profile's costmap geometry and inflation unchanged."""
+    return profile.nav2_overlay()
 
 
 def referee_actions(root=None):
@@ -61,8 +51,16 @@ def referee_actions(root=None):
              'robot_id': 7, 'current_hp': SENTRY_MAX_HP, 'stage_remain_time': 180}])]
 
 
+SAVED_MAP_EXCLUDED = {'odin1_localization_rviz'}
+MAPPING_EXCLUDED = {'map_cloud_recorder', 'odin1_mapping_rviz'}
+
+
 def actions(profile='validation', mapping_only=False, behavior=False, behavior_aim=True,
-            referee=False, behavior_tree=''):
+            referee=False, behavior_tree='', saved_map=''):
+    if saved_map and mapping_only:
+        raise ValueError('profile_mapping_only and saved_map cannot be combined')
+    if saved_map and not os.path.isabs(saved_map):
+        raise ValueError('saved_map must be an absolute path: ' + saved_map)
     from ament_index_python.packages import get_package_share_directory
     from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
     from launch_ros.actions import Node
@@ -93,6 +91,8 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
     config = dict(params_file=nav_file, profile_params=nav_overlay,
                   mount_config=mount, occupancy_config=occupancy_file,
                   enable_chassis='false', visualize='false', foxglove='false')
+    if saved_map:
+        config['map_yaml'] = saved_map
     result = [SetLaunchConfiguration(k, v) for k, v in config.items()]
 
     def production_nodes(filename, excluded):
@@ -101,8 +101,7 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
         # No source patching, private launch attributes, or copied node lists.
         def sim_node(**kwargs):
             name = kwargs.get('name')
-            if name in excluded or (mapping_only and filename == 'odin1_navigation.launch.py'
-                                    and name not in ('obstacle_cloud_filter', 'odin_cloud_restamper')):
+            if name in excluded:
                 return LogInfo(msg=f"ArcSim replaces production hardware action: {name}")
             kwargs['parameters'] = list(kwargs.get('parameters', [])) + [{'use_sim_time': True}]
             if name == 'behavior_server':
@@ -112,8 +111,6 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
                 # default goal_pose subscription dispatching the same goal twice.
                 kwargs['remappings'] = list(kwargs.get('remappings', [])) + [
                     ('goal_pose', '/arc/nav/native_goal_pose')]
-            if name == 'mapping_occupancy_relay':
-                kwargs['remappings'] = [('/mapping/occupancy', '/map')]
             if filename == 'odin1_navigation.launch.py':
                 kwargs['remappings'] = list(kwargs.get('remappings', [])) + [
                     ('/robot/odometry', '/arc/nav/odometry')]
@@ -121,8 +118,20 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
         module.Node = sim_node
         return [a for a in module.generate_launch_description().entities if isinstance(a, Node)]
 
-    result += production_nodes('odin1_navigation.launch.py', {'mcu_velocity_adapter'})
-    result += production_nodes('odin1_mapping.launch.py', {'map_cloud_recorder', 'odin1_mapping_rviz'})
+    # The physical mapping run does not start Nav2 or its live-obstacle path.
+    # Those production nodes belong to navigation, after the map is saved.
+    if not mapping_only:
+        result += production_nodes('odin1_navigation.launch.py', {'mcu_velocity_adapter'})
+    if saved_map:
+        result += production_nodes('odin1_localization.launch.py', SAVED_MAP_EXCLUDED)
+    else:
+        result += production_nodes('odin1_mapping.launch.py', MAPPING_EXCLUDED)
+        # Keep the physical mapping interface intact. ArcSim's existing UI and
+        # live-navigation consumers use /map, so alias the same grid there.
+        result.append(Node(package='topic_tools', executable='relay',
+            name='mapping_map_alias', output='screen', parameters=[{
+                'use_sim_time': True, 'input_topic': '/mapping/occupancy',
+                'output_topic': '/map'}]))
     def optional_node(**kwargs):
         if ((mapping_only and kwargs.get('name') in ('nav_odometry_qos', 'foxglove_nav_goal'))
                 or (behavior and kwargs.get('name') == 'foxglove_nav_goal')):
@@ -140,7 +149,9 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
         optional_node(package='sentry_sim', executable='odin_output_emulator.py',
              name='simulated_odin_localization_output', output='screen',
              on_exit=Shutdown(reason='Simulated Odin output exited; autonomy cannot continue'),
-             parameters=[{'use_sim_time': True}]),
+             parameters=[{'use_sim_time': True, 'saved_map': saved_map,
+                 'simulated_odin_map': (str(Path(saved_map).with_name('sim_odin_map.json'))
+                                        if saved_map else '')}]),
         optional_node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
              name='planar_robot_frame', output='screen', parameters=[mount, {'use_sim_time': True}]),
         # The operator relay runs in Navigation mode only. In Match Autonomy

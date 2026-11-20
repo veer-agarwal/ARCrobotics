@@ -201,6 +201,7 @@ class StandIns(unittest.TestCase):
                 handle.write(text)
             os.chmod(path, 0o755)
         open(os.path.join(workspace, 'install', 'setup.bash'), 'w').close()
+        open(os.path.join(workspace, '.arc-sim-source-built'), 'w').close()
         real_git = shutil.which('git')
         # Stand-in dependencies, pinned for this test only, so the run is "at
         # pin" and nothing reads the real arc.repos or the real checkouts.

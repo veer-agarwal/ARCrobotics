@@ -20,7 +20,7 @@ Current responsibilities. No package split is required to operate or extend thes
 
 | Area | Current files |
 |---|---|
-| `worlds/` | `sentry_sim/worlds/` (`arc_arena.sdf`, `test_arena.sdf`, `make_arena.py`), `sentry_sim/models/armor_plate/` |
+| `worlds/` | `sentry_sim/worlds/` (`arc_arena.sdf`, `arc_sentry_tournament.sdf`, `test_arena.sdf`, `make_arena.py`), `sentry_sim/models/armor_plate/` |
 | robot model | `sentry_sim/urdf/`, `sentry_sim/meshes/`, `sentry_sim/scripts/{build_model,gen_visuals,gen_wheel_meshes,import_cad_meshes}.py` |
 | `virtual_hardware/` (behind the real robot's boards) | chassis: `sentry_sim/scripts/swerve_controller.py`, `sentry_sim/sentry_sim/swerve_kinematics.py`; gimbal: `sentry_autoaim_sim/scripts/typec_gimbal_emulator.py`, `sentry_autoaim_sim/sentry_autoaim_sim/typec.py`, `config/typec_sentry*.yaml` |
 | sensors | `sentry_sim/urdf/odin1.urdf.xacro`, `sentry_sim/config/gazebo_bridge.yaml` |

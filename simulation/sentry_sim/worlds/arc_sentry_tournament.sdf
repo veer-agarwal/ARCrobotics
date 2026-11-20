@@ -1,0 +1,58 @@
+<?xml version="1.0" ?>
+<!--
+  ARC 2027 Sentry Tournament field (ARCC Season 2 Events Manual v1.0, 4.2 and Figures 4-1 to 4-4).
+  Built like arc_arena.sdf: one static model, every element a box, same physics, lights and materials.
+  Frame: origin at the field centre, +X from the Red side to the Blue side, +Y toward the Red Starting
+  Zone's side. Floor top is z = 0.012, as in arc_arena.sdf. Units metres and radians.
+  Interior 5.0 x 5.0 m (x and y from -2.5 to 2.5). Perimeter wall 0.1 m thick, outside the interior,
+  0.5 m above the floor top (the manual gives no height for this field; 0.5 m is the 3v3 wall).
+  Starting Zones (visual only, 3 mm): Red x -2.5..-1.5, y 1.5..2.5; Blue x 1.5..2.5, y -2.5..-1.5.
+  Bunkers: 1.0 long x 0.17 thick x 0.422 tall, long axis at yaw atan2(0.8, 0.6) = 0.927295 rad (53.13 deg).
+    left  centre (-0.8, 0.05), ends (-1.1, -0.35) and (-0.5, 0.45)
+    right centre (0.8, -0.05), ends (0.5, -0.45) and (1.1, 0.35)
+  The field is point-symmetric about the origin. No Resupply Zone and no other obstacles.
+-->
+<sdf version="1.9">
+  <world name="arc_sentry_tournament">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.55 0.55 0.55 1</ambient>
+      <background>0.78 0.82 0.86 1</background>
+      <shadows>false</shadows>
+      <grid>false</grid>
+    </scene>
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.85 0.85 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.4 -0.9</direction>
+    </light>
+    <model name="arc_field">
+      <static>true</static>
+      <link name="field_link">
+        <visual name="floor_v"><pose>0.0000 0.0000 -0.0140 0 0 0</pose><geometry><box><size>6.0000 6.0000 0.0520</size></box></geometry><material><ambient>0.42 0.42 0.44 1</ambient><diffuse>0.42 0.42 0.44 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="floor_c"><pose>0.0000 0.0000 -0.0140 0 0 0</pose><geometry><box><size>6.0000 6.0000 0.0520</size></box></geometry></collision>
+        <visual name="perim_xp_v"><pose>2.5500 0.0000 0.2560 0 0 0</pose><geometry><box><size>0.1000 5.2000 0.5120</size></box></geometry><material><ambient>0.22 0.22 0.25 1</ambient><diffuse>0.22 0.22 0.25 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="perim_xp_c"><pose>2.5500 0.0000 0.2560 0 0 0</pose><geometry><box><size>0.1000 5.2000 0.5120</size></box></geometry></collision>
+        <visual name="perim_xm_v"><pose>-2.5500 0.0000 0.2560 0 0 0</pose><geometry><box><size>0.1000 5.2000 0.5120</size></box></geometry><material><ambient>0.22 0.22 0.25 1</ambient><diffuse>0.22 0.22 0.25 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="perim_xm_c"><pose>-2.5500 0.0000 0.2560 0 0 0</pose><geometry><box><size>0.1000 5.2000 0.5120</size></box></geometry></collision>
+        <visual name="perim_yp_v"><pose>0.0000 2.5500 0.2560 0 0 0</pose><geometry><box><size>5.0000 0.1000 0.5120</size></box></geometry><material><ambient>0.22 0.22 0.25 1</ambient><diffuse>0.22 0.22 0.25 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="perim_yp_c"><pose>0.0000 2.5500 0.2560 0 0 0</pose><geometry><box><size>5.0000 0.1000 0.5120</size></box></geometry></collision>
+        <visual name="perim_ym_v"><pose>0.0000 -2.5500 0.2560 0 0 0</pose><geometry><box><size>5.0000 0.1000 0.5120</size></box></geometry><material><ambient>0.22 0.22 0.25 1</ambient><diffuse>0.22 0.22 0.25 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="perim_ym_c"><pose>0.0000 -2.5500 0.2560 0 0 0</pose><geometry><box><size>5.0000 0.1000 0.5120</size></box></geometry></collision>
+        <visual name="bunker_left_v"><pose>-0.8000 0.0500 0.2230 0 0 0.927295</pose><geometry><box><size>1.0000 0.1700 0.4220</size></box></geometry><material><ambient>0.08 0.08 0.09 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="bunker_left_c"><pose>-0.8000 0.0500 0.2230 0 0 0.927295</pose><geometry><box><size>1.0000 0.1700 0.4220</size></box></geometry></collision>
+        <visual name="bunker_right_v"><pose>0.8000 -0.0500 0.2230 0 0 0.927295</pose><geometry><box><size>1.0000 0.1700 0.4220</size></box></geometry><material><ambient>0.08 0.08 0.09 1</ambient><diffuse>0.08 0.08 0.09 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual><collision name="bunker_right_c"><pose>0.8000 -0.0500 0.2230 0 0 0.927295</pose><geometry><box><size>1.0000 0.1700 0.4220</size></box></geometry></collision>
+        <visual name="zone_red_v"><pose>-2.0000 2.0000 0.0135 0 0 0</pose><geometry><box><size>1.0000 1.0000 0.0030</size></box></geometry><material><ambient>0.85 0.15 0.12 1</ambient><diffuse>0.85 0.15 0.12 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+        <visual name="zone_blue_v"><pose>2.0000 -2.0000 0.0135 0 0 0</pose><geometry><box><size>1.0000 1.0000 0.0030</size></box></geometry><material><ambient>0.12 0.30 0.90 1</ambient><diffuse>0.12 0.30 0.90 1</diffuse><specular>0.05 0.05 0.05 1</specular></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>

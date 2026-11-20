@@ -49,54 +49,69 @@ Expected result: `Bootstrap finished.`
 
 That is the whole command:
 
-1. Your browser opens the **ArcSim dashboard**, in **Operator** mode (the
-   switch top right; **Developer** adds metrics, logs, checks and saved
-   runs).
-2. Pick a scenario, and how to run it: **Visual / Interactive** (watch and
-   drive; Gazebo and RViz open whenever you like) or **Headless / Testing**
-   (no windows; for checks and repeat runs). **Sentry vs opponent (free
-   practice)** is our Sentry with
+1. Your browser opens the **ArcSim dashboard**, in **Operator** view (the
+   switch in the top bar; **Developer** adds metrics, logs, checks, saved
+   runs, rule editing and the engineering tests).
+
+   ![The dashboard when nothing is running: pick a world, pick who drives, press Start](docs/images/dashboard-setup.png)
+2. **1. Where and what:** pick a world. **Battle Practice** is our Sentry with
    its simulated Odin1 LiDAR and IMU, the real auto-aim pipeline (CV's
    tracker, processor and aim solver), the simulated gimbal board, and a
-   four-plate opponent. Operator mode shows runnable practice presets; Developer mode also shows engineering tests: spinning,
+   four-plate opponent. **Autonomy Practice** is the obstacle arena for patrol,
+   retreat and click-to-navigate. Developer view adds the **Sentry Tournament
+   duel** and, under **All scenarios**, the engineering tests: spinning,
    strafing, close and long range, an occluded target, a target that hides
    and reappears, stationary defence, degraded detections
    ([docs/SCENARIOS.md](docs/SCENARIOS.md)).
-3. Press **Start Simulation**. The status lights turn green one by one
-   (about a minute): backend, sensors, CV, auto-aim.
-4. When ready, click **Browser WASD** under Practice controls to drive in the
-   dashboard: hold W/S forward/back, A/D sideways, Q/E turn. Release the keys
+3. **2. Who drives:** **I drive** (keyboard or gamepad), **Click to go** (click
+   the map and Nav2 drives there) or **The robot's strategy** (Match Autonomy:
+   the Sentry follows its behavior rules). Then press **Start**. The readiness
+   checklist opens and its lines turn to ticks one by one (about a minute):
+   simulator, sensors, detection, auto-aim. Under **Advanced** in Developer
+   view, **Windows** chooses between **Gazebo and RViz available** (watch and
+   drive; open them whenever you like) and **Dashboard only** (no windows; for
+   checks and repeat runs).
+4. When ready, click **Drive with this keyboard** in the Drive panel on the
+   right: hold W/S forward/back, A/D sideways, Q/E turn. Release the keys
    to stop; Space stops and Esc releases control. Switching tabs or leaving the
-   browser window releases driving. **Terminal keyboard** selects the original
-   terminal controller instead. Nav2 scenarios disable both manual modes.
+   browser window releases driving. **Drive from the ./arc terminal** selects the
+   original terminal controller instead. Runs where Nav2 drives have no Drive panel.
+
+   ![A running Battle Practice: the map, the robot camera, and the Drive panel](docs/images/dashboard-live-drive.png)
 5. Watch it in the dashboard, no other window needed:
-   - **Tactical map:** the arena from above, both robots with their headings
-     and trails, the opponent's armor plates (green while the camera sees
-     armor), where the gimbal points. In dashed outline: where the CV stack
+   - **Tactical map:** the arena from above, both robots with their headings,
+     team labels and trails, the opponent's armor plates (green while the camera
+     sees armor), where the gimbal points. In dashed outline: where the CV stack
      *thinks* the opponent is. Solid is the simulator's truth.
-   - **Robot POV:** what the Sentry's camera sees. On in Sentry vs opponent
-     (free practice); other scenarios say "Camera disabled".
-   - **Game state:** Start / Pause / Reset Match and a timer. It is a
-     **placeholder**, not a referee: no damage is simulated, HP, ammo and heat
-     are only what you set by hand, and no official rule values exist yet
-     (`rules/arc2026.yaml`).
-6. Practise:
-   - **Reset Target**, **Reset Robot Poses** and **Reset Scenario** put
+   - **Robot camera:** what the Sentry's camera sees, as an inset on the map;
+     **Swap with map** makes it the large view. Runs without a camera list it
+     under **Not used in this run** with the reason.
+   - **Health, ammo, heat and the match timer** above the map, and **Match
+     controls** on the right. They are a **placeholder**, not a referee: no
+     damage is simulated, HP, ammo and heat are only what you set by hand, and
+     no official rule values exist yet (`rules/arc2026.yaml`).
+6. Practise. Under **More**, below the map:
+   - **Resets:** Reset Target, Reset Robot Poses and Reset Scenario put
      things back without restarting `./arc`.
-   - **Start Recording** records a ROS bag into the run's folder;
-     **Bookmark** marks a moment ("lost lock here").
-   - **Last run** shows the summary of the run you just did: aim error, how
-     often the aim was on the plate, lock time, tracker fps.
-7. In **Developer** mode: truth against the CV estimate, live metrics, the
-   log, Run Checks, Reset Metrics,
-   and every saved run with its aim-error timeline (Replay Last Run, Open Run
-   Folder).
+   - **Recording:** Start Recording records a ROS bag into the run's folder;
+     Add bookmark marks a moment ("lost lock here").
+   - **Runs:** the summary of the run you just did: aim error, how often the
+     aim was on the plate, lock time, tracker fps.
+7. In **Developer** view, also under More: live metrics, the log, Run checks,
+   Reset Metrics, and every saved run with its aim-error timeline (Replay Last
+   Run, Open Run Folder). When a run ends the page shows them as a review, with
+   **Start again**.
+
+The layout before this one is still available: add `?classic=1` to the address, or
+press **Classic** at the right of the More bar ([docs/DASHBOARD.md](docs/DASHBOARD.md#classic-layout)).
+The labels below in this guide are the new layout's; the classic layout keeps its own
+("Browser WASD", "Start Simulation", "Controls source").
 
 Gazebo runs headless (no window) to save the GPU. To see the world, press
-**Open Gazebo** or **Open RViz** in the dashboard. They open on the running
+**Open Gazebo** or **Open RViz** in the dashboard (More, Gazebo / RViz). They open on the running
 simulation, and you can close them any time; the simulation keeps running.
 
-**Terminal controller keys** (Browser WASD uses only the Sentry keys described above):
+**Terminal controller keys** (driving in the browser uses only the Sentry keys described above):
 
 | Key | Does |
 |---|---|
@@ -117,7 +132,8 @@ That is the real aim solver at work.
 
 ## 3. Check it works
 
-With a simulation running, press **Run Checks** in the page. It checks:
+With a simulation running, in Developer view press **Run checks** under More, then
+**Run Checks**. It checks:
 
 - clock, rates, the TF tree and real-time factor;
 - the LiDAR cloud and odometry;
@@ -128,11 +144,11 @@ With a simulation running, press **Run Checks** in the page. It checks:
   briefly paused (that check's 0.01 px limit holds only for a still target);
 - that aim metrics are logged.
 
-The result appears in the page's log: `LIVE CHECKS PASSED`.
+The result appears beside the button and in Logs: `LIVE CHECKS PASSED`.
 
 ## 4. Stop it
 
-Press **Stop Simulation** in the page, or `Ctrl+C` in the `./arc` terminal.
+Press **Stop** at the top right of the page, or `Ctrl+C` in the `./arc` terminal.
 `Ctrl+C` also closes the dashboard. Closing the browser tab does not stop
 anything.
 
@@ -196,24 +212,26 @@ purpose; the dashboard shows an orange banner while they run.
 | `The controls_odin1_nav simulator ... is running` | the old simulator is up on the same ROS domain | stop it (Ctrl+C in its terminal) |
 | `gate ... failed` | the world started but data is not flowing | read the log lines printed under the error; the full log path is printed at start |
 | `This scenario opens windows, but there is no DISPLAY` | `--debug-gui` over SSH | drop `--debug-gui`; the dashboard works over SSH (`./arc launcher --no-browser`, forward the port) |
-| Open Gazebo / Open RViz is greyed out: "Headless / Testing mode" | the run was started headless | stop it and start it again with **Visual / Interactive** |
+| Open Gazebo / Open RViz is greyed out: "started as Dashboard only" (classic layout: "Headless / Testing mode") | the run was started headless | stop it and start it again with Windows set to **Gazebo and RViz available** (classic: **Visual / Interactive**) |
 | Open Gazebo / Open RViz is greyed out: "started without a desktop display" | the run was started over SSH or from a terminal without a desktop | stop it and start it again from your desktop session |
 | **Open Gazebo** says it exited at once | Gazebo's GUI could not start (graphics) | its log is `runs/<run>/gazebo_window.log`; `--debug-gui` shows whether windows work at all |
 | the page shows a red box after Start | the start failed | the box gives arc's reason; the log below it has the details |
-| the keys do nothing | no manual input owner, a text field has focus, or Nav2 owns driving | choose Browser WASD and focus the page outside text fields; for Terminal keyboard focus the launcher terminal; autonomy uses navigation goals |
-| the page says "Lost contact with ArcSim" | `./arc` was stopped | run `./arc` again |
+| the keys do nothing | no manual input owner, a text field has focus, or Nav2 owns driving | choose Drive with this keyboard and focus the page outside text fields; for the terminal controller focus the launcher terminal; autonomy uses navigation goals |
+| the page says "ArcSim is not answering" (classic layout: "Lost contact with ArcSim") | `./arc` was stopped | run `./arc` again |
+| the page says "The dashboard bridge is not answering" and the map is stamped OLD DATA | the bridge in the container stopped; the simulation may still be running | press **Stop**, then Start again |
 | dependency is dirty or not at its pin | Stable refuses mutable dependencies | preserve the changes; use a separate clean pinned checkout for Stable or select the existing Controls checkout in Local Development |
 | `nvidia-smi`: `Driver/library version mismatch` | the NVIDIA driver updated but the old one is still loaded | reboot |
 | a scenario error | the file does not match `scenarios/schema.json` | the message names the field |
 
 ## Test an existing Controls checkout
 
-The dashboard's **Controls source** selector has two modes:
+The dashboard's **Controls code** choice (Setup, Advanced, Developer view; "Controls
+source" in the classic layout) has two modes:
 
-- **Stable:** clean dependencies at `arc.repos` pins; external environment overrides
+- **Pinned version (Stable):** clean dependencies at `arc.repos` pins; external environment overrides
   are ignored for this explicit mode. A dirty/non-pinned checkout is refused without
   changing its branch or files.
-- **Local Development:** enter the absolute path to your existing
+- **My local checkout (Local Development):** enter the absolute path to your existing
   `controls_odin1_nav` checkout. Uncommitted and untracked package edits are included.
   The checkout is mounted read-only at the same production path inside Docker.
   CV stays pinned. Nothing is copied into `deps/` and no Git checkout/push occurs.
@@ -226,7 +244,7 @@ checkout skips rebuilding. Source edits made during a build cause startup to fai
 stop before editing, then Start again. Reset Scenario retains the chosen source mode.
 New external package dependencies still need explicit image/build dependency support.
 
-For a controlled demonstration, select **Jetson autonomy**, enable **Demonstrate
+For a controlled demonstration, select **Autonomy Practice**, enable **Demonstrate
 production speed limit: 0.1 m/s**, and click **Verify local autonomy and stop**.
 This applies a ROS parameter to the actual production MCU adapter, without editing
 production source. The operation checks the read-only Docker mount, adapter source
@@ -307,7 +325,7 @@ does not verify GPU rendering. The acceptance command exercises GPU LiDAR,
 camera, mapping, navigation around the box, the production MCU path, and shutdown.
 It saves logs and snapshots under `runs/*autonomy-verification*/`.
 
-For a local AGX desktop, run `./arc`, select **Jetson autonomy**, choose Visual,
+For a local AGX desktop, run `./arc`, select **Autonomy Practice** and **Click to go**,
 and Start. Use goal **(1.2, -0.7)**. Open Gazebo/RViz from the dashboard.
 For an SSH-only session, forward the dashboard from your laptop:
 
@@ -324,7 +342,7 @@ sudo -v
 ```
 
 Open the full token-bearing URL printed by the launcher in your laptop browser.
-Choose Headless / Testing; the map and POV remain available, but remote Gazebo/RViz
+Choose Windows: Dashboard only (Headless / Testing); the map and robot camera remain available, but remote Gazebo/RViz
 windows require a desktop session. Keep the SSH session open. Stop with the
 dashboard's Stop button or `./arc down` on the AGX. Headless still requires GPU
 rendering for LiDAR and camera. If startup reports software rendering or a GPU/EGL
@@ -351,14 +369,13 @@ For interactive navigation, start the normal workspace:
 ./arc
 ```
 
-Select **Jetson autonomy — production Nav2 / emulated Odin pose**, choose Visual,
-and press **Start**. The dashboard retains the tactical map and robot POV. Its
-Nav2 controls show the pose source, mapped-cell count, and mission state. Once
-mapping is visible, use the default goal **X=1.2, Y=-0.7** and press **Send Nav2
-goal**. Alternatively, enable **Click map to navigate** in Practice controls and
-click a clear destination on the tactical map. The marker records a request, not
-confirmed Nav2 acceptance or arrival; goals face +X. Click navigation still needs
-live acceptance. The Sentry starts at (-1.8, -1.5) and should navigate around the green box.
+Select **Autonomy Practice** and **Click to go**, and press **Start**. The dashboard
+shows the tactical map and, with Full diagnostics, the robot camera. The **Go to a
+point** panel shows the pose source and whether the map is available. Once
+mapping is visible, use the default goal **X=1.2, Y=-0.7** and press **Go**.
+Alternatively, tick **Click map to navigate** and click a clear destination on the
+tactical map. The marker appears at once and then says what became of the goal:
+sent, Nav2 driving, arrived, canceled or failed; goals face +X. The Sentry starts at (-1.8, -1.5) and should navigate around the green box.
 Goals must be in observed free space. Unknown space remains forbidden by the
 production planner. Use **Open RViz** to see `/map`, `/plan`, point clouds and TF;
 RViz's **2D Goal Pose** also feeds the existing production goal interface.

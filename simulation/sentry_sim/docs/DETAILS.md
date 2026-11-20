@@ -26,6 +26,7 @@ sentry_sim/
   scripts/build_model.py          xacro -> URDF -> `gz sdf -p` SDF, body-frame fdir1 for mecanum (used by the launch)
   scripts/chase_cam.py            Gazebo GUI camera modes: third-person follow / first-person (rqt) / free (V in teleop)
   worlds/arc_arena.sdf            12 x 8 m ARC 3v3-style field (ramps + railed high ground, bumpy road)
+  worlds/arc_sentry_tournament.sdf  5 x 5 m ARC 2027 Sentry Tournament field (two bunkers)
   worlds/test_arena.sdf           simple rectangular room with ramps and boxes
   worlds/make_arena.py            generates arc_arena.sdf (edit + rerun instead of hand-editing the sdf)
   launch/gazebo_bridge.launch.py  Dedicated Part 2 bridge startup
@@ -62,9 +63,9 @@ ros2 launch sentry_sim sim.launch.py with_camera:=true foxglove:=true
 
 | arg | default | meaning |
 |---|---|---|
-| `world` | `arc_arena` | `arc_arena` or `test_arena` (worlds/<name>.sdf) |
+| `world` | `arc_arena` | `arc_arena`, `arc_sentry_tournament` or `test_arena` (worlds/<name>.sdf) |
 | `drive` | `swerve` | `swerve`, `mecanum` or `xdrive`; passed to the xacro, `swerve_controller`, `wheel_odometry` (and `build_model.py` for the non-swerve SDF). See Drivetrains |
-| `start` | `red` | `red`, `blue` or `custom` (custom uses `x y yaw`) |
+| `start` | `red` | `red`, `blue` or `custom` (custom uses `x y yaw`); `arc_sentry_tournament` has its own Starting Zones (`WORLD_START_POSES`) |
 | `x`, `y`, `yaw` | red start pose | spawn pose (m, m, rad) when `start:=custom` |
 | `headless` | `false` | gz server only with headless rendering; implies `gui:=false rviz:=false` |
 | `gui` | `!headless` | run the Gazebo GUI |
