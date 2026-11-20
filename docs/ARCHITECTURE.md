@@ -53,11 +53,13 @@ own a different deployment container and physical devices.
 | Goal | dashboard numeric/map-click goal → `/goal_pose` → NavigateToPose | Existing production `foxglove_nav_goal.py` |
 | Velocity | `/cmd_vel_nav` → `/cmd_vel_smoothed` → `/cmd_vel` | Production Nav2, smoother, collision monitor |
 | Actuation | `/cmd_vel` → serial PTY → `/arc/vmcu/cmd_vel` → wheel joints | Production MCU adapter + virtual MCU + simulated motors |
-| Decisions | referee inputs → XML strategy → Nav2 actions + `/mission/state` | ArcSim BehaviorTree.CPP executor in Match Autonomy; production mission policy retained in Navigation validation |
+| Decisions | referee inputs + dashboard ammo → XML rules → XML strategy → Nav2 actions + `/mission/state` | ArcSim BehaviorTree.CPP executor in Match Autonomy; production mission policy retained in Navigation validation |
 
 The November 5 XML migration is detailed in [XML strategy](XML_STRATEGY.md).
 Match Autonomy replaces the Python policy/dispatcher pair with `sentry_tree`;
 it omits the operator-goal relay so mission navigation has one owner.
+Rule boxes in `sentry_rules.xml` choose the action; `sentry_match.xml` keeps
+the guards, actions and poses.
 
 The emulator retains the complete static TF set for late subscribers. Model TF
 is private before filtering; production owns the body/IMU transforms. `/clock`
@@ -791,6 +793,7 @@ Gazebo arena geometry and its generator.
 | File | Responsibility |
 |---|---|
 | [arc_arena.sdf](../simulation/sentry_sim/worlds/arc_arena.sdf) | Gazebo model/world geometry and system configuration. |
+| [arc_sentry_tournament.sdf](../simulation/sentry_sim/worlds/arc_sentry_tournament.sdf) | Gazebo geometry of the ARC 2027 Sentry Tournament field, built like arc_arena.sdf. |
 | [make_arena.py](../simulation/sentry_sim/worlds/make_arena.py) | Generate the ARC arena SDF from the field geometry definitions. |
 | [test_arena.sdf](../simulation/sentry_sim/worlds/test_arena.sdf) | Gazebo model/world geometry and system configuration. |
 

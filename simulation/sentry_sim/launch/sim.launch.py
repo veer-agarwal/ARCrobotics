@@ -24,6 +24,8 @@ Launch arguments
                                                                     body frame; swerve spawns from -topic robot_description.
   start       red | blue | custom                          (red)   red: x=-5.25 y=0 yaw=0
                                                                    blue: x=5.25 y=0 yaw=3.14159
+                                                                   (arc_sentry_tournament: its own Starting
+                                                                   Zones, WORLD_START_POSES)
   x y yaw     spawn pose, used only when start:=custom     (red pose)
   headless    true => gz server only with --headless-rendering, no GUI, no RViz   (false)
   gui         run the Gazebo GUI client                    (not headless)
@@ -113,6 +115,15 @@ from sentry_sim import components, namespacing
 START_POSES = {
     'red': (-5.25, 0.0, 0.0),
     'blue': (5.25, 0.0, math.pi),
+}
+# Worlds with Starting Zones of their own: start:=red | blue uses these for the world named here and
+# START_POSES otherwise. scenarios/worlds.yaml names the same poses red_start / blue_start.
+WORLD_START_POSES = {
+    # worlds/arc_sentry_tournament.sdf: the Starting Zone centres, facing the field centre.
+    'arc_sentry_tournament': {
+        'red': (-2.0, 2.0, -math.pi / 4),
+        'blue': (2.0, -2.0, 3 * math.pi / 4),
+    },
 }
 
 # Swerve controller parameters (CONTRACT.md). Geometry must match urdf/sentry_dims.xacro.
@@ -459,7 +470,7 @@ def launch_setup(context, *args, **kwargs):
         'aim_gimbal', 'shooter', 'gz_resource_path', 'lite', 'standalone', 'enable_lidar', 'enable_camera',
         'enable_rviz', 'control_rate', 'real_time_factor', 'namespace', 'chassis_cmd_topic',
         'raw_sensor_topics', 'autonomy', 'autonomy_profile', 'ros_clock_hz', 'profile_mapping_only',
-        'behavior', 'behavior_aim', 'referee_sim', 'behavior_tree')}
+        'behavior', 'behavior_aim', 'referee_sim', 'behavior_tree', 'saved_map')}
 
     try:
         ns = namespacing.validate(lc['namespace'])
@@ -501,8 +512,9 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- spawn pose -------------------------------------------------------------------------
     start = lc['start'].strip().lower()
-    if start in START_POSES:
-        x, y, yaw = (str(v) for v in START_POSES[start])
+    poses = WORLD_START_POSES.get(world, START_POSES)
+    if start in poses:
+        x, y, yaw = (str(v) for v in poses[start])
     elif start == 'custom':
         x, y, yaw = lc['x'], lc['y'], lc['yaw']
     else:
@@ -709,7 +721,8 @@ def launch_setup(context, *args, **kwargs):
                                         behavior=_as_bool(lc['behavior']),
                                         behavior_aim=_as_bool(lc['behavior_aim']),
                                         referee=_as_bool(lc['referee_sim']),
-                                        behavior_tree=lc['behavior_tree']))
+                                        behavior_tree=lc['behavior_tree'],
+                                        saved_map=lc['saved_map']))
     elif _as_bool(lc['referee_sim']):
         from sentry_sim.autonomy import referee_actions
         actions.extend(referee_actions())
@@ -779,7 +792,12 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- visualisation / tooling ------------------------------------------------------------
     if rviz:
-        rviz_path = os.path.join(pkg, 'rviz', 'sentry.rviz')
+        rviz_config = ('mapping.rviz' if _as_bool(lc['profile_mapping_only']) else
+                       'navigation.rviz') if autonomy else 'sentry.rviz'
+        rviz_path = os.path.join(pkg, 'rviz', rviz_config)
+        source_layout = os.path.join('/arc/simulation/sentry_sim/rviz', rviz_config)
+        if os.path.isfile(source_layout):
+            rviz_path = source_layout
         if autonomy:
             with open(rviz_path) as f:
                 rviz_text = f.read().replace('Fixed Frame: odom', 'Fixed Frame: map')
@@ -859,6 +877,8 @@ def generate_launch_description():
                                           'practice or Match Autonomy 100, otherwise every tick). Physics unchanged.'),
         DeclareLaunchArgument('profile_mapping_only', default_value='false',
                               description='Benchmark isolation only: omit navigation and mission nodes'),
+        DeclareLaunchArgument('saved_map', default_value='',
+                              description='paired Nav2 YAML for saved-map localization; empty maps live'),
         DeclareLaunchArgument('behavior', default_value='false',
                               description='run referee-driven production-review Sentry behavior'),
         DeclareLaunchArgument('behavior_tree', default_value='',

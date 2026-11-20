@@ -94,6 +94,41 @@
          display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .pov img { width: 100%; height: 100%; object-fit: contain; display: none; }
   .pov .msg { color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
+  /* Detection boxes: a canvas over the image and under the Type C HUD; nothing is drawn into the image. */
+  .pov canvas.pov-boxes { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none;
+                          background: none; border-radius: 0; }
+  .pov-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .pov-tools label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .pov-tools small { color: var(--muted); }
+  .typec-hud { position: absolute; inset: 0; z-index: 2; opacity: 0; pointer-events: none;
+               color: #fff; container-type: inline-size; text-shadow: 0 1px 3px #000, 0 0 2px #000;
+               font: 800 clamp(6px, 1.45cqw, 12px)/1.35 Arial, sans-serif; }
+  .typec-hud.visible { opacity: 1; }
+  .typec-build { position: absolute; left: 6.2%; top: 5%; color: #4bd6e5; font-size: 1.18em; }
+  .typec-fields { position: absolute; top: 57%; display: grid; grid-template-columns: auto auto;
+                  gap: .22em .65em; align-items: baseline; }
+  .typec-fields.left { left: 6.2%; }
+  .typec-fields.right { left: 58%; }
+  .typec-fields .label { color: #fff; }
+  .typec-fields .value { min-width: 6.5em; color: #ef5555; white-space: nowrap; }
+  .typec-fields .value.white { color: #fff; }
+  .typec-fields .value.cyan { color: #4bd6e5; }
+  .typec-fields .value.green { color: #4cd06a; }
+  .typec-fields .value.yellow { color: #f4d348; }
+  .typec-fields .value.orange { color: #f19a3c; }
+  .typec-fields .value.pink { color: #f46296; }
+  .typec-crosshair i { position: absolute; display: block; opacity: .9; }
+  .typec-crosshair .h { left: 37%; top: 50%; width: 26%; border-top: max(1px, .18cqw) solid #fff; }
+  .typec-crosshair .v { left: 50%; top: 31.5%; height: 37%; border-left: max(1px, .18cqw) solid #fff; }
+  .typec-crosshair .r1, .typec-crosshair .r2, .typec-crosshair .r3 {
+    left: 42.2%; width: 15.6%; border-top: max(1px, .12cqw) solid #f4d348; }
+  .typec-crosshair .r1 { top: 45.4%; } .typec-crosshair .r2 { top: 47.7%; } .typec-crosshair .r3 { top: 52.3%; }
+  .typec-power-bar { position: absolute; left: 46.875%; top: 49.074%; width: 22.917%; height: 3.704%;
+                     border: max(1px, .105cqw) solid #4cd06a; box-sizing: border-box; }
+  .typec-power-fill { position: absolute; left: 0; top: 50%; width: 0; height: 45%;
+                      transform: translateY(-50%); background: #4cd06a; }
+  .pov img.typec-logo { position: absolute; right: 2.5%; bottom: 2.5%; width: 14%; height: auto;
+                        object-fit: contain; display: block; opacity: .86; filter: drop-shadow(0 1px 2px #000); }
   .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 600;
            background: var(--tile); }
   .badge.running { background: var(--ok); color: #fff; }
@@ -117,16 +152,403 @@
                                   letter-spacing: .06em; }
   details.card.compact[open] > summary { border-bottom: 1px solid var(--line); }
   details.card.compact > .compact-body { padding: 12px 14px 14px; }
+  .rule-box, .rule-otherwise { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .rule-box { margin-bottom: 8px; }
+  .rule-box.invalid, .rule-otherwise.invalid { outline: 2px solid var(--danger); outline-offset: -1px; }
+  .rule-box.firing, .rule-otherwise.firing { border-color: var(--ok); box-shadow: inset 4px 0 0 var(--ok); }
+  .rule-box.drop-before { border-top: 3px solid var(--accent); }
+  .rule-box.drop-after { border-bottom: 3px solid var(--accent); }
+  .rule-head { display: flex; gap: 8px; align-items: center; }
+  .rule-head input[type=text] { flex: 1; width: auto; min-width: 0; font-weight: 600; padding: 5px 7px; }
+  .rule-head .rule-title { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .rule-grip { cursor: grab; color: var(--muted); padding: 0 4px; user-select: none; font-size: 18px; line-height: 1; }
+  .rule-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .rule-row > b { width: 68px; flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .rule-row select, .rule-row input[type=text] { width: auto; max-width: 100%; padding: 5px 7px; font-size: 13px; }
+  .rule-row input.rule-value { width: 76px; font-variant-numeric: tabular-nums; }
+  .rule-row.bad select, .rule-row.bad input { border-color: var(--danger); }
+  .rule-small { padding: 3px 9px; font-size: 12px; font-weight: 500; }
+  .rule-reason { color: var(--danger); font-size: 13px; margin-top: 6px; }
+  .rule-reason:empty { display: none; }
+  .rule-warn { background: rgba(217, 154, 0, .16); border-left: 3px solid var(--pending); border-radius: 4px;
+               padding: 5px 9px; margin-top: 6px; font-size: 13px; }
+  .rule-note { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .rule-dirty { color: var(--pending); font-weight: 600; font-size: 13px; }
+  .rule-firing[hidden] { display: none; }
+  .rule-history { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+  .rule-history li { display: flex; gap: 8px; align-items: center; justify-content: space-between;
+                     padding: 4px 0; border-top: 1px solid var(--line); }
+  .rules-upload { border: 1px dashed var(--edge); border-radius: 6px; padding: 6px 8px;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px;
+    font-size: 12px; flex: none; }
+  .rules-upload.dragover { border-color: var(--accent); background: var(--select); }
+  #rules-upload-status { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+</style>
+<style id="v2-style">
+  /* ---- the redesigned layout. Every rule is scoped to body.layout-v2, so ?classic=1
+          (which never sets that class) renders from the rules above alone. ---- */
+  body.layout-v2 {
+    --bg: #0e1217; --card: #141a21; --text: #e6eaef; --muted: #a9b5c1; --line: #27303a;
+    --accent: #b592f5; --accent-text: #15101f; --danger: #ff8585; --danger-bg: #3a1518;
+    --ok: #5fd08a; --pending: #f0b849; --off: #8b97a3; --tile: #1b232c; --rec: #ff8585;
+    --edge: #8492a0; --stop: #ff8f6b; --stop-text: #1d0f08; --select: #211c33;
+    --warn-bg: #3a2a08; --warn-text: #ffe2a8; --danger-text: #ffd0d0;
+    --head: "Avenir Next", Avenir, "Century Gothic", "URW Gothic", Futura, "Segoe UI", system-ui, sans-serif;
+    --body: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "DejaVu Sans", sans-serif;
+    background: var(--bg); color: var(--text); font: 14px/1.45 var(--body);
+    height: 100vh; height: 100dvh; overflow: hidden;
+  }
+  body.layout-v2 > main { display: none; }
+  body.layout-v2 [hidden] { display: none !important; }
+  body.layout-v2 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  body.layout-v2 .dot, body.layout-v2 .recdot { animation: none; }
+  @media (prefers-reduced-motion: reduce) {
+    body.layout-v2 *, body.layout-v2 *::before, body.layout-v2 *::after { animation: none !important; transition: none !important; }
+  }
+
+  /* controls: one look, at least 44 px tall */
+  body.layout-v2 button, body.layout-v2 select, body.layout-v2 input[type=text], body.layout-v2 input[type=number] {
+    min-height: 44px; font: inherit; border-radius: 8px; border: 1px solid var(--edge);
+    background: var(--tile); color: var(--text); padding: 0 12px; width: auto; max-width: 100%;
+  }
+  body.layout-v2 button { font-weight: 600; cursor: pointer; }
+  body.layout-v2 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  body.layout-v2 button:disabled, body.layout-v2 select:disabled, body.layout-v2 input:disabled {
+    opacity: 1; color: var(--off); border-style: dashed; background: transparent; cursor: not-allowed; }
+  body.layout-v2 button.rec { border-color: var(--rec); color: var(--rec); }
+  body.layout-v2 button.rec.on { background: var(--rec); color: var(--stop-text); }
+  body.layout-v2 label:has(> input[type=checkbox]) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+  body.layout-v2 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+  body.layout-v2 .badge { background: var(--tile); color: var(--text); border: 1px solid var(--line); }
+  body.layout-v2 .badge.running { background: var(--ok); color: #07140c; border-color: var(--ok); }
+  body.layout-v2 .badge.paused { background: var(--pending); color: #1a1203; border-color: var(--pending); }
+  body.layout-v2 .badge.ended { background: var(--danger); color: #1f0808; border-color: var(--danger); }
+  body.layout-v2 .tile { background: var(--tile); }
+  body.layout-v2 pre.scroll { max-height: 34vh; color: var(--muted); }
+  body.layout-v2 summary { cursor: pointer; }
+
+  /* frame */
+  #v2 { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; position: relative; }
+  #topbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; margin: 0; padding: 6px 12px; min-height: 56px;
+            background: var(--card); border-bottom: 1px solid var(--line); }
+  #brand { flex: none; display: flex; align-items: center; }
+  #brand img { height: 34px; max-width: 160px; display: block; }
+  #logo-text { font: 600 12px/1.25 var(--head); color: var(--muted); max-width: 130px; }
+  #where { flex: 1 1 auto; min-width: 0; }
+  #v2-title { font: 600 17px/1.25 var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #v2-state { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+              font-variant-numeric: tabular-nums; }
+  #pills { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
+  body.layout-v2 .pill { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px;
+          border: 1px solid var(--line); border-radius: 999px; background: var(--tile); color: var(--text);
+          font: 500 13px var(--body); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  body.layout-v2 button.pill { border-color: var(--edge); }
+  .pill .mark { font-weight: 700; }
+  .pill.ok .mark { color: var(--ok); } .pill.pending .mark { color: var(--pending); }
+  .pill.fail .mark { color: var(--danger); } .pill.off .mark { color: var(--off); }
+  .pill.fail, .pill.stale { border-color: var(--pending); }
+  .pill.stale .mark { color: var(--pending); }
+  body.layout-v2 #rec-state { color: var(--rec); font-size: 13px; white-space: nowrap; }
+  body.layout-v2 .recdot { margin-right: 6px; }
+  body.layout-v2 .modes { margin-left: 0; border-color: var(--edge); flex: none; }
+  body.layout-v2 .modes button { border: 0; border-radius: 0; background: var(--tile); font-weight: 600; }
+  body.layout-v2 .modes button.on { background: var(--accent); color: var(--accent-text); }
+  body.layout-v2 #stop { flex: none; min-width: 104px; background: var(--stop); border-color: var(--stop);
+                         color: var(--stop-text); font: 700 15px var(--head); }
+  body.layout-v2 #stop:disabled { background: transparent; border-color: var(--edge); color: var(--off); }
+
+  #readiness { position: absolute; top: 62px; right: 12px; width: min(460px, calc(100vw - 24px)); z-index: 30;
+               background: var(--card); border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px;
+               max-height: calc(100% - 80px); overflow: auto; }
+  #readiness h3 { margin: 0 0 8px; font: 600 15px var(--head); display: flex; justify-content: space-between; align-items: center; }
+  body.layout-v2 #readiness .active-name { font: 600 14px var(--head); }
+  body.layout-v2 #lights { display: block; margin-top: 8px !important; }
+  body.layout-v2 .light { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 8px 0; }
+  body.layout-v2 .light .state { color: var(--muted); margin: 2px 0 0 26px; }
+  body.layout-v2 .light .dot { width: 18px; height: 18px; border-radius: 4px; background: transparent; color: var(--off);
+                               font-size: 14px; line-height: 18px; text-align: center; font-weight: 700; }
+  body.layout-v2 .light .dot::after { content: "\25CB"; }
+  body.layout-v2 .light.ok .dot { color: var(--ok); } body.layout-v2 .light.ok .dot::after { content: "\2713"; }
+  body.layout-v2 .light.pending .dot, body.layout-v2 .light.idle .dot { color: var(--pending); }
+  body.layout-v2 .light.pending .dot::after, body.layout-v2 .light.idle .dot::after { content: "\2026"; }
+  body.layout-v2 .light.fail .dot { color: var(--danger); } body.layout-v2 .light.fail .dot::after { content: "\2715"; }
+  body.layout-v2 .light.na .dot::after { content: "\2013"; }
+
+  /* messages: errors, faults, stale data, results of the last action */
+  #messages { display: flex; flex-direction: column; gap: 6px; }
+  body.layout-v2 #messages > * { margin: 0; border-radius: 10px; padding: 8px 12px; font-size: 13px; }
+  body.layout-v2 .error { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger); }
+  .alert-warn, body.layout-v2 .fault-banner { background: var(--warn-bg); color: var(--warn-text);
+                                            border: 1px solid var(--pending); font-weight: 600; }
+  body.layout-v2 #practice-note { background: var(--tile); border: 1px solid var(--line); color: var(--text); min-height: 0; }
+  body.layout-v2 #practice-note:empty { display: none; }
+
+  /* Setup and Review scroll; Live never does */
+  #work { min-height: 0; min-width: 0; position: relative; }
+  body.state-setup #work, body.state-review #work { overflow: auto; padding: 20px 24px 48px; }
+  body.state-setup #messages, body.state-review #messages { max-width: 1120px; margin: 0 auto 14px; }
+  .screen { max-width: 1120px; margin: 0 auto; }
+  .screen h1 { font: 600 28px/1.2 var(--head); margin: 0 0 6px; }
+  body.layout-v2 .screen h2 { font: 600 16px/1.3 var(--head); color: var(--text); text-transform: none;
+                              letter-spacing: 0; margin: 24px 0 10px; display: block; }
+  .screen .lead { color: var(--muted); margin: 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  body.layout-v2 .pick { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+          gap: 4px; text-align: left; padding: 14px 16px; min-height: 104px; height: auto; border-radius: 12px;
+          border: 1px solid var(--edge); background: var(--card); color: var(--text); font-weight: 400; }
+  .pick b { font: 600 16px/1.3 var(--head); }
+  .pick span { color: var(--muted); font-size: 13px; }
+  .pick em { font-style: normal; font-size: 12px; color: var(--muted); }
+  body.layout-v2 .pick[aria-checked=true], body.layout-v2 .pick.chosen {
+    border-color: var(--accent); background: var(--select); box-shadow: inset 0 0 0 1px var(--accent); }
+  .pick[aria-checked=true] b::after, .pick.chosen b::after, .seg button[aria-checked=true] b::after {
+    content: "Selected"; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent);
+    color: var(--accent-text); font: 600 11px var(--body); vertical-align: 2px; }
+  body.layout-v2 div.pick { cursor: default; }
+  body.layout-v2 div.pick select { width: 100%; margin-top: 6px; }
+  body.layout-v2 div.pick label { width: 100%; color: var(--muted); font-size: 12px; }
+  body.layout-v2 div.pick .desc { margin: 6px 0 0; min-height: 0; font-size: 13px; }
+  #driver-note { color: var(--muted); border: 1px dashed var(--edge); border-radius: 12px; padding: 14px 16px; }
+  #advanced { margin-top: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 0 16px; }
+  #advanced > summary { min-height: 48px; display: flex; align-items: center; gap: 10px; font: 600 15px var(--head); }
+  #advanced > summary small { font: 400 13px var(--body); color: var(--muted); }
+  #advanced > summary::before { content: "\25B8"; color: var(--muted); }
+  #advanced[open] > summary::before { content: "\25BE"; }
+  .adv-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 16px; padding: 14px 0;
+             border-top: 1px solid var(--line); }
+  .adv-name { font-weight: 600; } .adv-name small { display: block; font-weight: 400; color: var(--muted); }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+  body.layout-v2 .seg button { display: flex; flex-direction: column; align-items: flex-start; text-align: left;
+          padding: 8px 12px; min-width: 240px; flex: 1 1 240px; font-weight: 400; background: var(--card); }
+  .seg button b { font-weight: 600; } .seg button span { color: var(--muted); font-size: 12px; }
+  body.layout-v2 .seg button[aria-checked=true] { border-color: var(--accent); background: var(--select);
+                                                  box-shadow: inset 0 0 0 1px var(--accent); }
+  body.layout-v2 #controls-local { grid-column: 2; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  body.layout-v2 #controls-local[hidden] { display: none !important; }
+  body.layout-v2 #controls-local label { display: block; width: 100%; }
+  body.layout-v2 #controls-path { width: 100% !important; margin-top: 4px; }
+  body.layout-v2 #controls-source-note { grid-column: 2; color: var(--muted); }
+  #setup-go { display: flex; align-items: center; gap: 20px; margin-top: 24px; flex-wrap: wrap; }
+  #setup-summary { flex: 1 1 320px; color: var(--muted); font-size: 15px; }
+  #setup-summary b { color: var(--text); font-weight: 600; }
+  body.layout-v2 #start, body.layout-v2 #start-again { min-height: 56px; min-width: 240px; font: 700 18px var(--head); }
+  #review-head { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  #review-head > div { flex: 1 1 320px; }
+
+  /* Live */
+  body.state-live #work { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 38vw, 560px);
+                          grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px 12px; padding: 10px 12px; }
+  #screen-live:not([hidden]) { display: contents; }
+  body.state-live #messages { grid-column: 1; grid-row: 2; align-self: start; z-index: 8; margin: 8px 8px 0; pointer-events: none; }
+  body.state-live #messages > * { pointer-events: auto; align-self: flex-start; max-width: 100%; }
+  #p-hud { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .hud-tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px 9px; min-width: 0; }
+  .hud-tile .k { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted);
+                 white-space: nowrap; overflow: hidden; }
+  .hud-tile .v { font: 600 22px/1.25 var(--head); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .meter { display: block; height: 4px; border-radius: 2px; background: var(--tile); margin-top: 5px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .meter.none { background: transparent; }
+  #stage { grid-column: 1; grid-row: 2; position: relative; min-height: 0; min-width: 0; overflow: hidden;
+           background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  #map-box { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  body.layout-v2 canvas#map { width: auto; height: auto; aspect-ratio: auto; background: transparent; border-radius: 0; flex: none; }
+  #map-foot { position: absolute; left: 10px; bottom: 8px; z-index: 2; max-width: 62%; font-size: 12px; color: var(--muted);
+              display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  #map-foot > * { background: var(--card); border-radius: 6px; padding: 2px 8px; }
+  body.layout-v2 #map-key > summary { min-height: 28px; display: flex; align-items: center; }
+  body.layout-v2 .legend { margin: 4px 0 6px; }
+  #map-foot > *:empty { display: none; }
+  body.layout-v2 #behavior-state { color: var(--text); font-size: 13px; }
+  body.layout-v2 #behavior-tree { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #stale-tag { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 4;
+               background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--pending);
+               border-radius: 10px; padding: 8px 14px; font: 700 15px var(--head); }
+  body.stale .hud-tile, body.stale #map-box canvas, body.stale #pov-box { opacity: 0.4; }
+  #p-pov { position: absolute; right: 10px; bottom: 10px; z-index: 3; width: clamp(250px, 30%, 380px);
+           background: var(--bg); border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; }
+  .inset-bar { display: flex; align-items: center; gap: 8px; padding-left: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .inset-bar b { color: var(--text); font-weight: 600; flex: none; }
+  .inset-bar #pov-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  body.layout-v2 .inset-bar button { margin-left: auto; flex: none; padding: 0 10px; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+                                     background: transparent; font-size: 13px; }
+  /* One row in the small inset: the second switch gives way, and the note waits for the large view. */
+  body.layout-v2 #pov-tools { margin: 0; padding: 0 10px; gap: 0 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line);
+                              flex-wrap: nowrap; overflow: hidden; }
+  body.layout-v2 #pov-tools label { white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  body.layout-v2 #pov-tools label:first-child { flex: none; }
+  body.layout-v2 #pov-boxes-note { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.layout-v2:not(.swapped) #pov-boxes-note { display: none; }
+  body.layout-v2 .pov { border-radius: 0; background: #000; }
+  body.layout-v2 .pov .msg { font-size: 12px; padding: 10px; color: var(--muted); }
+  body.swapped #p-pov { inset: 0; width: auto; border: 0; border-radius: 0; z-index: 1; display: flex; flex-direction: column; }
+  body.swapped #p-pov .pov { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; }
+  body.swapped #map-box { inset: auto 10px 10px auto; width: clamp(250px, 30%, 380px); aspect-ratio: var(--field-aspect, 1.46);
+                          z-index: 3; background: var(--card); border: 1px solid var(--edge); border-radius: 10px; }
+  body.swapped #map-foot { z-index: 5; }
+
+  #rail { grid-column: 2; grid-row: 1 / span 3; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+          gap: 10px; padding-right: 2px; }
+  .panel, body.layout-v2 #rail > .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+                                         padding: 10px 12px 12px; flex: none; margin: 0; }
+  .panel h3, body.layout-v2 #rail h2, .sheet h3, body.layout-v2 .sheet h2 {
+    font: 600 14px/1.3 var(--head); color: var(--text); text-transform: none; letter-spacing: 0; margin: 0 0 8px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .panel h3 small, body.layout-v2 #rail h2 small, body.layout-v2 .sheet h2 small { font: 400 12px var(--body); color: var(--muted); }
+  .panel .row, .sheet .row { gap: 6px; }
+  .panel p, .sheet p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+  body[data-drive=full] #p-fire, body[data-drive=full] #p-opponent, body[data-drive=nav] #p-fire,
+  body[data-drive=nav] #p-opponent { order: 5; }
+  body.layout-v2 #p-unused { order: 9; }
+  .keycaps { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+  .keycaps kbd { min-width: 26px; padding: 2px 6px; text-align: center; border: 1px solid var(--edge); border-radius: 6px;
+                 background: var(--tile); color: var(--text); font: 600 12px var(--mono); }
+  body.layout-v2 #practice-input, body.layout-v2 #practice-impact { margin-top: 8px; font-size: 13px; }
+  body.layout-v2 #fire-note { color: var(--muted); display: block; margin-top: 4px; }
+  body.layout-v2 #autonomy-controls { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  body.layout-v2 #autonomy-controls input[type=number] { width: 84px !important; margin-left: 4px; }
+  body.layout-v2 #nav-feedback { flex: 1 0 100%; font-weight: 600; }
+  body.layout-v2 #nav-status { flex: 1 0 100%; color: var(--muted); }
+  body.layout-v2 #nav-feedback.bad { color: var(--danger); }
+
+  /* Behavior rules in the rail */
+  body.layout-v2 #rules-card { display: flex; flex-direction: column; max-height: calc(100% - 160px); min-height: 250px; }
+  body.layout-v2 #rules-status { margin: 0 0 6px; min-height: 0; font-size: 12px; white-space: nowrap; overflow: hidden;
+                                 text-overflow: ellipsis; flex: none; }
+  #rules-scroll { overflow-y: auto; min-height: 60px; flex: 1 1 auto; padding-right: 2px; }
+  body.layout-v2 .rule-box, body.layout-v2 .rule-otherwise { border-color: var(--edge); padding: 5px 8px; }
+  /* One line per condition; "Add condition" shares the Then line. */
+  body.layout-v2 .rule-box { margin-bottom: 6px; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+                             grid-auto-flow: row dense; column-gap: 6px; }
+  body.layout-v2 .rule-box > * { grid-column: 1 / -1; }
+  body.layout-v2 .rule-box > button { grid-column: 2; margin-top: 4px !important; }
+  body.layout-v2 .rule-box > button + .rule-row { grid-column: 1; }
+  body.layout-v2 .rule-row { flex-wrap: nowrap; }
+  body.layout-v2 .rule-row select[aria-label=Subject] { width: 84px; }
+  body.layout-v2 .rule-row select[aria-label=Comparison] { width: 112px; }
+  body.layout-v2 .rule-row select[aria-label=Stat] { flex: 1 1 110px; min-width: 0; }
+  body.layout-v2 .rule-row select[aria-label=Action], body.layout-v2 .rule-row select[aria-label="Default action"] { flex: 1 1 150px; min-width: 0; max-width: 230px; }
+  body.layout-v2 .rule-row > .rule-small { flex: none; }
+  body.layout-v2 .rule-box.firing, body.layout-v2 .rule-otherwise.firing {
+    border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--select); }
+  body.layout-v2 .badge.rule-firing { background: var(--accent); color: var(--accent-text); border-color: var(--accent); white-space: nowrap; }
+  body.layout-v2 .rule-box.invalid, body.layout-v2 .rule-otherwise.invalid { outline-color: var(--danger); }
+  body.layout-v2 .rule-row { gap: 4px; margin-top: 4px; }
+  body.layout-v2 .rule-row > b { width: 46px; color: var(--muted); }
+  body.layout-v2 .rule-row select, body.layout-v2 .rule-row input[type=text], body.layout-v2 .rule-head input[type=text] {
+    padding: 0 6px; font-size: 13px; }
+  body.layout-v2 .rule-row input.rule-value { width: 58px; flex: none; }
+  body.layout-v2 .rule-small { padding: 0 10px; font-size: 13px; font-weight: 500; }
+  body.layout-v2 .rule-grip { min-width: 24px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  body.layout-v2 .rule-warn { background: var(--warn-bg); color: var(--warn-text); border-left-color: var(--pending); }
+  body.layout-v2 .rule-reason { color: var(--danger); }
+  #rules-actions { flex: none; margin-top: 8px !important; gap: 4px 6px; }
+  body.layout-v2 #rules-actions > button { padding: 0 10px; }
+  /* Line 1: the buttons. Line 2, always there so nothing moves: "unapplied changes" and the note. */
+  body.layout-v2 #rules-actions > #rules-dirty { order: 3; flex: none; }
+  body.layout-v2 #rules-actions > span.muted { order: 3; flex: 1 1 60%; min-width: 0; font-size: 12px !important; line-height: 18px;
+                                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.layout-v2 #rules-actions details { flex: 0 0 auto; order: 1; }
+  body.layout-v2 #rules-actions details[open] { flex: 1 0 100%; order: 4; }
+  body.layout-v2 #rules-actions details > summary { min-height: 44px; display: inline-flex; align-items: center; padding: 0 10px;
+          border: 1px solid var(--edge); border-radius: 8px; background: var(--tile); font-weight: 500; font-size: 13px; }
+  body.layout-v2 #rules-actions details .row { margin-top: 6px !important; }
+  body.layout-v2 #rules-history-box { margin-top: 0 !important; }
+  body.layout-v2 #rules-conflict, body.layout-v2 #rules-notice { flex: none; }
+  /* The answer to Apply takes the note's place on line 2, so nothing below moves. */
+  body.layout-v2 #rules-actions > #rules-notice { order: 3; flex: 1 1 60%; margin: 0; min-height: 0; font-size: 12px; line-height: 18px; }
+  body.layout-v2 #rules-notice:empty { display: none; }
+  body.layout-v2 #rules-actions:has(#rules-notice:not(:empty)) > span.muted { display: none; }
+  body.layout-v2 .rule-otherwise .rule-row > b { width: auto; margin-right: 4px; }
+  /* A short window (1366 x 768): tighten the editor so both default rules and Match controls fit. */
+  @media (max-height: 820px) {
+    body.layout-v2:not(.mode-operator) #rules-status.plain { display: none; }
+    body.layout-v2 #rules-card { padding-bottom: 8px; }
+    body.layout-v2 .rule-box, body.layout-v2 .rule-otherwise { padding: 4px 8px; }
+    body.layout-v2 .rule-box { margin-bottom: 4px; }
+    body.layout-v2 .rule-row { margin-top: 2px; }
+    body.layout-v2 .rule-box > button { margin-top: 2px !important; }
+    #rules-actions { margin-top: 6px !important; }
+  }
+
+  /* Match controls in the rail */
+  body.layout-v2 #p-match { display: flex; flex-direction: column; }
+  body.layout-v2 #p-match > .row { margin-top: 0 !important; }
+  body.layout-v2 #p-match .set-row { margin-top: 6px; align-items: center; }
+  body.layout-v2 #p-match .set-row select, body.layout-v2 #p-match .set-row input { padding: 0 8px; font-size: 13px; }
+  body.layout-v2 #set-value { width: 92px; }
+  body.layout-v2 #match-details { flex: 0 0 auto; }
+  body.layout-v2 #match-details[open] { flex: 1 0 100%; }
+  body.layout-v2 #match-details > summary { min-height: 44px; display: inline-flex; align-items: center; padding: 0 10px;
+                                            color: var(--muted); font-size: 13px; }
+  body.layout-v2 #p-match .timer { font: 600 18px var(--head); }
+  body.layout-v2 .placeholder { color: var(--pending); }
+
+  /* "Not used in this run" */
+  #p-unused > summary { min-height: 44px; display: flex; align-items: center; font: 600 14px var(--head); }
+  .unused-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center;
+                padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .unused-row b { font-weight: 600; } .unused-row span { color: var(--muted); grid-column: 1; }
+  .unused-row button { grid-column: 2; grid-row: 1 / span 2; }
+  #advanced [data-unused] { border-top: 1px solid var(--line); padding: 8px 0 12px; }
+
+  /* the More bar and its sheets */
+  #more-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  body.state-live #more-bar { grid-column: 1; grid-row: 3; }
+  body.state-setup #more-bar, body.state-review #more-bar { max-width: 1120px; margin: 32px auto 0; padding-top: 16px;
+                                                            border-top: 1px solid var(--line); }
+  .more-label { font: 600 12px var(--head); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
+  body.layout-v2 .tab { font-weight: 500; font-size: 13px; padding: 0 10px; }
+  body.layout-v2 .tab[aria-expanded=true] { border-color: var(--accent); background: var(--select); box-shadow: inset 0 0 0 1px var(--accent); }
+  body.layout-v2 #to-classic { margin-left: auto; border-color: transparent; background: transparent; color: var(--muted);
+                               font-weight: 400; font-size: 13px; text-decoration: underline; }
+  body.layout-v2 .sheet { background: var(--card); border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px;
+                          display: none; margin: 0; }
+  body.layout-v2 .sheet.open, body.layout-v2 .sheet.pinned { display: block; }
+  body.layout-v2.mode-operator .sheet.dev { display: none !important; }
+  body.state-live #more-panels { grid-column: 1; grid-row: 2; align-self: end; z-index: 9; max-height: 72%; overflow: auto;
+                                 margin: 0 8px 8px; display: flex; flex-direction: column; gap: 8px; }
+  body.state-live .sheet.pinned:not(.open) { display: none; }
+  body.state-setup #more-panels, body.state-review #more-panels { max-width: 1120px; margin: 14px auto 0; display: flex;
+                                                                  flex-direction: column; gap: 14px; }
+  body.layout-v2 .sheet-close { margin-left: auto; font-weight: 500; font-size: 13px; }
+  body.layout-v2 .sheet.pinned:not(.open) .sheet-close { display: none; }
+  body.layout-v2 .sheet > h2 small, .sheet > h3 small { margin-right: auto; margin-left: 8px; }
+  body.state-setup #p-lastrun, body.state-review #p-lastrun { order: -3; }
+  body.state-review #p-runs { order: -2; }
+  body.state-review #p-metrics { order: -1; }
+  body.layout-v2 #p-runs .columns { margin-top: 10px !important; }
+  body.layout-v2 #p-runs select { width: auto; flex: 1 1 220px; }
+  body.layout-v2 #p-logs details.card { background: transparent; border-color: var(--line); margin-top: 10px; }
+  body.layout-v2 #mark-text { flex: 1 1 160px; }
+  body.layout-v2 .hint { color: var(--muted); }
+  #check-result { margin-top: 8px; font-weight: 600; }
+
+  /* short or narrow windows: stack and let the page scroll */
+  @media (max-width: 1099px), (max-height: 559px) {
+    body.layout-v2 { height: auto; overflow: auto; }
+    #v2 { display: block; height: auto; }
+    body.state-live #work { display: block; padding: 10px 12px; }
+    #screen-live:not([hidden]) { display: block; }
+    #stage { height: 62vh; min-height: 320px; margin: 10px 0; }
+    #rail { overflow: visible; margin-top: 10px; }
+    body.layout-v2 #rules-card { max-height: none; }
+    body.state-live #more-bar { margin-top: 10px; }
+    body.state-live #more-panels { max-height: none; margin: 10px 0 0; }
+    #p-hud { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #topbar { flex-wrap: wrap; }
+  }
 </style>
 </head>
 <body class="mode-operator">
 <main>
   <header>
     <h1>ArcSim</h1>
-    <div class="modes" role="group" aria-label="Dashboard mode">
+    <div class="modes" id="mode-switch" role="group" aria-label="Dashboard mode">
       <button id="mode-operator" class="on">Operator</button>
       <button id="mode-developer">Developer</button>
     </div>
+    <a id="to-v2" href="?classic=0">New layout</a>
   </header>
 
   <div class="error" id="error"></div>
@@ -136,7 +558,7 @@
     <section class="card">
       <h2>Tactical map <small id="map-note">No simulation running</small></h2>
       <canvas id="map" width="1000" height="683" aria-label="Top-down map of the arena and the robots"></canvas>
-      <details><summary>Map key</summary><div class="legend">
+      <details id="map-key"><summary>Map key</summary><div class="legend">
         <span><i style="border-top:3px solid var(--text)"></i>Robot pose</span>
         <span><i style="border-top:2px dashed var(--accent)"></i>CV estimate</span>
         <span><i style="border-top:3px solid var(--ok)"></i>Detected armor</span>
@@ -147,10 +569,42 @@
     <div class="stack">
       <section class="card">
         <h2>Robot POV <small id="pov-note"></small></h2>
-        <div class="pov"><img id="pov" alt="The Sentry's camera"><div class="msg" id="pov-msg">Start a simulation.</div></div>
+        <div class="pov" id="pov-box">
+          <img id="pov" alt="The Sentry's camera">
+          <!-- Compact simulator view of controls_typec/modules/referee/referee_task.c.
+               Type C values ArcSim does not receive stay unknown. -->
+          <div class="typec-hud" id="typec-hud" aria-hidden="true">
+            <div class="typec-build">ROBOT: SENTRY</div>
+            <div class="typec-crosshair"><i class="h"></i><i class="v"></i><i class="r1"></i><i class="r2"></i><i class="r3"></i></div>
+            <div class="typec-power-bar" aria-label="Power buffer unavailable"><i class="typec-power-fill"></i></div>
+            <div class="typec-fields left">
+              <span class="label">CTRL:</span><span class="value" id="typec-ctrl">—</span>
+              <span class="label">VISION:</span><span class="value" id="typec-vision">—</span>
+              <span class="label">CHASSIS:</span><span class="value" id="typec-chassis">—</span>
+              <span class="label">SHOOTER:</span><span class="value" id="typec-shooter">—</span>
+              <span class="label">FIRE:</span><span class="value white" id="typec-fire">1</span>
+              <span class="label">SPRINT:</span><span class="value white">—</span>
+            </div>
+            <div class="typec-fields right">
+              <span class="label">LID:</span><span class="value white">—</span>
+              <span class="label">BULLET SPD:</span><span class="value white">—</span>
+              <span class="label">HEAT:</span><span class="value" id="typec-heat">—</span>
+              <span class="label">POWER:</span><span class="value white">—W —J</span>
+              <span class="label">E-STOP:</span><span class="value white">—</span>
+            </div>
+            <img class="typec-logo" src="/assets/typec-ultraviolet.png" alt="">
+          </div>
+          <canvas class="pov-boxes" id="pov-boxes" aria-hidden="true"></canvas>
+          <div class="msg" id="pov-msg">Start a simulation.</div>
+        </div>
+        <div class="pov-tools" id="pov-tools">
+          <label><input type="checkbox" id="pov-boxes-on" checked> Show detection boxes</label>
+          <label class="dev" title="Dashed: where the simulator says the plates are, to compare with the detector"><input type="checkbox" id="pov-truth-on"> True plate outline</label>
+          <small id="pov-boxes-note" role="status"></small>
+        </div>
       </section>
       <section class="card">
-        <h2>Practice controls</h2>
+        <h2>Controls</h2>
         <div class="row">
           <span id="autonomy-controls" hidden>
             <label>Goal X <input id="nav-x" type="number" value="1.2" step="0.1" style="width:65px"></label>
@@ -164,6 +618,11 @@
           <button id="use-browser-keyboard">Browser WASD</button>
           <button id="use-keyboard">Terminal keyboard</button>
           <button id="use-gamepad">Gamepad</button>
+          <label id="chassis-motion-label">Our chassis <select id="chassis-motion" aria-label="Our chassis motion">
+            <option value="follow">Follow commands</option>
+            <option value="left">Spin left</option>
+            <option value="right">Spin right</option>
+          </select></label>
           <label>Opponent <select id="opponent-motion">
             <option value="static">Stationary</option>
             <option value="strafe">Strafe</option>
@@ -175,7 +634,7 @@
         </div>
         <div id="practice-input" class="muted">Choose a driving mode.</div>
         <div id="practice-impact">No hits yet.</div>
-        <small>Practice firing · no ammo or heat limits</small>
+        <small id="fire-note">Ammo and heat limits are not connected</small>
       </section>
       <section class="card">
         <h2>Match <small id="match-source">manual values · no referee</small></h2>
@@ -193,8 +652,8 @@
         <table class="game" id="match-robots"></table>
         <div class="set-row">
           <select id="set-robot" aria-label="Robot"></select>
-          <select id="set-field" aria-label="Value"><option value="hp">HP (0–100)</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
-          <input type="number" id="set-value" size="5" min="0" max="100" step="1" placeholder="value" aria-label="Manual value">
+          <select id="set-field" aria-label="Value"><option value="hp">HP</option><option value="ammo">Ammo</option><option value="heat">Heat</option><option value="alive">Alive (1/0)</option></select>
+          <input type="number" id="set-value" size="5" min="0" step="1" placeholder="value" aria-label="Manual value">
           <button id="set-apply">Set manually</button>
         </div>
         <div class="placeholder" id="match-note"></div>
@@ -294,6 +753,41 @@
     </div>
   </div>
 
+  <section class="card wide" id="rules-card">
+    <h2>Behavior rules <small id="rules-source"></small></h2>
+    <div class="rules-upload dev" id="rules-upload" role="group" aria-label="Import behavior rules XML">
+      <span>Drop XML here or</span>
+      <button id="rules-import" class="rule-small">Choose XML</button>
+      <input type="file" id="rules-file" accept=".xml,text/xml,application/xml" hidden>
+      <span id="rules-upload-status" role="status">Replaces draft rules · Apply to activate</span>
+    </div>
+    <div class="desc" id="rules-status"></div>
+    <div id="rules-boxes"></div>
+    <div class="row dev"><button id="rules-add" class="rule-small">Add box</button></div>
+    <div id="rules-otherwise" class="rule-otherwise" hidden style="margin-top:8px"></div>
+    <div id="rules-general" class="rule-reason"></div>
+    <div id="rules-warnings" class="dev"></div>
+    <div id="rules-notes" class="dev"></div>
+    <div class="row dev" style="margin-top:12px">
+      <button id="rules-apply" class="primary">Apply</button>
+      <button id="rules-discard" hidden>Discard changes</button>
+      <span id="rules-dirty" class="rule-dirty" hidden>unapplied changes</span>
+      <span class="muted" style="font-size:13px">The current goal restarts only if the chosen action changes.</span>
+    </div>
+    <div id="rules-conflict" class="rule-reason dev" hidden>
+      <span id="rules-conflict-text"></span> <button id="rules-reload" class="rule-small">Reload</button>
+    </div>
+    <div id="rules-notice" class="notice dev"></div>
+    <div class="row dev" style="margin-top:10px">
+      <button id="rules-export" class="rule-small">Export XML</button>
+      <button id="rules-save-default" class="rule-small">Save as default</button>
+    </div>
+    <details class="dev" id="rules-history-box" style="margin-top:10px">
+      <summary>History of this run</summary>
+      <ul class="rule-history" id="rules-history"></ul>
+    </details>
+  </section>
+
   <section class="card wide dev">
     <h2>Saved runs</h2>
     <div class="row">
@@ -321,6 +815,752 @@
     </details>
   </div>
 </main>
+
+<!-- ==== The redesigned layout ==================================================
+     One page, two arrangements. Everything above is the classic layout and stays
+     where it is. At load, arrange() moves those same elements, by id, into the
+     slots below (data-take); ?classic=1 skips that, and the page is as it was.
+     Which panel shows when is the table that follows (#panel-table). -->
+<div id="v2" hidden>
+  <header id="topbar">
+    <div id="brand"><img id="logo" alt="NYU ARC Robotics" hidden><span id="logo-text">NYU ARC Robotics · ArcSim</span></div>
+    <div id="where"><div id="v2-title">ArcSim</div><div id="v2-state" role="status">Loading…</div></div>
+    <div id="pills">
+      <button id="pill-ready" class="pill off" aria-expanded="false" aria-controls="readiness"
+              title="What is ready, and what to do about what is not"><span class="mark" aria-hidden="true">○</span><span id="pill-ready-text">Sim off</span></button>
+      <span id="pill-data" class="pill" role="status" hidden><span class="mark" aria-hidden="true">✓</span><span id="pill-data-text"></span></span>
+      <span data-take="rec-state"></span>
+    </div>
+    <span data-take="mode-switch"></span>
+    <span data-take="stop"></span>
+  </header>
+  <div id="readiness" hidden>
+    <h3>Readiness <button id="readiness-close">Close</button></h3>
+    <span data-take="active"></span>
+    <span data-take="active-detail"></span>
+    <span data-take="lights"></span>
+    <span data-take="controller-hint"></span>
+    <span data-take="modes-line"></span>
+  </div>
+
+  <div id="work">
+    <div id="messages">
+      <div id="stale-banner" class="alert-warn" role="alert" hidden></div>
+      <span data-take="error"></span>
+      <span data-take="fault-banner"></span>
+      <span data-take="practice-note"></span>
+    </div>
+
+    <section id="screen-setup" class="screen" hidden>
+      <h1>Start a simulation</h1>
+      <p class="lead">Pick a world, pick who drives, press Start.</p>
+      <h2>1. Where and what</h2>
+      <div class="cards">
+        <div id="scenario-cards" class="cards" role="radiogroup" aria-label="Where and what" style="display:contents"></div>
+        <div id="p-allscenarios" class="pick">
+          <b>All scenarios</b>
+          <span>Engineering tests and the other practice worlds.</span>
+          <span data-take="scenario" data-closest="label"></span>
+          <span data-take="desc"></span>
+        </div>
+      </div>
+      <h2>2. Who drives</h2>
+      <div id="driver-cards" class="cards" role="radiogroup" aria-label="Who drives" data-drives="control-mode">
+        <button class="pick" role="radio" data-modes="manual aim" data-note="Keyboard or gamepad"><b>I drive</b><span>You steer and fire with the keyboard or a gamepad.</span><em></em></button>
+        <button class="pick" role="radio" data-modes="nav" data-note="Navigate"><b>Click to go</b><span>Click the map and Nav2 drives there.</span><em></em></button>
+        <button class="pick" role="radio" data-modes="full" data-note="Match Autonomy"><b>The robot's strategy</b><span>The Sentry follows its behavior rules: patrol, retreat. You change its health and watch.</span><em></em></button>
+      </div>
+      <div id="driver-note" hidden>This engineering test sets its own driving and faults. Nothing to choose here.</div>
+      <details id="advanced">
+        <summary>Advanced <small>map, diagnostics, Controls code, windows</small></summary>
+        <div class="adv-row">
+          <label class="adv-name" for="setup-map">Map<small>Arena layout</small></label>
+          <select id="setup-map" aria-label="Map"></select>
+        </div>
+        <div id="p-diagnostics" class="adv-row">
+          <div class="adv-name">Diagnostics<small>How much the run measures</small></div>
+          <div class="seg" role="radiogroup" aria-label="Diagnostics">
+            <button role="radio" data-set="autonomy-profile" data-value="practice"><b>Light</b><span>Faster. No robot camera or wheel diagnostics.</span></button>
+            <button role="radio" data-set="autonomy-profile" data-value="validation"><b>Full</b><span>Robot camera and every diagnostic. Uses more GPU.</span></button>
+          </div>
+        </div>
+        <div id="p-controls-code" class="adv-row">
+          <div class="adv-name">Controls code<small>Which Controls build runs</small></div>
+          <div class="seg" role="radiogroup" aria-label="Controls code">
+            <button role="radio" data-set="controls-mode" data-value="stable"><b>Pinned version</b><span>The team's tested Controls commit.</span></button>
+            <button role="radio" data-set="controls-mode" data-value="local"><b>My local checkout</b><span>Builds and runs the Controls folder you choose.</span></button>
+          </div>
+          <span data-take="controls-local"></span>
+          <span data-take="controls-source-note"></span>
+        </div>
+        <div id="p-windows" class="adv-row">
+          <div class="adv-name">Windows<small>Gazebo and RViz</small></div>
+          <div class="seg" role="radiogroup" aria-label="Windows">
+            <button role="radio" data-radio="view" data-value="headless"><b>Dashboard only</b><span>No Gazebo or RViz windows. Sensors still render.</span></button>
+            <button role="radio" data-radio="view" data-value="visual"><b>Gazebo and RViz available</b><span>Open them from More during the run.</span></button>
+          </div>
+        </div>
+        <div data-unused></div>
+      </details>
+      <div id="setup-go">
+        <div id="setup-summary"></div>
+        <span data-take="start"></span>
+      </div>
+    </section>
+
+    <section id="screen-review" class="screen" hidden>
+      <div id="review-head">
+        <div><h1>Run ended</h1><p class="lead" id="review-sub"></p></div>
+        <button id="start-again" class="primary">Start again</button>
+      </div>
+    </section>
+
+    <section id="screen-live" hidden>
+      <div id="p-hud" role="group" aria-label="Match state of our Sentry">
+        <div class="hud-tile"><div class="k"><span>Health</span><span id="hud-hp-k"></span></div><div class="v" id="hud-hp">—</div><span class="meter"><i id="hud-hp-m"></i></span></div>
+        <div class="hud-tile"><div class="k"><span>Ammo</span></div><div class="v" id="hud-ammo">—</div><span class="meter none"></span></div>
+        <div class="hud-tile"><div class="k"><span>Heat</span></div><div class="v" id="hud-heat">—</div><span class="meter none"></span></div>
+        <div class="hud-tile"><div class="k"><span>Match timer</span><span id="hud-timer-k"></span></div><div class="v" id="hud-timer">—</div><span class="meter none"></span></div>
+      </div>
+      <div id="stage">
+        <div id="map-box"><span data-take="map"></span></div>
+        <div id="map-foot">
+          <span data-take="behavior-state"></span>
+          <span data-take="behavior-tree"></span>
+          <span data-take="map-note"></span>
+          <span data-take="map-key"></span>
+        </div>
+        <div id="stale-tag" hidden></div>
+        <div id="p-pov">
+          <div class="inset-bar"><b>Robot camera</b><span data-take="pov-note"></span><button id="swap">Swap with map</button></div>
+          <span data-take="pov-tools"></span>
+          <span data-take="pov-box"></span>
+        </div>
+      </div>
+      <aside id="rail" aria-label="Controls for this run">
+        <section id="p-drive" class="panel">
+          <h3>Drive</h3>
+          <div class="keycaps" aria-hidden="true"><kbd>W</kbd><kbd>S</kbd> forward, back <kbd>A</kbd><kbd>D</kbd> sideways <kbd>Q</kbd><kbd>E</kbd> turn <kbd>Space</kbd> stop <kbd>Esc</kbd> release</div>
+          <div class="row">
+            <span data-take="use-browser-keyboard" data-label="Drive with this keyboard"></span>
+            <span data-take="use-gamepad" data-label="Use gamepad"></span>
+            <span data-take="use-keyboard" data-label="Drive from the ./arc terminal"></span>
+          </div>
+          <span data-take="practice-input"></span>
+        </section>
+        <section id="p-fire" class="panel">
+          <h3>Fire</h3>
+          <span data-take="practice-fire" data-label="Fire (F)"></span>
+          <span data-take="practice-impact"></span>
+          <span data-take="fire-note"></span>
+        </section>
+        <section id="p-goto" class="panel">
+          <h3>Go to a point</h3>
+          <span data-take="autonomy-controls"></span>
+        </section>
+        <span data-take="rules-card"></span>
+        <span data-take="match-state" data-closest="section" data-id="p-match"></span>
+        <section id="p-opponent" class="panel">
+          <h3>Chassis and opponent</h3>
+          <span data-take="chassis-motion-label"></span>
+          <span data-take="opponent-motion" data-closest="label"></span>
+        </section>
+        <details id="p-unused" class="panel">
+          <summary>Not used in this run (<span id="unused-count">0</span>)</summary>
+          <div data-unused></div>
+        </details>
+      </aside>
+    </section>
+
+    <nav id="more-bar" aria-label="More">
+      <span class="more-label">More</span>
+      <button class="tab" data-tab="p-logs">Logs</button>
+      <button class="tab" data-tab="p-metrics">Live metrics</button>
+      <button class="tab" data-tab="p-checks">Run checks</button>
+      <button class="tab" data-tab="p-record" title="Recording and bookmarks">Recording</button>
+      <button class="tab" data-tab="p-resets">Resets</button>
+      <button class="tab" data-tab="p-views" title="Open Gazebo or RViz">Gazebo / RViz</button>
+      <button class="tab" data-tab="p-keys" title="Key reference">Keys</button>
+      <button class="tab" data-tab="p-lastrun p-runs" title="Last run and saved runs">Runs</button>
+      <button id="to-classic" title="Classic layout: the dashboard as it was before the redesign">Classic</button>
+    </nav>
+    <div id="more-panels">
+      <section id="p-logs" class="sheet">
+        <h3>Logs</h3>
+        <span data-take="log"></span>
+        <span data-take="debug" data-closest="details"></span>
+      </section>
+      <span data-take="metrics" data-closest="section" data-id="p-metrics" data-class="sheet"></span>
+      <section id="p-checks" class="sheet">
+        <h3>Run checks</h3>
+        <p>Checks the running simulation: clock and rates, the TF tree, LiDAR and odometry, the plates and the aim solutions.</p>
+        <span data-take="check"></span>
+        <div id="check-result" role="status"></div>
+      </section>
+      <section id="p-record" class="sheet">
+        <h3>Recording and bookmarks</h3>
+        <span data-take="record" data-closest=".row"></span>
+      </section>
+      <section id="p-resets" class="sheet">
+        <h3>Resets</h3>
+        <span data-take="reset-target" data-closest=".row"></span>
+      </section>
+      <span data-take="view-gazebo" data-closest="section" data-id="p-views" data-class="sheet"></span>
+      <section id="p-keys" class="sheet">
+        <h3>Key reference <small>for the ./arc terminal controller</small></h3>
+        <span data-take="keys"></span>
+      </section>
+      <span data-take="last-run" data-closest="section" data-id="p-lastrun" data-class="sheet"></span>
+      <span data-take="runs" data-closest="section" data-id="p-runs" data-class="sheet"></span>
+    </div>
+  </div>
+</div>
+
+<!-- Which panel shows when. One row per panel; applyLayout() is the only reader.
+     states: the screens it belongs to.   modes: the control modes that use it.
+     needs: what the run must provide (/api/status "provides"; "!x" means it must not).
+     view: "developer" hides it in Operator view.   pin: screens where it shows without its tab.
+     why: the reason shown under "Not used in this run". -->
+<script type="application/json" id="panel-table">
+[
+ {"panel": "p-allscenarios", "name": "All scenarios", "states": ["setup"], "view": "developer"},
+ {"panel": "p-diagnostics", "name": "Diagnostics", "states": ["setup"], "modes": ["nav", "full"],
+  "why": {"modes": "only when Nav2 drives: Click to go or The robot's strategy"}},
+ {"panel": "p-controls-code", "name": "Controls code", "states": ["setup"], "view": "developer"},
+ {"panel": "p-windows", "name": "Windows", "states": ["setup"], "view": "developer"},
+ {"panel": "p-hud", "name": "Health, ammo, heat and timer", "states": ["live"], "needs": ["referee"],
+  "why": {"referee": "this run has no referee"}},
+ {"panel": "p-pov", "name": "Robot camera", "states": ["live"], "needs": ["camera"],
+  "why": {"camera": "this scenario has no robot camera", "camera_profile": "the camera is off in Light diagnostics"}},
+ {"panel": "p-drive", "name": "Drive", "states": ["live"], "modes": ["manual", "aim", "configured"], "needs": ["!nav"],
+  "why": {"modes": "Nav2 drives in this run", "!nav": "Nav2 drives in this run"}},
+ {"panel": "p-fire", "name": "Fire", "states": ["live"], "needs": ["shooter"],
+  "why": {"shooter": "this scenario has no shooter"}},
+ {"panel": "p-goto", "name": "Go to a point", "states": ["live"], "modes": ["manual", "aim", "nav", "configured"], "needs": ["nav"],
+  "why": {"modes": "the robot's strategy owns navigation in this run", "nav": "only in Click to go"}},
+ {"panel": "rules-card", "name": "Behavior rules", "states": ["live"], "modes": ["full"],
+  "why": {"modes": "only in The robot's strategy"}},
+ {"panel": "p-match", "name": "Match controls", "states": ["live"], "needs": ["referee"],
+  "why": {"referee": "this run has no referee, so the values would be placeholders"}},
+ {"panel": "p-opponent", "name": "Opponent", "states": ["live"], "needs": ["opponent"],
+  "why": {"opponent": "this scenario has no opponent"}},
+ {"panel": "p-record", "name": "Recording and bookmarks", "states": ["live"]},
+ {"panel": "p-resets", "name": "Resets", "states": ["live"]},
+ {"panel": "p-views", "name": "Gazebo and RViz", "states": ["live"]},
+ {"panel": "p-checks", "name": "Run checks", "states": ["live"], "view": "developer"},
+ {"panel": "p-keys", "name": "Key reference", "states": ["setup", "live", "review"]},
+ {"panel": "p-lastrun", "name": "Last run", "states": ["setup", "live", "review"], "pin": ["setup", "review"]},
+ {"panel": "p-runs", "name": "Saved runs", "states": ["setup", "live", "review"], "view": "developer", "pin": ["review"]},
+ {"panel": "p-metrics", "name": "Live metrics", "states": ["setup", "live", "review"], "view": "developer", "pin": ["review"]},
+ {"panel": "p-logs", "name": "Logs and debug", "states": ["setup", "live", "review"], "view": "developer", "pin": ["review"]}
+]
+</script>
+<script>
+"use strict";
+// ---- one page, two arrangements ------------------------------------------------
+// ?classic=1 keeps the classic layout (and remembers it); ?classic=0 returns to this one.
+const LAYOUT = (() => {
+  const asked = new URLSearchParams(location.search).get("classic");
+  let saved = null;
+  try { saved = localStorage.getItem("arcLayout"); } catch { /* optional */ }
+  const classic = asked === "1" || (asked === null && saved === "classic");
+  try { localStorage.setItem("arcLayout", classic ? "classic" : "v2"); } catch { /* optional */ }
+  return classic ? "classic" : "v2";
+})();
+const V2 = LAYOUT === "v2";
+const L = (classic, redesigned) => (V2 ? redesigned : classic);      // a label, in the words of the layout shown
+const PANELS = JSON.parse(document.getElementById("panel-table").textContent);
+const byId = (id) => document.getElementById(id);
+const make = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+// Move the classic elements into the shell's slots. Nothing is copied, so ids, listeners and
+// whatever a teammate adds inside a moved block come along.
+function arrange() {
+  const shell = byId("v2");
+  for (const slot of shell.querySelectorAll("[data-take]")) {
+    let node = byId(slot.dataset.take);
+    if (node && slot.dataset.closest) node = node.closest(slot.dataset.closest);
+    if (!node) { slot.remove(); continue; }
+    if (slot.dataset.id) node.id = slot.dataset.id;
+    if (slot.dataset.class) node.classList.add(slot.dataset.class);
+    if (slot.dataset.label) node.textContent = slot.dataset.label;
+    slot.replaceWith(node);
+  }
+  // Behavior rules: the boxes scroll inside the panel, and one row holds the actions.
+  const scroll = make("div");
+  scroll.id = "rules-scroll";
+  byId("rules-boxes").before(scroll);
+  scroll.append(byId("rules-boxes"), byId("rules-otherwise"), byId("rules-general"), byId("rules-warnings"), byId("rules-notes"));
+  const actions = byId("rules-apply").parentElement, addRow = byId("rules-add").parentElement;
+  actions.id = "rules-actions";
+  actions.prepend(byId("rules-add"));
+  addRow.remove();
+  byId("rules-add").textContent = "Add rule";
+  byId("rules-apply").textContent = "Apply to robot";
+  byId("rules-discard").textContent = "Discard";
+  byId("rules-history-box").querySelector("summary").textContent = "History";
+  const menu = make("details", "dev");
+  menu.id = "rules-menu";
+  menu.append(make("summary", "", "More"), byId("rules-export").parentElement);
+  actions.append(byId("rules-history-box"), menu, byId("rules-notice"));
+  byId("rules-export").textContent = "Export";
+  byId("rules-import").textContent = "Choose XML";
+  // Match controls: the buttons and the value setter stay in view; the full table folds away.
+  const match = byId("p-match");
+  match.querySelector("h2").firstChild.textContent = "Match controls ";
+  match.querySelector("h2").append(byId("match-state"));
+  const details = make("details");
+  details.id = "match-details";
+  details.append(make("summary", "", "All values"), byId("match-timer").parentElement, byId("match-timer-note"),
+                 byId("match-robots"), byId("match-note"));
+  match.querySelector(".set-row").append(details);
+  byId("set-apply").textContent = "Set";
+  byId("mark").textContent = "Add bookmark";
+  for (const [id, title] of [["p-metrics", "Live metrics"], ["p-views", "Gazebo and RViz"], ["p-lastrun", "Last run"], ["p-runs", "Saved runs"]]) {
+    byId(id).querySelector("h2").firstChild.textContent = title + " ";
+  }
+  for (const sheet of shell.querySelectorAll("#more-panels > .sheet")) {
+    const close = make("button", "sheet-close", "Close");
+    close.addEventListener("click", () => { openTab = null; syncSheets(); });
+    sheet.querySelector("h2, h3").append(close);
+  }
+  document.body.classList.add("layout-v2");
+  shell.hidden = false;
+}
+if (V2) arrange();
+
+// ---- which panels a run uses ------------------------------------------------------
+// The one reader of #panel-table. tests/unit/test_dashboard_layout.py holds a copy of
+// panelVerdict in Python and the expected panels for every kind of run.
+function panelVerdict(row, ctx) {
+  if (!row.states.includes(ctx.state)) return { show: false, listed: false };
+  if (row.view === "developer" && ctx.view !== "developer") return { show: false, listed: true, developer: true };
+  if (ctx.pending && (row.modes || row.needs)) return { show: false, listed: false };    // the run is not known yet
+  let reason = null;
+  if (row.modes && !row.modes.includes(ctx.mode)) reason = row.why.modes;
+  for (const need of row.needs || []) {
+    if (reason) break;
+    const negate = need[0] === "!", key = negate ? need.slice(1) : need;
+    if (!!ctx.provides[key] === negate) {
+      reason = (key === "camera" && ctx.provides.camera_in_scenario && row.why.camera_profile) || row.why[need];
+    }
+  }
+  if (!reason) return { show: true, listed: false };
+  const forced = ctx.showAll || ctx.shown.includes(row.panel);
+  return { show: forced, listed: true, reason, forced };
+}
+
+let layoutKey = null, showAll = false, openTab = null, sawReady = false, reviewing = false;
+const shownAnyway = new Set();
+
+// Setup: nothing running. Live: a run is starting or running. Review: a run ended in this session.
+function layoutContext() {
+  const s = status, job = s && s.job;
+  const starting = !!(job && job.running && (job.kind === "start" || job.kind === "reset"));
+  const active = !!(s && s.active);
+  if (active && s.run.state === "ready") { sawReady = true; reviewing = false; }
+  else if (!active && !starting && sawReady) { sawReady = false; reviewing = true; }
+  if (starting) reviewing = false;
+  const run = active ? s.run : null;
+  return {
+    state: !s ? "loading" : active || starting ? "live" : reviewing ? "review" : "setup",
+    view: document.body.classList.contains("mode-operator") ? "operator" : "developer",
+    mode: run ? run.control_mode || "configured" : byId("control-mode").value || "configured",
+    provides: run ? s.provides || {} : {},
+    pending: !run && starting,
+    run: run ? run.id : "", profile: run ? run.autonomy_profile || "" : "",
+    showAll, shown: [...shownAnyway],
+  };
+}
+
+// Decided when the run, the control mode, the view or "Show all panels" changes; a poll that
+// changes none of them leaves every panel where it is.
+function applyLayout() {
+  if (!V2) return;
+  const ctx = layoutContext(), key = JSON.stringify(ctx);
+  if (key === layoutKey) return;
+  layoutKey = key;
+  const body = document.body;
+  for (const name of ["setup", "live", "review"]) {
+    body.classList.toggle("state-" + name, ctx.state === name);
+    byId("screen-" + name).hidden = ctx.state !== name;
+  }
+  body.dataset.drive = ctx.mode;
+  byId("more-bar").hidden = ctx.state === "loading";
+  const verdicts = PANELS.map((row) => [row, panelVerdict(row, ctx)]);
+  for (const [row, verdict] of verdicts) {
+    const panel = byId(row.panel);
+    panel.hidden = !verdict.show;
+    panel.classList.toggle("pinned", verdict.show && (row.pin || []).includes(ctx.state));
+  }
+  for (const tab of document.querySelectorAll("#more-bar .tab")) {
+    tab.hidden = !tab.dataset.tab.split(" ").some((id) => !byId(id).hidden);
+  }
+  if (openTab && openTab.hidden) openTab = null;
+  syncSheets();
+  renderUnused(verdicts, ctx);
+  if (byId("p-pov").hidden) setSwapped(false);
+  if (ctx.state === "review") { byId("log").scrollTop = byId("log").scrollHeight; loadRuns(); }
+  fitMap();
+}
+
+function renderUnused(verdicts, ctx) {
+  const unused = verdicts.filter(([, v]) => v.listed && !v.developer);
+  const developer = verdicts.filter(([, v]) => v.developer).map(([row]) => row.name);
+  for (const holder of document.querySelectorAll("[data-unused]")) {
+    holder.textContent = "";
+    for (const [row, verdict] of unused) {
+      const line = make("div", "unused-row"), button = make("button", "", verdict.forced ? "Hide" : "Show");
+      line.append(make("b", "", row.name), make("span", "", (verdict.forced ? "shown anyway: " : "") + verdict.reason), button);
+      button.disabled = ctx.showAll;
+      button.setAttribute("aria-label", `${verdict.forced ? "Hide" : "Show"} ${row.name}`);
+      button.addEventListener("click", () => {
+        if (!shownAnyway.delete(row.panel)) shownAnyway.add(row.panel);
+        applyLayout();
+      });
+      holder.append(line);
+    }
+    if (developer.length) {
+      const line = make("div", "unused-row"), button = make("button", "", "Switch to Developer");
+      line.append(make("b", "", "Developer view"), make("span", "", "adds " + developer.join(", ")), button);
+      button.addEventListener("click", () => byId("mode-developer").click());
+      holder.append(line);
+    }
+    if (unused.length) {
+      const label = make("label"), box = make("input");
+      box.type = "checkbox"; box.checked = showAll;
+      box.addEventListener("change", () => { showAll = box.checked; applyLayout(); });
+      label.append(box, "Show all panels");
+      holder.append(label);
+    }
+    holder.hidden = !unused.length && !developer.length;
+  }
+  setText(byId("unused-count"), String(unused.filter(([, v]) => !v.forced).length + developer.length));
+  byId("p-unused").hidden = ctx.state !== "live" || ctx.pending || (!unused.length && !developer.length);
+}
+
+// ---- the More bar: one sheet open at a time, over the lower part of the map --------------
+function syncSheets() {
+  const open = openTab ? openTab.dataset.tab.split(" ") : [];
+  for (const sheet of document.querySelectorAll("#more-panels > .sheet")) sheet.classList.toggle("open", open.includes(sheet.id));
+  for (const tab of document.querySelectorAll("#more-bar .tab")) tab.setAttribute("aria-expanded", String(tab === openTab));
+}
+
+function openSheet(tab) {
+  openTab = tab === openTab ? null : tab;
+  syncSheets();
+  if (!openTab) return;
+  const first = openTab.dataset.tab.split(" ").map(byId).find((sheet) => !sheet.hidden);
+  if (first && !document.body.classList.contains("state-live")) first.scrollIntoView({ block: "nearest" });
+  if (openTab.dataset.tab.includes("p-logs")) byId("log").scrollTop = byId("log").scrollHeight;
+  if (openTab.dataset.tab.includes("p-runs") && typeof drawTimeline === "function") drawTimeline(null);
+}
+
+// ---- the map is the hero: it takes whatever room the stage has ----------------------------
+function fitMap() {
+  if (!V2) return;
+  const box = byId("map-box"), canvas = byId("map");
+  const aspect = (FIELD.xmax - FIELD.xmin) / (FIELD.ymax - FIELD.ymin);
+  box.style.setProperty("--field-aspect", String(aspect));
+  const pad = document.body.classList.contains("swapped") ? 0 : 12;
+  const width = box.clientWidth - pad, height = box.clientHeight - pad;
+  if (width <= 0 || height <= 0) return;
+  const fitted = Math.floor(Math.min(width, height * aspect));
+  canvas.style.width = `${fitted}px`;
+  canvas.style.height = `${Math.floor(fitted / aspect)}px`;
+  drawMap();
+}
+
+function setSwapped(on) {
+  document.body.classList.toggle("swapped", on);
+  setText(byId("swap"), on ? "Swap back" : "Swap with map");
+}
+
+// ---- Setup: cards over the same selects the classic layout shows ----------------------------
+const DRIVER_WORDS = { manual: "I drive", aim: "I drive", nav: "Click to go", full: "Match Autonomy", configured: "Engineering test" };
+const PROFILE_WORDS = { practice: "Light diagnostics", validation: "Full diagnostics" };
+let cardsFor = null;
+
+function choose(id, value) {
+  const control = byId(id);
+  if (control.disabled || control.value === value) return;
+  control.value = value;
+  control.dispatchEvent(new Event("change"));
+}
+
+function renderSetup() {
+  if (!V2 || !scenarios.length) return;
+  const developer = !document.body.classList.contains("mode-operator");
+  const chosen = byId("scenario").value;
+  // The full battle worlds: practice scenarios the robot's own strategy can run in.
+  const featured = scenarios.filter((s) => s.runnable && s.category === "practice" &&
+    (developer || s.world !== "arc_2027_sentry_tournament") &&
+    (s.control_modes || []).some((m) => m.id === "full" && m.supported) && (developer || OPERATOR_SCENARIOS.has(s.file)));
+  const holder = byId("scenario-cards"), wanted = featured.map((s) => s.file).join(" ");
+  if (wanted !== cardsFor) {
+    cardsFor = wanted;
+    holder.textContent = "";
+    for (const s of featured) {
+      const card = make("button", "pick");
+      card.setAttribute("role", "radio");
+      card.dataset.file = s.file;
+      card.append(make("b", "", s.title), make("span", "", s.description));
+      holder.append(card);
+    }
+  }
+  for (const card of holder.children) card.setAttribute("aria-checked", String(card.dataset.file === chosen));
+  const scenario = scenarios.find((s) => s.file === chosen);
+  const mapSelect = byId("setup-map");
+  const mapNames = {arc_2027_sentry_tournament: "1v1", arc_2026_3v3: "3v3"};
+  const mapOptions = new Map();
+  for (const item of scenarios) {
+    if (!item.runnable || item.category !== "practice" ||
+        !(item.control_modes || []).some((mode) => mode.id === "full" && mode.supported)) continue;
+    if (!mapOptions.has(item.world) || item.file === chosen) mapOptions.set(item.world, item);
+  }
+  mapSelect.textContent = "";
+  for (const [world, item] of mapOptions) {
+    mapSelect.append(new Option(mapNames[world] || item.title, item.file));
+  }
+  if (scenario && mapOptions.has(scenario.world)) mapSelect.value = mapOptions.get(scenario.world).file;
+  mapSelect.disabled = byId("scenario").disabled || !scenario || !mapOptions.has(scenario.world);
+
+  byId("p-allscenarios").classList.toggle("chosen", !!scenario && !featured.includes(scenario));
+  const modes = (scenario && scenario.control_modes) || [], mode = byId("control-mode").value;
+  const fixed = modes.length === 1 && modes[0].id === "configured";
+  byId("driver-cards").hidden = fixed || !scenario;
+  byId("driver-note").hidden = !fixed;
+  for (const card of byId("driver-cards").children) {
+    const ids = card.dataset.modes.split(" ");
+    const option = modes.find((m) => ids.includes(m.id) && m.supported) || modes.find((m) => ids.includes(m.id));
+    card.dataset.mode = option ? option.id : "";
+    card.disabled = !option || !option.supported;
+    card.setAttribute("aria-checked", String(!!option && option.id === mode));
+    setText(card.querySelector("em"), option && !option.supported ? `Not in this scenario: ${option.reason}` : card.dataset.note);
+  }
+  for (const button of document.querySelectorAll("#advanced [data-set]")) {
+    button.setAttribute("aria-checked", String(byId(button.dataset.set).value === button.dataset.value));
+  }
+  const view = (document.querySelector('input[name="view"]:checked') || {}).value;
+  for (const button of document.querySelectorAll("#advanced [data-radio]")) {
+    button.setAttribute("aria-checked", String(view === button.dataset.value));
+  }
+  const summary = byId("setup-summary"), parts = [];
+  if (scenario) parts.push(scenario.title, fixed ? "its own driving" : byId("driver-cards").querySelector('[aria-checked="true"] b')?.textContent || "");
+  if (["nav", "full"].includes(mode)) parts.push(PROFILE_WORDS[byId("autonomy-profile").value]);
+  if (developer && byId("controls-mode").value === "local") parts.push("my local Controls checkout");
+  if (developer) parts.push(view === "headless" ? "dashboard only" : "Gazebo and RViz available");
+  const text = scenario && !scenario.runnable ? `${scenario.title} cannot run yet: ${scenario.problems.join("; ")}` : parts.filter(Boolean).join(" · ");
+  if (summary.dataset.text !== text) {
+    summary.dataset.text = text;
+    summary.textContent = "";
+    summary.append(make("b", "", parts.length && scenario && scenario.runnable ? "You are starting: " : ""), text);
+  }
+}
+
+// ---- top bar: where you are, in words -------------------------------------------------------
+const LIGHT_NAMES = { backend: "Simulator", sensors: "Sensors", cv: "Detection", autoaim: "Auto-aim", controller: "Terminal keyboard" };
+function lightWords(key, state) {
+  const hidden = status && status.target_visibility === "never";
+  const words = {
+    backend: { ok: "Running.", pending: "Starting. This takes about a minute.", off: "Not running.",
+               fail: "Did not start. Read the message at the top, then open Logs (Developer view)." },
+    sensors: { ok: "Clock, odometry and LiDAR are arriving.", pending: "Waiting for clock, odometry and LiDAR.",
+               fail: "No sensor data arrived. Open Logs for the Gazebo error, then Start again.", off: "Not running.",
+               na: "Not part of this scenario." },
+    cv: { ok: "Detections and aim solutions are arriving.",
+          pending: hidden ? "The target is hidden on purpose in this scenario, so nothing is detected yet." : "Waiting for the first detection and aim solution.",
+          fail: "No detections arrived. Open Logs, then Start again.", off: "Not running.", na: "This scenario has no auto-aim." },
+    autoaim: { ok: "The gimbal is answering.", pending: "Waiting for the gimbal.",
+               fail: "The gimbal never answered. Open Logs, then Start again.", off: "Not running.", na: "This scenario has no auto-aim." },
+    controller: { ok: "Driving from the ./arc terminal.", idle: "Closed. Press Enter in the ./arc terminal to open it again.",
+                  na: "This launcher has no terminal attached.", off: "Not running." },
+  };
+  return (words[key] && words[key][state]) || state;
+}
+
+function readinessWords() {
+  const lights = status.lights, order = ["backend", "sensors", "cv", "autoaim"];
+  const failed = order.find((key) => lights[key] === "fail");
+  if (failed) return ["fail", "✕", `Start failed: ${LIGHT_NAMES[failed].toLowerCase()}`];
+  if (!status.active) return ["off", "○", "Sim off"];
+  const waiting = order.find((key) => lights[key] === "pending" && !(key === "cv" && status.target_visibility === "never"));
+  if (waiting) return ["pending", "\u2026", { backend: "Starting the simulator (about a minute)", sensors: "Starting: waiting for sensors",
+                                              cv: "Starting: waiting for a detection", autoaim: "Starting: waiting for the gimbal" }[waiting]];
+  return ["ok", "✓", "Sim ready"];
+}
+
+let readinessAuto = false;
+function showReadiness(on, auto) {
+  byId("readiness").hidden = !on;
+  byId("pill-ready").setAttribute("aria-expanded", String(on));
+  readinessAuto = on && !!auto;
+}
+
+function renderTop() {
+  if (!V2 || !status) return;
+  const s = status, job = s.job, busy = job && job.running;
+  const selected = scenarios.find((x) => x.file === byId("scenario").value);
+  let title = "ArcSim", line = "Nothing running";
+  if (s.active) {
+    title = byId("active").textContent;
+    const who = DRIVER_WORDS[s.run.control_mode || "configured"] || "";
+    const m = matchData;
+    line = busy && job.kind === "stop" ? `${who} · stopping…` : s.run.state !== "ready" ? `${who} · starting…` :
+      m && m.active && s.provides && s.provides.referee ? `${who} · match ${m.state} · ${clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s)}` :
+      `${who} · ready`;
+  } else if (busy && (job.kind === "start" || job.kind === "reset")) {
+    title = (selected && selected.title) || title;
+    line = "Starting…";
+  } else if (reviewing) {
+    title = s.scenario_title || title;
+    line = "Run ended";
+  } else if (s.start_error) {
+    line = "The last start failed";
+  }
+  setText(byId("v2-title"), title);
+  setText(byId("v2-state"), line);
+  setText(byId("review-sub"), reviewing && s.run ? `${s.scenario_title || ""} · ${s.run.id} · ${s.run.state}. Its numbers are below.` +
+    (document.body.classList.contains("mode-operator") ? " Developer view adds saved runs, metrics and logs." : "") : "");
+  const [kind, mark, words] = readinessWords(), pill = byId("pill-ready");
+  pill.className = `pill ${kind}`;
+  setText(pill.querySelector(".mark"), mark);
+  setText(byId("pill-ready-text"), words);
+  // The checklist opens by itself while a run starts and closes when it is ready.
+  const starting = s.active && s.run.state !== "ready";
+  if (starting && byId("readiness").hidden && !renderTop.dismissed) showReadiness(true, true);
+  if (!starting) { renderTop.dismissed = false; if (readinessAuto) showReadiness(false); }
+  const result = byId("check-result");
+  setText(result, !job || job.kind !== "check" ? "" : job.running ? "Checking…" :
+    job.rc === 0 ? "Checks passed. The details are in Logs." : "Checks failed. Logs says which check and why.");
+}
+
+// ---- HUD: our Sentry's match state ------------------------------------------------------------
+function renderHud() {
+  if (!V2) return;
+  const m = matchData, me = m && (m.robots || []).find((r) => r.type === "sentry");
+  const read = (item) => (item && item.value !== null && item.value !== undefined ? item.value : null);
+  const hp = me ? read(me.hp) : null, ammo = me ? read(me.ammo) : null, heat = me ? read(me.heat) : null;
+  setText(byId("hud-hp"), hp === null ? "—" : `${hp} / ${m.hp_max}`);
+  byId("hud-hp-m").style.width = hp === null ? "0" : `${Math.max(0, Math.min(1, hp / m.hp_max)) * 100}%`;
+  setText(byId("hud-hp-k"), me ? `${me.team === "unknown" ? "" : me.team} Sentry`.trim() : "");
+  setText(byId("hud-ammo"), ammo === null ? "—" : String(ammo));
+  setText(byId("hud-heat"), heat === null ? "—" : String(heat));
+  setText(byId("hud-timer"), m ? clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s) : "—");
+  setText(byId("hud-timer-k"), m ? `match ${m.state}` : "");
+}
+
+// ---- never show old data as live ---------------------------------------------------------------
+const feed = { status: { ok: 0, why: "" }, live: { ok: 0, why: "", gap: 0, since: 0, run: "" }, sim: { time: null, moved: 0 } };
+function feedOk(name) {
+  const now = performance.now();
+  if (name === "live") {
+    feed.live.gap = feed.live.ok ? now - feed.live.ok : 0;
+    if (live && live.sim_time !== feed.sim.time) { feed.sim.time = live.sim_time; feed.sim.moved = now; }
+  }
+  feed[name].ok = now;
+  feed[name].why = "";
+}
+function feedFailed(name, why) { feed[name].why = why || ""; }
+
+function renderFreshness() {
+  if (!V2 || !status) return;
+  const now = performance.now(), run = status.active ? status.run : null, ready = !!run && run.state === "ready";
+  if (ready && feed.live.run !== run.id) { feed.live.run = run.id; feed.live.since = feed.sim.moved = now; }
+  if (!ready) feed.live.run = "";
+  const seconds = (since) => Math.round((now - since) / 1000);
+  let age = 0, text = "", pill = "";
+  if (feed.status.ok && now - feed.status.ok > 4000) {
+    age = seconds(feed.status.ok);
+    pill = `Launcher silent · ${age} s`;
+    text = `ArcSim is not answering (${age} s). Everything on this page is at least ${age} s old, and Stop cannot reach the simulation from here. ` +
+           "Look at the ./arc terminal: if it has exited, the simulation has stopped with it; otherwise press Ctrl+C there.";
+  } else if (ready && now - Math.max(feed.live.ok, feed.live.since) > 2500) {
+    age = seconds(Math.max(feed.live.ok, feed.live.since));
+    pill = `Data stale · ${age} s`;
+    const detail = feed.live.why.replace(/^the dashboard bridge does not answer: /, "").replace(/<urlopen error (.*)>/, "$1");
+    text = `The dashboard bridge is not answering (${age} s). Positions, health and the timer are old. ` +
+           "The simulation may still be running, and Stop still works." + (detail ? ` (${detail})` : "");
+  } else if (ready && feed.live.ok && now - feed.sim.moved > 3000) {
+    age = seconds(feed.sim.moved);
+    pill = `Sim clock stopped · ${age} s`;
+    text = `The simulation clock has not moved for ${age} s. Positions and the timer are frozen. Stop still works.`;
+  }
+  document.body.classList.toggle("stale", !!text);
+  byId("stale-banner").hidden = !text;
+  setText(byId("stale-banner"), text);
+  byId("stale-tag").hidden = !text;
+  setText(byId("stale-tag"), text ? `OLD DATA · ${age} s` : "");
+  const data = byId("pill-data");
+  data.hidden = !ready && !text;
+  data.className = `pill ${text ? "stale" : "ok"}`;
+  setText(data.querySelector(".mark"), text ? "!" : "✓");
+  setText(byId("pill-data-text"), text ? pill : `Data live · ${(feed.live.gap / 1000).toFixed(1)} s ago`);
+}
+
+// Called after every status poll, and whenever the person changes a choice.
+function refreshLayout() {
+  if (!V2) return;
+  applyLayout();
+  renderSetup();
+  renderTop();
+  renderFreshness();
+}
+
+function startLayout() {
+  if (!V2) return;
+  const logo = byId("logo");
+  logo.addEventListener("load", () => { logo.hidden = false; byId("logo-text").hidden = true; });
+  logo.addEventListener("error", () => { if (logo.dataset.tried !== "png") { logo.dataset.tried = "png"; logo.src = "/assets/logo.png"; } });
+  logo.src = "/assets/logo.svg";
+  byId("scenario-cards").addEventListener("click", (event) => {
+    const card = event.target.closest("[data-file]");
+    if (card) choose("scenario", card.dataset.file);
+  });
+  byId("setup-map").addEventListener("change", () => choose("scenario", byId("setup-map").value));
+  byId("driver-cards").addEventListener("click", (event) => {
+    const card = event.target.closest("[data-mode]");
+    if (card && !card.disabled && card.dataset.mode) choose("control-mode", card.dataset.mode);
+  });
+  byId("advanced").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-set], [data-radio]");
+    if (!button) return;
+    if (button.dataset.set) choose(button.dataset.set, button.dataset.value);
+    else {
+      const radio = document.querySelector(`input[name="view"][value="${button.dataset.value}"]`);
+      if (!radio.checked) { radio.checked = true; radio.dispatchEvent(new Event("change")); }
+    }
+  });
+  byId("advanced").open = storageGet("arcAdvanced") === "open";
+  byId("advanced").addEventListener("toggle", () => storageSet("arcAdvanced", byId("advanced").open ? "open" : ""));
+  for (const id of ["scenario", "control-mode", "autonomy-profile", "controls-mode"]) byId(id).addEventListener("change", refreshLayout);
+  for (const radio of document.querySelectorAll('input[name="view"]')) radio.addEventListener("change", refreshLayout);
+  for (const tab of document.querySelectorAll("#more-bar .tab")) tab.addEventListener("click", () => openSheet(tab));
+  byId("to-classic").addEventListener("click", () => { location.search = "?classic=1"; });
+  byId("pill-ready").addEventListener("click", () => {
+    const open = byId("readiness").hidden;
+    if (!open) renderTop.dismissed = true;
+    showReadiness(open);
+  });
+  byId("readiness-close").addEventListener("click", () => { renderTop.dismissed = true; showReadiness(false); });
+  byId("swap").addEventListener("click", () => { setSwapped(!document.body.classList.contains("swapped")); fitMap(); });
+  byId("start-again").addEventListener("click", () => { reviewing = false; refreshLayout(); });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || keyboardActive || gamepadActive) return;       // Esc releases driving first
+    if (!byId("readiness").hidden) { renderTop.dismissed = true; showReadiness(false); }
+    else if (openTab) { const tab = openTab; openTab = null; syncSheets(); tab.focus(); }
+  });
+  window.addEventListener("resize", fitMap);
+  setInterval(renderFreshness, 1000);
+  refreshLayout();
+}
+</script>
 <script>
 "use strict";
 const token = new URLSearchParams(location.hash.slice(1)).get("t") || sessionStorage.getItem("arcToken") || "";
@@ -337,16 +1577,25 @@ const WORDS = { ok: "ready", pending: "starting…", fail: "failed", off: "not r
 function storageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function storageSet(key, value) { try { localStorage.setItem(key, value); } catch { /* optional */ } }
 
-async function api(path, body) {
+async function api(path, body, timeout) {
   const options = { headers: { "X-Arc-Token": token } };
   if (body !== undefined) {
     options.method = "POST";
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(path, options);
+  let timer = null;
+  if (timeout) {                       // a poll that never answers must not hold up the next one
+    const abort = new AbortController();
+    options.signal = abort.signal;
+    timer = setTimeout(() => abort.abort(), timeout);
+  }
+  let response;
+  try { response = await fetch(path, options); }
+  catch (error) { throw error.name === "AbortError" ? new Error(`no answer within ${timeout / 1000} s`) : error; }
+  finally { clearTimeout(timer); }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { data });
   return data;
 }
 
@@ -357,6 +1606,9 @@ function setMode(mode) {
   storageSet("arcMode", mode);
   $("simulation-title").textContent = mode === "developer" ? "Scenario" : "Battle Practice";
   if (scenarios.length) renderScenarioOptions();
+  renderRules();
+  refreshLayout();
+  drawPovBoxes();
 }
 
 function showError(title, text) {
@@ -386,6 +1638,9 @@ function tile(label, value, sub) {
 }
 
 function kv(table, rows) {
+  const shown = JSON.stringify(rows);
+  if (table.dataset.shown === shown) return;        // a poll with nothing new leaves the table alone
+  table.dataset.shown = shown;
   table.textContent = "";
   for (const [key, value] of rows) {
     const tr = document.createElement("tr");
@@ -397,7 +1652,7 @@ function kv(table, rows) {
 
 // ---- scenarios and keys ---------------------------------------------------
 const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
-const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "jetson_autonomy.yaml"]);
+const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "sentry_tournament_duel.yaml", "jetson_autonomy.yaml"]);
 
 async function loadScenarios() {
   scenarios = (await api("/api/scenarios")).scenarios;
@@ -443,6 +1698,7 @@ function describe() {
   }
   if (s) modes.value = s.control_modes.some(m => m.id === remembered && m.supported) ? remembered : s.default_control_mode;
   $("desc").textContent = !s ? "" : s.runnable ? s.description : s.problems.join("; ");
+  renderSetup();
 }
 
 async function loadKeys() {
@@ -470,14 +1726,14 @@ function renderStatus() {
   }
   const selected = scenarios.find((x) => x.file === $("scenario").value);
   $("scenario").disabled = busy || status.active;
-  $("autonomy-profile").parentElement.hidden = !["jetson_autonomy.yaml", "sentry_vs_opponent.yaml"].includes(selected?.file) || !["nav", "full"].includes($("control-mode").value);
+  $("autonomy-profile").parentElement.hidden = !["nav", "full"].includes($("control-mode").value);    // the launcher passes it whenever Nav2 drives
   $("autonomy-profile").disabled = busy || status.active;
   $("start").disabled = busy || status.active || !selected || !selected.runnable;
   $("control-mode").disabled = busy || status.active;
   $("stop").disabled = !(status.active || (busy && ["start", "reset"].includes(job.kind)));
   $("check").disabled = busy || !ready;
-  $("start").textContent = busy && job.kind === "start" ? "Starting…" : "Start Simulation";
-  $("stop").textContent = busy && job.kind === "stop" ? "Stopping…" : "Stop Simulation";
+  $("start").textContent = busy && job.kind === "start" ? "Starting…" : L("Start Simulation", "Start");
+  $("stop").textContent = busy && job.kind === "stop" ? "Stopping…" : L("Stop Simulation", "Stop");
   $("check").textContent = busy && job.kind === "check" ? "Checking…" : "Run Checks";
   $("reset-scenario").textContent = busy && job.kind === "reset" ? "Restarting…" : "Reset Scenario";
   for (const id of ["reset-target", "reset-robots", "reset-scenario"]) $(id).disabled = busy || !ready;
@@ -487,32 +1743,36 @@ function renderStatus() {
   $("record").classList.toggle("on", !!status.recording);
   $("record").textContent = status.recording ? "Stop Recording" : "Start Recording";
   $("mark").disabled = !status.active;
-  $("rec-state").textContent = "";
-  if (status.recording) {
+  const recording = status.recording || "";
+  if ($("rec-state").dataset.shown !== recording) $("rec-state").textContent = "";
+  if (recording && $("rec-state").dataset.shown !== recording) {
     const dot = document.createElement("span"); dot.className = "recdot";
     $("rec-state").append(dot, `recording ${status.recording}`);
   }
+  $("rec-state").dataset.shown = recording;
 
   if (status.active) {
     $("active").textContent = (activeScenario && activeScenario.title) || status.scenario_title || status.scenario_name || status.run.id;
-    const viewLabel = { visual: "Visual / Interactive", headless: "Headless / Testing", gui: "windows open (--debug-gui)" }[status.view] || "";
+    const viewLabel = { visual: L("Visual / Interactive", "Gazebo and RViz available"), headless: L("Headless / Testing", "dashboard only"),
+                        gui: "windows open (--debug-gui)" }[status.view] || "";
     $("active-detail").textContent = `${status.run.state} · ${viewLabel} · ${status.summary || ""}`;
   } else {
     $("active").textContent = "None";
     $("active-detail").textContent = status.run ? `last run: ${status.run.id} (${status.run.state})` : "";
   }
 
-  const grid = $("lights");
-  grid.textContent = "";
-  for (const [key, label] of LIGHTS) {
+  // Rebuilt only when a light changes, so a poll does not replace what someone is reading.
+  const grid = $("lights"), lit = JSON.stringify([status.lights, status.target_visibility]);
+  for (const [key, label] of grid.dataset.lit === lit ? [] : LIGHTS) {
+    if (key === LIGHTS[0][0]) { grid.dataset.lit = lit; grid.textContent = ""; }
     const state = status.lights[key] || "off";
     const box = document.createElement("div");
     box.className = `light ${state}`;
     const name = document.createElement("div"); name.className = "name";
     const dot = document.createElement("span"); dot.className = "dot";
-    name.append(dot, label);
+    name.append(dot, L(label, LIGHT_NAMES[key]));
     const words = document.createElement("div"); words.className = "state";
-    words.textContent = key === "controller" && state === "ok" ? "driving from the terminal" :
+    words.textContent = V2 ? lightWords(key, state) : key === "controller" && state === "ok" ? "driving from the terminal" :
       key === "controller" && state === "na" ? "no terminal" :
       key === "cv" && state === "pending" && status.target_visibility === "never" ? "target occluded by design" : WORDS[state];
     box.append(name, words);
@@ -530,7 +1790,8 @@ function renderStatus() {
   }
   $("views-detail").textContent = !ready ? "Start a simulation first." :
     views.available ? "" :
-    (views.reason || "Not available for this run.");
+    L(views.reason, status.view === "headless" ? "This run was started as Dashboard only, so it has no windows. " +
+      "Start again with Windows set to Gazebo and RViz available (Setup, Advanced, Developer view)." : views.reason) || "Not available for this run.";
   $("practice-note").textContent = notice;
 
   const run = status.run || {};
@@ -551,8 +1812,11 @@ function renderStatus() {
 
 function renderMetrics() {
   const box = $("metrics");
-  box.textContent = "";
   const m = (metrics && metrics.metrics) || {};
+  const shown = JSON.stringify([m, status && [!!status.run, status.active, status.lights.cv]]);
+  if (box.dataset.shown === shown) return;           // nothing new: leave the tiles alone
+  box.dataset.shown = shown;
+  box.textContent = "";
   const aim = m.aim, truth = m.truth_eval, tracker = m.tracker, processor = m.processor, detector = m.detector;
   $("metrics-age").textContent = aim && aim.sim_time_s ? `sim time ${aim.sim_time_s.toFixed(1)} s` : "";
   if (!status || !status.run) { $("metrics-note").textContent = "Metrics appear when a simulation with auto-aim runs."; return; }
@@ -689,17 +1953,26 @@ function togglePlay() {
 
 // ---- tactical map -------------------------------------------------------------
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
-let navigationGoal = null;
-let navigationPending = false;
-const FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
+let navigationGoal = null;       // { x, y, state: pending | sent | accepted | arrived | canceled | failed }, see sendNavigationGoal
+let goalCount = 0, goalProblem = "";
+// The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
+const DEFAULT_FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
+let FIELD = DEFAULT_FIELD;
 const css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
-const TEAM = { red: "#d0473f", blue: "#3b6fd6" };
+const TEAM = L({ red: "#d0473f", blue: "#3b6fd6" }, { red: "#ff8f6b", blue: "#6fb2ff" });
+const GOAL_LOOK = { pending: ["Sending…", "--muted"], sent: ["Goal sent", "--accent"], accepted: ["Nav2 driving", "--accent"],
+                    arrived: ["Arrived", "--ok"], canceled: ["Canceled", "--pending"], failed: ["Failed", "--danger"],
+                    short: ["Stopped short", "--danger"] };
 const ZONE_LABELS = { red_start: "Red start", blue_start: "Blue start", red_aim_layout: "Red aim spot",
-                      blue_aim_layout: "Blue aim spot", capture_point: "Capture point" };
+                      blue_aim_layout: "Blue aim spot", capture_point: "Capture point",
+                      red_cover: "Red cover", blue_cover: "Blue cover" };
 
 async function loadScene() {
   try { sceneData = await api("/api/scene"); } catch (error) { sceneData = null; }
+  FIELD = (sceneData && sceneData.bounds) || DEFAULT_FIELD;
+  $("map").style.aspectRatio = `${FIELD.xmax - FIELD.xmin} / ${FIELD.ymax - FIELD.ymin}`;
   drawMap();
+  fitMap();
 }
 
 function teamOf(type) {
@@ -720,6 +1993,11 @@ function drawMap() {
     ctx.save(); ctx.translate(X(x), Y(y)); ctx.rotate(-yaw);
     ctx.beginPath(); ctx.rect(-length * k / 2, -width * k / 2, length * k, width * k); ctx.restore();
   };
+  // Floor markings (Starting Zones) of worlds that list them, under everything else.
+  for (const m of sceneData.markings || []) {
+    box(m.x, m.y, m.length, m.width, m.yaw);
+    ctx.fillStyle = m.color; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+  }
   // Arena: the structural boxes Gazebo loads.
   for (const b of sceneData.boxes) {
     box(b.x, b.y, b.length, b.width, b.yaw);
@@ -736,17 +2014,26 @@ function drawMap() {
     ctx.beginPath(); ctx.arc(X(z.x), Y(z.y), (capture ? 0.5 : 0.3) * k, 0, 2 * Math.PI); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = css("--muted");
-    ctx.fillText(ZONE_LABELS[z.name] || z.name, X(z.x) + 0.35 * k, Y(z.y) - 0.35 * k);
+    // Labels go to the right of the mark, or to its left where they would leave the map.
+    const label = ZONE_LABELS[z.name] || z.name, width = ctx.measureText(label).width;
+    const right = X(z.x) + 0.35 * k;
+    ctx.fillText(label, right + width > W ? X(z.x) - 0.35 * k - width : right, Y(z.y) - 0.35 * k);
+  }
+  if (navigationGoal) {
+    // Drawn the moment the map is clicked, and relabelled as the request and Nav2 answer.
+    const [label, color] = GOAL_LOOK[navigationGoal.state] || GOAL_LOOK.sent;
+    const gx = X(navigationGoal.x), gy = Y(navigationGoal.y), r = 9 * dpr, failed = navigationGoal.state === "failed";
+    ctx.strokeStyle = ctx.fillStyle = css(color); ctx.lineWidth = 2 * dpr;
+    ctx.setLineDash(navigationGoal.state === "pending" ? [4 * dpr, 4 * dpr] : []);
+    ctx.beginPath(); ctx.arc(gx, gy, r, 0, 2 * Math.PI);
+    const c = failed ? r * 1.1 : r * 1.5;                       // a failed goal is a cross, not a crosshair
+    ctx.moveTo(gx - c, gy - (failed ? c : 0)); ctx.lineTo(gx + c, gy + (failed ? c : 0));
+    ctx.moveTo(gx + (failed ? c : 0), gy - c); ctx.lineTo(gx - (failed ? c : 0), gy + c);
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = `${12 * dpr}px system-ui`;
+    ctx.fillText(label, gx + r * 2, gy + 4 * dpr);
   }
   if (!live || !live.available) return;
-  if (navigationGoal) {
-    ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2 * dpr;
-    const gx = X(navigationGoal.x), gy = Y(navigationGoal.y), r = 9 * dpr;
-    ctx.beginPath(); ctx.arc(gx, gy, r, 0, 2 * Math.PI);
-    ctx.moveTo(gx - r * 1.5, gy); ctx.lineTo(gx + r * 1.5, gy);
-    ctx.moveTo(gx, gy - r * 1.5); ctx.lineTo(gx, gy + r * 1.5); ctx.stroke();
-    ctx.fillStyle = css("--accent"); ctx.fillText("Requested goal", gx + r * 2, gy);
-  }
   const truth = live.truth || {}, sentry = truth.sentry, opponent = truth.opponent;
   // Trails.
   for (const [name, color] of [["sentry", TEAM[teamOf("sentry")]], ["opponent", TEAM[teamOf("opponent_4plate")]]]) {
@@ -767,6 +2054,7 @@ function drawMap() {
     box(opponent.x, opponent.y, d.length, d.width, opponent.yaw);
     ctx.fillStyle = color; ctx.globalAlpha = 0.85; ctx.fill(); ctx.globalAlpha = 1;
     arrow(opponent.x, opponent.y, opponent.yaw, 0.55, css("--text"), 2);
+    if (V2) { ctx.fillStyle = css("--text"); ctx.fillText(`Opponent · ${teamOf("opponent_4plate")}`, X(opponent.x) + 0.45 * k, Y(opponent.y) + 0.55 * k); }
     const seen = live.detection && live.detection.plate_visible;
     for (const p of opponent.plates) {
       const half = d.plate_width / 2, a = p.facing + Math.PI / 2;
@@ -785,6 +2073,7 @@ function drawMap() {
     box(sentry.x, sentry.y, d.length, d.width, sentry.yaw);
     ctx.fillStyle = color; ctx.fill();
     arrow(sentry.x, sentry.y, sentry.yaw, 0.6, css("--text"), 2);
+    if (V2) { ctx.fillStyle = css("--text"); ctx.fillText(`Sentry · ${teamOf("sentry")}`, X(sentry.x) + 0.45 * k, Y(sentry.y) + 0.55 * k); }
     if (typeof sentry.gimbal_yaw === "number") {
       const c = sentry.camera || sentry;
       arrow(c.x, c.y, sentry.gimbal_yaw, 2.5, css("--pending"), 1.5);
@@ -820,22 +2109,113 @@ function renderLive() {
   note.textContent = `sim ${fmt(live.sim_time, 1, " s")} · armor ${det.plate_visible ? `visible (${det.armors || 0} in view)` : "not visible"} · ` +
     (est && !est.unsupported_frame ? `tracking (${est.robot_center ? "robot model" : "plate"})` : "no target tracked");
   drawMap();
+  renderTypeCHud();
 }
 
 async function pollLive() {
   if (document.hidden) return;
   if (liveBusy || !status || !status.active || !status.run || status.run.state !== "ready") { renderLive(); return; }
   liveBusy = true;
-  try { live = await api("/api/live/state"); } catch (error) { live = { available: false, reason: error.message }; }
+  try { live = await api("/api/live/state", undefined, 3000); } catch (error) { live = { available: false, reason: error.message }; }
   liveBusy = false;
+  if (live.available) feedOk("live"); else feedFailed("live", live.reason);
+  trackGoal();
   renderLive();
+  renderFreshness();
 }
 
 // ---- robot POV ------------------------------------------------------------------
+function typecValue(id, text, tone) {
+  const value = $(id);
+  value.textContent = text;
+  value.className = `value ${tone || "white"}`;
+}
+
+function renderTypeCHud() {
+  const sentry = live?.available && live.truth?.sentry;
+  const provided = status?.provides || {};
+  const robot = matchData?.robots?.find((item) => item.type === "sentry") || null;
+  const firing = !!live?.shooting?.firing;
+  // ArcSim does not receive the Type C chassis-mode enum, so the preview uses measured rotation.
+  const spinning = sentry && Math.abs(sentry.yaw_rate || 0) >= 0.2;
+  const browserControl = keyboardActive || gamepadActive;
+  const automatic = !!(live?.autonomy?.enabled || status?.run?.control_mode === "full");
+  typecValue("typec-ctrl", browserControl ? "KM" : automatic ? "AUTO" : "RC", browserControl ? "cyan" : "white");
+  typecValue("typec-vision", provided.autoaim ? "ON" : "OFF", provided.autoaim ? "cyan" : "white");
+  typecValue("typec-chassis", spinning ? "SPIN ON" : "FOLLOW", spinning ? "pink" : "cyan");
+  typecValue("typec-shooter", firing ? "FIRING" : provided.shooter ? "READY" : "SAFE",
+    firing ? "pink" : "green");
+  const heat = robot?.heat?.value;
+  typecValue("typec-heat", typeof heat === "number" ? String(heat) : "—", "white");
+}
+
+// ---- detection boxes over the POV ----------------------------------------------------------
+// What /detector/armors carried for the frame on screen (the message the tracker consumes), in the
+// image's own pixels. A frame with no detection close to it in time comes with no boxes.
+let povOverlay = null, povOffsets = [];
+
+function drawPovBoxes() {
+  const canvas = $("pov-boxes"), frame = $("pov-box"), note = $("pov-boxes-note");
+  const dpr = devicePixelRatio || 1, W = frame.clientWidth, H = frame.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const o = povOverlay, boxesOn = $("pov-boxes-on").checked, truthOn = !document.body.classList.contains("mode-operator") && $("pov-truth-on").checked;
+  povOffsets = [];
+  if (!o || !o.w || $("pov").style.display !== "block" || (!boxesOn && !truthOn)) { note.textContent = ""; return; }
+  // The image is fitted inside its frame (object-fit: contain); the boxes use the same fit.
+  const k = Math.min(W / o.w, H / o.h), left = (W - o.w * k) / 2, top = (H - o.h * k) / 2;
+  const place = (b) => [left + b[0] * k, top + b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k];
+  const label = (text, x, y, color) => {
+    ctx.font = "600 11px system-ui, sans-serif";
+    const width = ctx.measureText(text).width + 8, above = y - 16 >= top ? y - 16 : y + 2;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.72)"; ctx.fillRect(x, above, width, 14);
+    ctx.fillStyle = color; ctx.fillText(text, x + 4, above + 11);
+  };
+  if (truthOn) {
+    // The simulator's own plates: dashed, magenta, labelled, never mistaken for a detection.
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#ff7ad9";
+    for (const t of o.truth || []) { const [x, y, w, h] = place(t.box); ctx.strokeRect(x, y, w, h); label(`truth ${t.plate}`, x, y + h + 18, "#ff7ad9"); }
+    ctx.setLineDash([]);
+  }
+  for (const d of boxesOn ? o.boxes : []) {
+    const [x, y, w, h] = place(d.box), color = d.aimed ? "#f4d348" : "#4cd06a";
+    ctx.strokeStyle = color; ctx.lineWidth = d.aimed ? 3 : 1.5;
+    ctx.strokeRect(x, y, w, h);
+    if (d.aimed) {                                    // a second, outer line: aimed is never colour alone
+      ctx.lineWidth = 1; ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
+    }
+    ctx.fillStyle = color;
+    for (const p of d.points || []) ctx.fillRect(left + p[0] * k - 1.5, top + p[1] * k - 1.5, 3, 3);
+    const parts = [d.aimed ? "AIMED" : "", d.number === null || d.number < 0 ? "" : `#${d.number}`,
+                   typeof d.confidence === "number" ? d.confidence.toFixed(2) : ""];
+    label(parts.filter(Boolean).join(" "), x - (d.aimed ? 4 : 0), y - (d.aimed ? 4 : 0), color);
+    // How far this detection sits from the nearest true plate, in image pixels.
+    const centre = [(d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2];
+    const gaps = (o.truth || []).map((t) => Math.hypot((t.box[0] + t.box[2]) / 2 - centre[0], (t.box[1] + t.box[3]) / 2 - centre[1]));
+    if (gaps.length) povOffsets.push(Math.min(...gaps));
+  }
+  const lag = typeof o.lag_ms === "number" ? `nearest detection ${Math.abs(o.lag_ms).toFixed(0)} ms ${o.lag_ms >= 0 ? "before" : "after"} the frame` +
+    (o.between ? ", placed between it and the next" : "") : "";
+  note.textContent = !boxesOn ? "" : o.note ? o.note : [`${o.boxes.length} plate${o.boxes.length === 1 ? "" : "s"}`, lag,
+    truthOn && povOffsets.length ? `${Math.max(...povOffsets).toFixed(1)} px from truth` : ""].filter(Boolean).join(" · ");
+}
+
+$("pov-boxes-on").checked = storageGet("arcPovBoxes") !== "off";
+$("pov-truth-on").checked = storageGet("arcPovTruth") === "on";
+$("pov-boxes-on").addEventListener("change", () => { storageSet("arcPovBoxes", $("pov-boxes-on").checked ? "on" : "off"); drawPovBoxes(); });
+$("pov-truth-on").addEventListener("change", () => { storageSet("arcPovTruth", $("pov-truth-on").checked ? "on" : ""); drawPovBoxes(); });
+// The inset, the swapped view and a resized window all change the frame: redraw to stay aligned.
+new ResizeObserver(drawPovBoxes).observe($("pov-box"));
+
 async function pollCamera() {
   if (document.hidden) return;
-  const img = $("pov"), msg = $("pov-msg");
-  const show = (text) => { img.style.display = "none"; msg.style.display = "block"; msg.textContent = text; };
+  const img = $("pov"), msg = $("pov-msg"), hud = $("typec-hud");
+  const show = (text) => { img.style.display = "none"; hud.classList.remove("visible"); msg.style.display = "block"; msg.textContent = text;
+                           povOverlay = null; drawPovBoxes(); };
   if (!status || !status.active) { show("Start a simulation."); $("pov-note").textContent = ""; return; }
   if (!status.camera) {
     $("pov-note").textContent = "off";
@@ -848,8 +2228,12 @@ async function pollCamera() {
   try {
     const response = await fetch("/api/live/camera.jpg", { headers: { "X-Arc-Token": token } });
     if (!response.ok) { show("Waiting for the first camera frame…"); return; }
+    // The bridge sends this frame's detection boxes beside the frame, so the two never drift apart.
+    let overlay = null;
+    try { overlay = JSON.parse(response.headers.get("X-Arc-Pov") || "null"); } catch { /* an older bridge: no boxes */ }
     const url = URL.createObjectURL(await response.blob());
-    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; };
+    img.onload = () => { if (povUrl) URL.revokeObjectURL(povUrl); povUrl = url; hud.classList.add("visible"); renderTypeCHud();
+                         povOverlay = overlay; drawPovBoxes(); };
     img.src = url; img.style.display = "block"; msg.style.display = "none";
     $("pov-note").textContent = `${fmt(live.camera_jpeg_age_s, 1, " s")} ago`;
   } catch (error) { show(error.message); }
@@ -865,12 +2249,15 @@ function clock(seconds) {
 
 function renderPractice() {
   const a = live && live.available && live.autonomy;
-  const canNavigate = !!(a && a.enabled && status && status.active && status.run?.control_mode !== "full");
-  $("autonomy-controls").hidden = !canNavigate;
-  $("nav-goal").disabled = !canNavigate || navigationPending;
-  $("nav-click").disabled = !canNavigate;
-  if (!canNavigate) { $("nav-click").checked = false; navigationGoal = null; }
-  $("map").style.cursor = canNavigate && $("nav-click").checked ? "crosshair" : "default";
+  // A Navigate run stays one through a missed poll, so the goal and "Click map" survive it.
+  const navRun = !!(status && status.active && status.run?.control_mode !== "full" &&
+                    (status.provides ? status.provides.nav : a && a.enabled));
+  const canNavigate = navRun && !!(a && a.enabled);
+  $("autonomy-controls").hidden = !navRun;
+  $("nav-goal").disabled = !canNavigate;
+  $("nav-click").disabled = !navRun;
+  if (!navRun) { $("nav-click").checked = false; navigationGoal = null; }
+  $("map").style.cursor = navRun && $("nav-click").checked ? "crosshair" : "default";
   $("use-browser-keyboard").disabled = $("use-keyboard").disabled = $("use-gamepad").disabled = !!(a && a.enabled);
   if (a && a.enabled) $("practice-input").textContent = "Navigation active · manual driving off";
   if (a && a.enabled && status?.run?.control_mode === "full") $("practice-input").textContent = "XML match tree owns navigation · manual goals off";
@@ -878,6 +2265,12 @@ function renderPractice() {
   const s = live && live.available && live.shooting;
   $("practice-fire").disabled = !(s && s.enabled && status && status.active);
   $("opponent-motion").disabled = !(status && status.active && status.combined);
+  const chassisControl = $("chassis-motion"), chassisRun = status?.run?.id || "";
+  if (chassisControl.dataset.run !== chassisRun) {
+    chassisControl.dataset.run = chassisRun;
+    chassisControl.value = chassisControl.dataset.applied = "follow";
+  }
+  chassisControl.disabled = !(status && status.active && status.combined);
   $("practice-impact").hidden = !s || !s.enabled;
   if (!s) return;
   const e = s.impacts.length ? s.impacts[s.impacts.length - 1] : null;
@@ -892,15 +2285,17 @@ function renderMatch() {
   if (!m) return;
   const referee = !!m.referee_ros;
   $("match-source").textContent = referee ? "simulated referee" : "manual values";
-  $("match-start").textContent = referee ? "Set Running" : "Start Match";
-  $("match-reset").textContent = referee ? "Set Idle" : "Reset Match";
+  $("match-start").textContent = referee ? L("Set Running", "Set match running") : L("Start Match", "Start match timer");
+  $("match-reset").textContent = referee ? L("Set Idle", "Set match idle") : L("Reset Match", "Reset match");
   $("match-pause").hidden = referee;
   $("match-end").hidden = !referee;
-  $("reset-match").textContent = referee ? "Set Idle" : "Reset Match";
+  $("reset-match").textContent = referee ? L("Set Idle", "Set match idle") : L("Reset Match", "Reset match");
   $("reset-match").title = referee ? "Inject idle phase; does not stop Nav2 or clear HP/heat" : "Reset placeholder values";
   for (const option of $("set-field").options) option.disabled = referee && !["hp", "ammo", "heat"].includes(option.value);
   if ($("set-field").selectedOptions[0].disabled) $("set-field").value = "hp";
-  $("set-value").max = matchValueLimit($("set-field").value);
+  // HP is real HP: the range comes from the server (hp_max, sentry_sim/health.py).
+  $("set-field").querySelector('option[value="hp"]').textContent = `HP (0\u2013${m.hp_max})`;
+  setValueRange();
   $("match-state").textContent = m.state;
   $("match-state").className = `badge ${m.state}`;
   $("match-timer").textContent = clock(m.remaining_s !== null ? m.remaining_s : m.elapsed_s);
@@ -908,10 +2303,21 @@ function renderMatch() {
     "elapsed";
   $("match-start").disabled = !active || m.state === "running" || m.state === "ended";
   $("match-pause").disabled = !active || m.state !== "running";
-  const table = $("match-robots");
+  $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
+  const b = m.behavior;
+  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}${b.detail ? ` · ${b.detail}` : ""}` : active ? L(referee ? "Waiting for behavior telemetry; select Match Autonomy for patrol and HP-driven retreat." : "Match values are display-only in this mode; select Match Autonomy for HP-driven behavior.",
+      status && status.run && status.run.control_mode === "full" ? "Waiting for the robot's strategy to report what it is doing…" :
+      "The robot's strategy is off in this run, so health and match state change nothing it does.") : "";
+  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
+  $("behavior-tree").textContent = b?.tree ? `XML: ${b.tree.split("/").pop()} · ${(b.active_nodes || []).join(" → ") || "waiting"}` : "";
+  $("behavior-tree").title = $("behavior-tree").textContent;
+  // The table and the robot list are rebuilt only when a value changes: a poll must not close an open list.
+  const table = $("match-robots"), shown = JSON.stringify([m.robots, m.hp_max]);
+  if (table.dataset.shown === shown) return;
+  table.dataset.shown = shown;
   table.textContent = "";
   const head = document.createElement("tr");
-  for (const h of ["Robot", "Team", "HP (0–100)", "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  for (const h of ["Robot", "Team", `HP (0\u2013${m.hp_max})`, "Ammo", "Heat", "State"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
   table.append(head);
   const select = $("set-robot"), keep = select.value;
   select.textContent = "";
@@ -935,18 +2341,425 @@ function renderMatch() {
     const option = document.createElement("option"); option.value = r.id; option.textContent = r.id; select.append(option);
   }
   if (keep) select.value = keep;
-  $("match-note").textContent = referee ? "Controls ROS match state; practice ammo is simulated." : active ? "Pause affects the match timer only." : "";
-  const b = m.behavior;
-  $("behavior-state").textContent = b ? `Behavior: ${b.mission} · ${b.mode}${b.goal ? ` · ${b.goal}` : ""}${b.detail ? ` · ${b.detail}` : ""}` : active ? (referee ? "Waiting for behavior telemetry; select Match Autonomy for patrol and HP-driven retreat." : "Match values are display-only in this mode; select Match Autonomy for HP-driven behavior.") : "";
-  $("behavior-state").title = b ? `Configuration: ${b.config}` : "";
-  $("behavior-tree").textContent = b?.tree ? `XML: ${b.tree.split("/").pop()} · ${(b.active_nodes || []).join(" → ") || "waiting"}` : "";
+  select.hidden = V2 && select.options.length < 2;      // one Sentry: nothing to choose
 }
 
 async function pollMatch() {
-  try { matchData = await api("/api/match"); } catch { matchData = null; }
+  try { matchData = await api("/api/match", undefined, 4000); } catch { matchData = null; }
   renderMatch();
   renderPractice();
+  syncRules();
+  renderHud();
+  renderTop();
 }
+
+// ---- behavior rule boxes -------------------------------------------------------
+// The launcher validates everything (arc_sim/behavior_rules.py), so there is one validator.
+// Developer mode edits a draft; Operator mode shows the rules the robot is running.
+let rulesOptions = null, rulesLive = null, rulesDraft = null, rulesDirty = false, rulesBase = null;
+let rulesCheck = null, rulesCheckPending = false, rulesCheckTimer = null, rulesCheckSeq = 0, rulesLoadSeq = 0;
+let rulesConflict = false, rulesKey = null, rulesSeen = null, rulesAppliedAt = 0, rulesDrag = null, rulesHistory = [];
+
+const isDeveloper = () => !document.body.classList.contains("mode-operator");
+const rulesAvailable = () => !!(rulesLive && rulesLive.available);
+const rulesEditable = () => isDeveloper() && rulesAvailable();
+const rulesShown = () => isDeveloper() ? rulesDraft : (rulesLive && rulesLive.rules) || null;
+const newCondition = () => ({ subject: "self", stat: "hp", op: "lt", value: "50" });
+const rulesCanon = (r) => JSON.stringify([r.default, r.default_name, r.boxes.map((b) => [b.name, b.action,
+  b.conditions.map((c) => [c.subject, c.stat, c.op, String(c.value)])])]);
+
+function draftFrom(rules) {
+  return { default: rules.default, default_name: rules.default_name, boxes: rules.boxes.map((b) => ({
+    name: b.name, action: b.action, conditions: b.conditions.map((c) => ({ ...c, value: String(c.value) })) })) };
+}
+
+function rulesEl(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function ruleSelect(list, value, change, label) {
+  const select = rulesEl("select");
+  select.setAttribute("aria-label", label);
+  for (const item of list) {
+    const option = new Option(item.wired === false ? `${item.label} (not wired yet)` : item.label, item.value);
+    option.disabled = item.wired === false;
+    select.append(option);
+  }
+  if (!list.some((item) => item.value === value)) {       // from an imported file; the check says why
+    const option = new Option(`${value || "(empty)"} (unknown)`, value);
+    option.disabled = true;
+    select.append(option);
+  }
+  select.value = value;
+  select.addEventListener("change", () => change(select.value));
+  return select;
+}
+
+function ruleCondition(box, index) {
+  const condition = box.conditions[index], o = rulesOptions;
+  const set = (key) => (value) => { condition[key] = value; rulesEdited(); };
+  const row = rulesEl("div", "rule-row");
+  row.dataset.condition = index;
+  row.append(rulesEl("b", "", index ? "and" : "When"),
+    ruleSelect(o.subjects, condition.subject, set("subject"), "Subject"),
+    ruleSelect(o.ops, condition.op, set("op"), "Comparison"));
+  const value = rulesEl("input", "rule-value");
+  value.type = "text"; value.inputMode = "numeric"; value.value = String(condition.value);
+  value.setAttribute("aria-label", "Value");
+  value.addEventListener("input", () => set("value")(value.value));
+  // The stat's range (health is real HP, 0-400) as the field's placeholder and tooltip.
+  const range = () => {
+    const stat = o.stats.find((s) => s.value === condition.stat), max = stat && stat.max;
+    value.placeholder = max ? `0\u2013${max}` : "";
+    value.title = max ? `A whole number from 0 to ${max}` : "";
+  };
+  range();
+  row.append(value, ruleSelect(o.stats, condition.stat, (stat) => { set("stat")(stat); range(); }, "Stat"));
+  if (index) {
+    const remove = rulesEl("button", "rule-small dev", "Remove");
+    remove.addEventListener("click", () => { box.conditions.splice(index, 1); rulesEdited(true); });
+    row.append(remove);
+  }
+  return row;
+}
+
+function moveRuleBox(from, to) {
+  const boxes = rulesDraft.boxes;
+  if (to < 0 || to > boxes.length || to === from || to === from + 1) return false;
+  const [box] = boxes.splice(from, 1);
+  boxes.splice(to > from ? to - 1 : to, 0, box);
+  rulesEdited(true);
+  return true;
+}
+
+function clearRuleDrops() {
+  for (const element of $("rules-boxes").children) element.classList.remove("drop-before", "drop-after");
+}
+
+function ruleBox(box, index, editable) {
+  const element = rulesEl("div", "rule-box"), head = rulesEl("div", "rule-head");
+  if (editable) {
+    const grip = rulesEl("span", "rule-grip dev", "\u2807");
+    grip.draggable = true; grip.tabIndex = 0; grip.title = "Drag to reorder; the top box wins";
+    grip.setAttribute("aria-label", `Move ${box.name}; use the up and down arrow keys`);
+    grip.addEventListener("dragstart", (event) => {
+      rulesDrag = index;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", box.name);
+      event.dataTransfer.setDragImage(element, 12, 12);
+    });
+    grip.addEventListener("dragend", () => { rulesDrag = null; clearRuleDrops(); });
+    grip.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const up = event.key === "ArrowUp";
+      if (moveRuleBox(index, up ? index - 1 : index + 2)) {
+        $("rules-boxes").children[up ? index - 1 : index + 1].querySelector(".rule-grip").focus();
+      }
+    });
+    const name = rulesEl("input");
+    name.type = "text"; name.value = box.name; name.setAttribute("aria-label", "Box name");
+    name.addEventListener("input", () => { box.name = name.value; rulesEdited(); });
+    const remove = rulesEl("button", "rule-small dev", "Delete");
+    remove.addEventListener("click", () => { rulesDraft.boxes.splice(index, 1); rulesEdited(true); });
+    head.append(grip, name, rulesEl("span", "badge running rule-firing", L("firing", "Running now")), remove);
+    const side = (event) => {
+      const area = element.getBoundingClientRect();
+      return event.clientY < area.top + area.height / 2;
+    };
+    element.addEventListener("dragover", (event) => {
+      if (rulesDrag === null) return;
+      event.preventDefault();
+      clearRuleDrops();
+      element.classList.add(side(event) ? "drop-before" : "drop-after");
+    });
+    element.addEventListener("drop", (event) => {
+      if (rulesDrag === null) return;
+      event.preventDefault();
+      moveRuleBox(rulesDrag, index + (side(event) ? 0 : 1));
+    });
+  } else {
+    head.append(rulesEl("span", "rule-title", box.name), rulesEl("span", "badge running rule-firing", L("firing", "Running now")));
+  }
+  element.append(head);
+  box.conditions.forEach((_, number) => element.append(ruleCondition(box, number)));
+  if (editable) {
+    const add = rulesEl("button", "rule-small dev", "Add condition");
+    add.style.marginTop = "6px";
+    add.addEventListener("click", () => { box.conditions.push(newCondition()); rulesEdited(true); });
+    element.append(add);
+  }
+  const then = rulesEl("div", "rule-row");
+  then.append(rulesEl("b", "", "Then"), ruleSelect(rulesOptions.actions, box.action,
+    (value) => { box.action = value; rulesEdited(); }, "Action"));
+  element.append(then, rulesEl("div", "rule-reason"));
+  return element;
+}
+
+function renderRules() {
+  const holder = $("rules-boxes"), other = $("rules-otherwise"), rules = rulesShown(), editable = rulesEditable();
+  holder.textContent = ""; other.textContent = "";
+  other.hidden = !rules || !rulesOptions;
+  if (rules && rulesOptions) {
+    rules.boxes.forEach((box, index) => holder.append(ruleBox(box, index, editable)));
+    const row = rulesEl("div", "rule-row");
+    row.append(rulesEl("b", "", "Otherwise"), ruleSelect(rulesOptions.actions, rules.default,
+      (value) => { rulesDraft.default = value; rulesEdited(); }, "Default action"),
+      rulesEl("span", "badge running rule-firing", L("firing", "Running now")));
+    row.style.marginTop = "0";
+    other.append(row, rulesEl("div", "rule-reason"));
+    for (const control of [...holder.querySelectorAll("input, select, button"), ...other.querySelectorAll("select")]) {
+      control.disabled = !editable;
+    }
+  }
+  paintRules();
+}
+
+function rulesList(holder, items, className) {
+  holder.textContent = "";
+  for (const item of items) holder.append(rulesEl("div", className, item.message));
+}
+
+// Validation, the firing box and the buttons. Never rebuilds the boxes, so typing keeps focus.
+function paintRules() {
+  const rules = rulesShown(), developer = isDeveloper(), editable = rulesEditable();
+  const firing = (matchData && matchData.behavior && matchData.behavior.rule) || "";
+  const check = developer ? rulesCheck : null, errors = check ? check.errors : [];
+  const mark = (element, name, own) => {
+    const on = !!firing && name === firing;
+    element.classList.toggle("firing", on);
+    element.querySelector(".rule-firing").hidden = !on;
+    element.classList.toggle("invalid", own.length > 0);
+    element.querySelector(".rule-reason").textContent = own.map((e) => e.message).join("; ");
+    for (const row of element.querySelectorAll("[data-condition]")) {
+      row.classList.toggle("bad", own.some((e) => e.condition === Number(row.dataset.condition)));
+    }
+  };
+  if (rules) {
+    [...$("rules-boxes").children].forEach((element, index) => {
+      if (rules.boxes[index]) mark(element, rules.boxes[index].name, errors.filter((e) => e.box === index));
+    });
+    if (!$("rules-otherwise").hidden) {
+      mark($("rules-otherwise"), rules.default_name, errors.filter((e) => e.box === null));
+    }
+  }
+  let line = "";
+  if (!rulesLive) line = "Loading…";
+  else if (!rulesLive.available) line = rulesLive.reason || "";
+  else if (rulesLive.parse_error && !rules) line = `The robot is running rules these boxes cannot show (${rulesLive.parse_error}).`;
+  else line = developer ? "Checked top to bottom; the first box whose conditions all hold decides." :
+    "The rules the robot is running. Switch to Developer to edit them.";
+  if (rulesLive && rulesLive.scale_warning) line += ` The running rules: ${rulesLive.scale_warning}`;
+  $("rules-status").textContent = line;
+  $("rules-status").classList.toggle("plain", line === "Checked top to bottom; the first box whose conditions all hold decides.");
+  $("rules-source").textContent = rulesAvailable() ?
+    `revision ${rulesLive.revision} · ${rulesLive.source === "live" ? "applied live" : "from the file"}` : "";
+  rulesList($("rules-warnings"), check ? check.warnings : [], "rule-warn");
+  rulesList($("rules-notes"), check ? check.notes : [], "rule-note");
+  const clean = !!(rulesDraft && !rulesCheckPending && check && check.ok);
+  $("rules-apply").disabled = !(editable && rulesDirty && clean);
+  $("rules-save-default").disabled = !(editable && clean);
+  $("rules-export").disabled = !(editable && clean);
+  $("rules-import").disabled = !editable;
+  $("rules-add").disabled = !(editable && rulesDraft);
+  $("rules-dirty").hidden = !rulesDirty;
+  $("rules-discard").hidden = !V2 && !rulesDirty;        // the redesigned layout keeps its place, disabled
+  $("rules-discard").disabled = !rulesDirty;
+  const external = rulesDirty && rulesAvailable() && rulesLive.revision !== rulesBase;
+  $("rules-conflict").hidden = !(rulesConflict || external);
+  $("rules-conflict-text").textContent = rulesConflict ? "Rules changed, reload." :
+    `The live rules changed to revision ${rulesLive && rulesLive.revision} while you were editing.`;
+}
+
+function rulesSay(text, bad) {
+  $("rules-notice").textContent = text;
+  $("rules-notice").style.color = bad === "warn" ? "var(--pending)" : bad ? "var(--danger)" : "";
+}
+
+function rulesEdited(structural) {
+  rulesDirty = !(rulesLive && rulesLive.rules) || rulesCanon(rulesDraft) !== rulesCanon(rulesLive.rules);
+  rulesConflict = false;
+  rulesCheckPending = true;
+  rulesSay("");
+  if (structural) { rulesCheck = null; renderRules(); } else paintRules();
+  clearTimeout(rulesCheckTimer);
+  rulesCheckTimer = setTimeout(runRulesCheck, 200);
+}
+
+async function runRulesCheck() {
+  const seq = ++rulesCheckSeq;
+  let result = null, problem = "";
+  try { result = await api("/api/behavior/check", { rules: rulesDraft }); }
+  catch (error) { problem = error.message; }
+  if (seq !== rulesCheckSeq) return;
+  rulesCheck = result;
+  rulesCheckPending = false;
+  if (problem) rulesSay(problem, true);
+  paintRules();
+}
+
+async function loadRulesHistory() {
+  try { rulesHistory = (await api("/api/behavior/history")).versions; } catch { return; }
+  const list = $("rules-history");
+  list.textContent = "";
+  const words = { start: "starting rules", apply: "applied", revert: "reverted" };
+  rulesHistory.forEach((version, index) => {
+    const row = rulesEl("li");
+    row.append(rulesEl("span", "", `${version.time} · revision ${version.revision} · ${words[version.kind] || version.kind}`));
+    if (index === 0) row.append(rulesEl("span", "muted", "live"));
+    else {
+      const button = rulesEl("button", "rule-small", "Revert");
+      button.disabled = !rulesEditable();
+      button.addEventListener("click", () => revertRules(version));
+      row.append(button);
+    }
+    list.append(row);
+  });
+  if (!rulesHistory.length) list.append(rulesEl("li", "muted", "Nothing applied in this run yet."));
+}
+
+async function loadRules(discard) {
+  const seq = ++rulesLoadSeq;
+  let data;
+  try { data = await api("/api/behavior/rules"); } catch { return; }
+  if (seq !== rulesLoadSeq) return;
+  rulesOptions = data.options;
+  rulesLive = data;
+  if (discard || !rulesDirty) {
+    clearTimeout(rulesCheckTimer);
+    rulesCheckSeq++;
+    rulesCheckPending = false;
+    rulesDirty = rulesConflict = false;
+    rulesDraft = data.rules ? draftFrom(data.rules) : null;
+    rulesCheck = data.check || null;
+    rulesBase = data.available ? data.revision : null;
+    renderRules();
+  } else {
+    paintRules();
+  }
+  loadRulesHistory();
+}
+
+function syncRules() {
+  const revision = matchData && matchData.behavior && matchData.behavior.rules_revision !== undefined ?
+    matchData.behavior.rules_revision : null;
+  const key = status && status.run ? `${status.run.id}:${status.run.state}` : "";
+  // /behavior/state can briefly trail the answer to an Apply; that is not someone else's change.
+  const settling = Date.now() - rulesAppliedAt < 2000 && revision !== null && rulesSeen !== null && revision < rulesSeen;
+  if (!settling && (key !== rulesKey || revision !== rulesSeen)) {
+    rulesKey = key;
+    rulesSeen = revision;
+    loadRules(false);
+  }
+  paintRules();
+}
+
+async function rulesSent(result) {
+  rulesAppliedAt = Date.now();
+  rulesSeen = result.revision;
+  await loadRules(true);
+  rulesBase = result.revision;
+  if (rulesLive && rulesLive.available) {
+    rulesLive.revision = result.revision;
+    rulesLive.source = result.source;
+  }
+  rulesSay(result.changed ? `Applied as revision ${result.revision}.` : "Nothing changed: these are already the live rules.");
+  paintRules();
+}
+
+function rulesFailed(error) {
+  if (error.data && error.data.stale) { rulesConflict = true; rulesSay(""); }
+  else {
+    if (error.data && error.data.check) { rulesCheck = error.data.check; }
+    rulesSay(error.message, true);
+  }
+  paintRules();
+}
+
+async function applyRules() {
+  $("rules-apply").disabled = true;
+  try { await rulesSent(await api("/api/behavior/apply", { rules: rulesDraft, base_revision: rulesBase })); }
+  catch (error) { rulesFailed(error); }
+}
+
+async function revertRules(version) {
+  if (rulesDirty && !confirm("Discard your unapplied changes and go back to this version?")) return;
+  try { await rulesSent(await api("/api/behavior/revert", { id: version.id, base_revision: rulesBase })); }
+  catch (error) { rulesFailed(error); }
+}
+
+async function exportRules() {
+  try {
+    const result = await api("/api/behavior/export", { rules: rulesDraft });
+    const url = URL.createObjectURL(new Blob([result.xml], { type: "application/xml" }));
+    const link = rulesEl("a");
+    link.href = url; link.download = result.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    rulesSay(`Exported ${result.filename}.`);
+  } catch (error) { rulesFailed(error); }
+}
+
+async function importRules(file) {
+  if (!rulesEditable()) return;
+  const feedback = $("rules-upload-status");
+  try {
+    if (!/\.xml$/i.test(file.name)) throw new Error("Choose an XML file.");
+    if (file.size > 64 * 1024) throw new Error("XML files must be 64 KB or smaller.");
+    const result = await api("/api/behavior/import", { xml: await file.text() });
+    if (!rulesEditable()) throw new Error("The behavior rules are no longer available for editing.");
+    rulesDraft = draftFrom(result.rules);
+    rulesEdited(true);
+    feedback.textContent = `${file.name} loaded · Apply to activate`;
+    rulesSay(`Imported ${file.name} into the draft. Nothing changes until you Apply.` +
+             (result.scale_warning ? ` ${result.scale_warning}` : ""), result.scale_warning ? "warn" : false);
+  } catch (error) { feedback.textContent = error.message; rulesFailed(error); }
+}
+
+async function saveDefaultRules() {
+  if (!confirm("Write these boxes to sentry_rules.xml in this checkout? New runs will start with them.")) return;
+  try { rulesSay((await api("/api/behavior/save-default", { rules: rulesDraft })).message); }
+  catch (error) { rulesFailed(error); }
+}
+
+$("rules-add").addEventListener("click", () => {
+  const taken = new Set([rulesDraft.default_name, ...rulesDraft.boxes.map((b) => b.name)]);
+  let name = "New box";
+  for (let number = 2; taken.has(name); number++) name = `New box ${number}`;
+  rulesDraft.boxes.push({ name, conditions: [newCondition()], action: "retreat_home" });
+  rulesEdited(true);
+});
+$("rules-apply").addEventListener("click", applyRules);
+$("rules-discard").addEventListener("click", () => { rulesSay(""); loadRules(true); });
+$("rules-reload").addEventListener("click", () => { rulesSay(""); loadRules(true); });
+$("rules-export").addEventListener("click", exportRules);
+const rulesUpload = $("rules-upload");
+for (const type of ["dragenter", "dragover"]) rulesUpload.addEventListener(type, (event) => {
+  event.preventDefault();
+  if (rulesEditable()) rulesUpload.classList.add("dragover");
+});
+rulesUpload.addEventListener("dragleave", () => rulesUpload.classList.remove("dragover"));
+rulesUpload.addEventListener("drop", (event) => {
+  event.preventDefault();
+  rulesUpload.classList.remove("dragover");
+  if (!rulesEditable()) return;
+  const files = event.dataTransfer.files;
+  if (files.length !== 1) {
+    $("rules-upload-status").textContent = "Drop one XML file at a time.";
+    return;
+  }
+  importRules(files[0]);
+});
+$("rules-import").addEventListener("click", () => $("rules-file").click());
+$("rules-file").addEventListener("change", () => {
+  const file = $("rules-file").files[0];
+  $("rules-file").value = "";
+  if (file) importRules(file);
+});
+$("rules-save-default").addEventListener("click", saveDefaultRules);
 
 // ---- modes and faults ------------------------------------------------------------
 
@@ -984,7 +2797,8 @@ async function poll() {
   statusBusy = true;
   try {
     const previousRun = status && status.run && status.run.id;
-    status = await api("/api/status");
+    status = await api("/api/status", undefined, 4000);
+    feedOk("status");
     if ((status.run && status.run.id) !== previousRun || !sceneData) await loadScene();
     renderStatus();
     if (!document.body.classList.contains("mode-operator")) metrics = await api("/api/metrics");
@@ -1001,8 +2815,11 @@ async function poll() {
     loadKeys();
     pollMatch();
     renderModes();
+    refreshLayout();
   } catch (error) {
-    showError("Lost contact with ArcSim", "Is ./arc still running in its terminal? " + error.message);
+    feedFailed("status", error.message);
+    // The redesigned layout says so with the data's age (renderFreshness) instead.
+    if (!V2) showError("Lost contact with ArcSim", "Is ./arc still running in its terminal? " + error.message);
   } finally { statusBusy = false; }
 }
 
@@ -1031,33 +2848,72 @@ async function firePractice() {
   catch (error) { showError("Fire", error.message); }
 }
 $("practice-fire").addEventListener("click", firePractice);
-async function sendNavigationGoal(x, y) {
-  if (navigationPending || !live?.autonomy?.enabled || !status?.active) return;
-  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 6 || Math.abs(y) > 4) {
-    $("nav-feedback").textContent = "Choose a destination inside the arena."; return;
+function describeGoal() {
+  const goal = navigationGoal, box = $("nav-feedback");
+  if (goalProblem) { box.textContent = goalProblem; box.classList.add("bad"); return; }
+  if (!goal) return;
+  const at = `(${goal.x.toFixed(2)}, ${goal.y.toFixed(2)})`;
+  const me = live && live.available && live.truth && live.truth.sentry;
+  const left = me ? Math.hypot(goal.x - me.x, goal.y - me.y) : null;
+  box.textContent = goal.state === "pending" ? `Sending goal ${at}…` :
+    goal.state === "sent" ? (left !== null && left < 0.25 ? `The robot is within 0.25 m of ${at}.` :
+      performance.now() - goal.sent > 5000 ? `Goal ${at} was sent, but Nav2 has not accepted it.` : `Goal ${at} sent. Waiting for Nav2 to accept it…`) :
+    goal.state === "accepted" ? `Nav2 accepted ${at} and is driving` + (left === null ? "." : ` · ${left.toFixed(1)} m to go.`) :
+    goal.state === "arrived" ? `Arrived at ${at}.` :
+    goal.state === "canceled" ? `Nav2 canceled the goal ${at}.` :
+    goal.state === "short" ? `Nav2 reported ${at} done, but the robot stopped ${left === null ? "" : left.toFixed(1) + " m "}short of it. Send the goal again.` :
+    `Goal ${at} failed: ${goal.error || "Nav2 gave up on it (no path, or blocked)"}.`;
+  box.classList.toggle("bad", goal.state === "failed" || goal.state === "short");
+}
+
+// Nav2's own word on the goal (the bridge's autonomy.goal), matched by the number the bridge gave it.
+function trackGoal() {
+  const goal = navigationGoal, heard = live && live.available && live.autonomy && live.autonomy.goal;
+  if (!goal || goal.state === "pending" || goal.error) return;
+  if (heard && goal.seq !== null && heard.seq === goal.seq && heard.status !== "sent") {
+    goal.state = heard.status === "canceling" ? "canceled" : GOAL_LOOK[heard.status] ? heard.status : goal.state;
   }
-  navigationPending = true;
-  $("nav-feedback").textContent = "Submitting goal…";
-  renderPractice();
+  describeGoal();
+}
+
+async function sendNavigationGoal(x, y) {
+  if (!live?.autonomy?.enabled || !status?.active) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 6 || Math.abs(y) > 4) {
+    goalProblem = "Choose a destination inside the arena.";
+    describeGoal();
+    return;
+  }
+  goalProblem = "";
+  // The marker is drawn before the request leaves; the answer then says what became of it.
+  const goal = navigationGoal = { x, y, state: "pending", seq: null, sent: performance.now(), count: ++goalCount };
+  describeGoal();
+  drawMap();
   try {
-    await api("/api/control", {kind: "goal", x, y, yaw: 0});
-    navigationGoal = {x, y};
-    $("nav-feedback").textContent = `Goal requested: (${x.toFixed(2)}, ${y.toFixed(2)}).`;
-  } catch (error) { $("nav-feedback").textContent = `Goal failed: ${error.message}`; }
-  finally { navigationPending = false; renderPractice(); drawMap(); }
+    const reply = await api("/api/control", {kind: "goal", x, y, yaw: 0});
+    goal.state = "sent";
+    goal.seq = reply.seq === undefined ? null : reply.seq;
+  } catch (error) { goal.state = "failed"; goal.error = error.message; }
+  if (navigationGoal === goal) { describeGoal(); drawMap(); }
 }
 $("nav-goal").addEventListener("click", () => sendNavigationGoal(Number($("nav-x").value), Number($("nav-y").value)));
 $("nav-click").addEventListener("change", renderPractice);
 $("map").addEventListener("click", (event) => {
-  if (!$("nav-click").checked || navigationPending) return;
+  if (!$("nav-click").checked) return;
   const rect = $("map").getBoundingClientRect();
   const x = FIELD.xmin + (event.clientX - rect.left) / rect.width * (FIELD.xmax - FIELD.xmin);
   const y = FIELD.ymax - (event.clientY - rect.top) / rect.height * (FIELD.ymax - FIELD.ymin);
   $("nav-x").value = x.toFixed(2); $("nav-y").value = y.toFixed(2);
   sendNavigationGoal(x, y);
 });
+// Typing anywhere (a field, a list, the rule editor) is never driving or firing.
+const typing = (target) => ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable ||
+                           !!(target.closest && target.closest("#rules-card"));
+// Space is the drive stop key, so it never presses Start or Stop; Enter still does.
+for (const id of ["start", "stop"]) for (const type of ["keydown", "keyup"]) {
+  $(id).addEventListener(type, (event) => { if (event.code === "Space") event.preventDefault(); });
+}
 document.addEventListener("keydown", (event) => {
-  if (keyboardActive && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
+  if (keyboardActive && !typing(event.target)) {
     if (event.code === "Escape") { event.preventDefault(); releaseGamepad(); return; }
     if (event.code === "Space") { event.preventDefault(); driveKeys.clear(); return; }
     if (movementKeys.has(event.code)) {
@@ -1065,13 +2921,13 @@ document.addEventListener("keydown", (event) => {
       if (!event.repeat) driveKeys.add(event.code);
     }
   }
-  if (event.code === "KeyF" && !event.repeat && !["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName)) {
+  if (event.code === "KeyF" && !event.repeat && !typing(event.target)) {
     event.preventDefault(); firePractice();
   }
 });
 document.addEventListener("keyup", (event) => { driveKeys.delete(event.code); });
 document.addEventListener("focusin", (event) => {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) || event.target.isContentEditable) driveKeys.clear();
+  if (typing(event.target)) driveKeys.clear();
 });
 $("use-browser-keyboard").addEventListener("click", async () => {
   await releaseGamepad();
@@ -1148,6 +3004,17 @@ $("controls-mode").addEventListener("change", () => {
 $("controls-path").value = storageGet("arcControlsCheckout") || "";
 $("controls-path").addEventListener("change", () => storageSet("arcControlsCheckout", $("controls-path").value));
 $("start").addEventListener("click", () => act("/api/start", sourceSelection()));
+$("chassis-motion").addEventListener("change", async () => {
+  const control = $("chassis-motion"), previous = control.dataset.applied || "follow";
+  control.disabled = true;
+  try {
+    await api("/api/control", {kind: "chassis", motion: control.value});
+    control.dataset.applied = control.value;
+  } catch (error) {
+    control.value = previous;
+    showError("Could not change chassis motion", error.message);
+  } finally { renderPractice(); }
+});
 $("opponent-motion").addEventListener("change", () => act("/api/control", {
   kind: "opponent", motion: $("opponent-motion").value
 }, (r) => r.message));
@@ -1169,8 +3036,15 @@ $("match-pause").addEventListener("click", () => matchAct({ action: "pause" }));
 $("match-end").addEventListener("click", () => matchAct({ action: "end" }));
 $("match-reset").addEventListener("click", () => matchAct({ action: "reset" }));
 $("reset-match").addEventListener("click", () => matchAct({ action: "reset" }));
-function matchValueLimit(field) { return field === "hp" ? 100 : field === "alive" ? 1 : 65535; }
-$("set-field").addEventListener("change", () => { $("set-value").max = matchValueLimit($("set-field").value); });
+function matchValueLimit(field) {
+  return field === "hp" ? (matchData && matchData.hp_max) : field === "alive" ? 1 : 65535;
+}
+function setValueRange() {
+  const field = $("set-field").value, maximum = matchValueLimit(field);
+  $("set-value").max = maximum;
+  $("set-value").placeholder = field === "hp" ? `0\u2013${maximum}` : "value";
+}
+$("set-field").addEventListener("change", setValueRange);
 $("set-apply").addEventListener("click", async () => {
   const field = $("set-field").value, input = $("set-value"), value = input.value.trim();
   const maximum = matchValueLimit(field);
@@ -1202,16 +3076,19 @@ $("play").addEventListener("click", togglePlay);
 $("open-folder").addEventListener("click", () => act("/api/open-folder", { run: $("runs").value || "last" }, (r) => `Opened ${r.result}`));
 
 setMode(storageGet("arcMode") || "operator");
+startLayout();
 if (!token) {
   showError("This page needs the address ./arc printed", "Close this tab and use the link from the terminal.");
 } else {
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", location.pathname + location.search);
   loadScenarios().then(poll).catch((e) => showError("Could not load scenarios", e.message));
   loadRuns();
   setInterval(poll, 1500);
   setInterval(loadRuns, 10000);
   loadScene();
-  setInterval(pollLive, 200);
+  // Poses refresh faster than the panels. Measured on a running battle (docs/DASHBOARD.md): 100 ms
+  // halves the pose interval for no measurable bridge CPU. The classic layout keeps its 200 ms.
+  setInterval(pollLive, L(200, 100));
   setInterval(pollCamera, 160);
 }
 </script>

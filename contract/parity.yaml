@@ -200,9 +200,9 @@ interfaces:
     real: production mission_manager
     sim: ArcSim XML strategy executor in Match Autonomy; not the production Python mission manager
     status: PARTIAL
-    evidence: simulation/sentry_sim/behavior_trees/sentry_match.xml
+    evidence: simulation/sentry_sim/behavior_trees/sentry_match.xml, sentry_rules.xml
     differences:
-      - XML policy starts with the pinned reference thresholds; growing strategy is simulation-owned.
+      - XML rules start with the pinned reference thresholds; growing strategy is simulation-owned.
       - Production Python policy remains unchanged and is used in Navigation validation only.
   - id: nav2
     name: Nav2

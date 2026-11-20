@@ -1,0 +1,64 @@
+# One Sentry against the four-plate opponent on the ARC 2027 Sentry Tournament
+# field (5 x 5 m, two bunkers): ours in the Red Starting Zone, the opponent in
+# the Blue one. Modelled on sentry_vs_opponent.yaml; only the field and the
+# starting places differ. Developer mode lists it until the team has checked
+# the field. From the CLI:
+#   ./arc up scenarios/sentry_tournament_duel.yaml --drive
+#
+# Real: CV_Detection's armor tracker, processor and aim solver.
+# Simulated: chassis (swerve virtual MCU), gimbal (virtual Type C board), Odin1.
+# Idealized: detections come from ground truth, not from a camera image.
+# Match rules (2 min, 400 HP, 250 projectiles, heat, power, no respawn) are not
+# set here: the referee values are unchanged.
+schema: arc-scenario/1
+name: sentry_tournament_duel
+title: Sentry Tournament duel
+category: practice
+description: The ARC 2027 Sentry Tournament field, Red Starting Zone against Blue, for manual driving, click-to-navigate, Match Autonomy and aiming.
+backend: gazebo
+world: arc_2027_sentry_tournament
+mode: free
+time:
+  real_time_factor: 1.0
+ros:
+  domain_id: 42
+robots:
+  - id: red_sentry
+    team: red
+    type: sentry
+    spawn: red_start
+    control: stack
+    chassis: mcu
+    gimbal_transport: serial
+    shooter: true
+    gimbal: tracking
+    sensors:
+      odin1_lidar: true
+      imu: true
+      aim_camera: false
+      operator_camera: true
+    stack:
+      nav: false
+      autoaim: true
+      detector: ground_truth
+  - id: blue_opponent
+    team: blue
+    type: opponent_4plate
+    # blue_start's position (scenarios/worlds.yaml). Not the named spawn: the
+    # opponent's heading comes from its motion, so its spawn yaw must be 0.
+    spawn: {x: 2.0, y: -2.0, yaw: 0.0}
+    control: scripted
+    motion:
+      # Still until you drive it: I/J/K/L, U/O and the arrow keys take over at
+      # once; 1-5 switch trajectory (5 = spin).
+      trajectory: static
+run:
+  duration_s: 0          # 0: until you stop it
+  # From the Starting Zones neither robot can detect the other: the two bunkers
+  # stand on the diagonal between them and block every plate. Drive out to see
+  # the opponent. (tests/unit/test_sentry_tournament_world.py checks this.)
+  target_visibility: never
+referee:
+  enabled: true
+metrics:
+  bag: false

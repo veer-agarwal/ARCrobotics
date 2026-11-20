@@ -15,7 +15,7 @@ import os
 
 import yaml
 
-from . import contract, minischema, paths
+from . import contract, minischema, paths, savedmap
 
 SCHEMA_FILE = os.path.join(paths.SCENARIOS_DIR, 'schema.json')
 WORLDS_FILE = os.path.join(paths.SCENARIOS_DIR, 'worlds.yaml')
@@ -191,6 +191,20 @@ def select_control_mode(scenario, mode):
     robot['input'] = 'nav' if mode in ('nav', 'full') else 'keyboard'
     robot['stack']['nav'] = mode in ('nav', 'full')
     robot['stack']['localization'] = 'odin_emulated' if mode in ('nav', 'full') else 'truth'
+    if not robot['stack']['nav']:
+        robot['stack'].pop('map', None)
+    return result
+
+
+def with_saved_map(scenario, path):
+    """Select a paired saved map without changing the scenario file."""
+    if not path:
+        return scenario
+    result = copy.deepcopy(scenario)
+    robot = next((r for r in result['robots'] if r['type'] == 'sentry'), None)
+    if robot is None or not robot['stack']['nav']:
+        raise ScenarioError(scenario['path'], ['a saved map needs Navigate or Match Autonomy'])
+    robot['stack']['map'] = savedmap.resolve(path)
     return result
 
 
@@ -222,6 +236,8 @@ def resolve(data, path):
             # exactly as in the contract and the existing checks apply as-is.
             namespace='' if single or opponent else robot['id'],
         )
+        if resolved['stack'].get('map'):
+            resolved['stack']['map'] = savedmap.resolve(resolved['stack']['map'])
         if opponent:
             resolved['motion'] = dict(DEFAULT_MOTION, **robot.get('motion', {}))
         else:
