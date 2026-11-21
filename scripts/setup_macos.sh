@@ -33,8 +33,8 @@ echo "Python"
 if [[ ! -x "${REPO}/.venv/bin/python3" ]]; then
     python3 -m venv "${REPO}/.venv"
 fi
-"${REPO}/.venv/bin/python3" -m pip install --quiet --disable-pip-version-check pyyaml
-ok ".venv with PyYAML (./arc uses it automatically)"
+"${REPO}/.venv/bin/python3" -m pip install --quiet --disable-pip-version-check pyyaml numpy
+ok ".venv with PyYAML and numpy (./arc uses it; the host tests need numpy)"
 
 echo "Git access"
 if ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@gitlab.com 2>&1 | grep -q 'Welcome to GitLab'; then
