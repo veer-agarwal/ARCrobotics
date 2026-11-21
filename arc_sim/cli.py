@@ -1380,6 +1380,12 @@ else:
     return 0 if data['status'] == 'pass' else 1
 
 
+# A Mac's Docker VM renders sensors on the CPU and can run far below real
+# time (0.05-0.5 measured). The autonomy check's waits are simulation time
+# there, and every wall-clock ceiling is this many times longer.
+MACOS_CHECK_WALL_SCALE = 6
+
+
 def _check_autonomy(args):
     """One authenticated build/start/acceptance/stop operation for the autonomy scenario."""
     import json
@@ -1395,7 +1401,8 @@ def _check_autonomy(args):
     check = backend.exec_command(['docker'] if args.dry_run else docker.command(),
         'set -e; ros2 node list; ros2 topic list; '
         'pgrep -af "[/](ultraviolet_odin1_nav|nav2_[^/]+)/"; '
-        'python3 /arc/simulation/arc_checks/check_autonomy.py --behavior')
+        'python3 /arc/simulation/arc_checks/check_autonomy.py --behavior'
+        + (f' --wall-scale {MACOS_CHECK_WALL_SCALE:g}' if hostgpu.host_kind() == 'macos' else ''))
     args.view, args.no_bridge = 'headless', False
     if args.dry_run:
         for command in commands:
@@ -1438,7 +1445,7 @@ def _check_autonomy(args):
         phase('container_environment', backend.exec_command(docker.command(),
             'set -e; uname -m; cat /etc/os-release; gz sim --version; '
             'dpkg-query -W; printenv ROS_DISTRO GZ_PARTITION ROS_DOMAIN_ID'), 60)
-        phase('autonomy', check, 420)
+        phase('autonomy', check, 420 * (MACOS_CHECK_WALL_SCALE if hostgpu.host_kind() == 'macos' else 1))
         report['status'] = 'pass'
     except (Abort, RuntimeError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
         report['status'], report['error'] = 'fail', str(error) or 'Interrupted'
@@ -1487,6 +1494,8 @@ def _check_saved_map(args):
         shell = ('set -e; python3 /arc/simulation/arc_checks/check_autonomy.py '
                  '--profile practice --output-dir ' + shlex.quote(output) +
                  f' --expected-start-x {start[0]:g} --expected-start-y {start[1]:g}')
+        if hostgpu.host_kind() == 'macos':
+            shell += f' --wall-scale {MACOS_CHECK_WALL_SCALE:g}'
         shell += ' --saved-map ' + shlex.quote(savedmap.container_path(saved_map))
         return backend.exec_command(dock, shell)
 
@@ -1573,7 +1582,8 @@ def _check_saved_map(args):
         run_dir, process = start(navigation, backend, args)
         report['navigation_run'] = run_dir
         phase('saved_map_relocalization', navigation_acceptance(
-            inside + '/navigation', saved, (-1.2, -1.5)), 420)
+            inside + '/navigation', saved, (-1.2, -1.5)),
+            420 * (MACOS_CHECK_WALL_SCALE if hostgpu.host_kind() == 'macos' else 1))
         stop_current()
 
         # 4. Break only the Nav2 origin. Pair validation must reject it.

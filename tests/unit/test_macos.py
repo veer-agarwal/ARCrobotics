@@ -328,3 +328,22 @@ class StreamRelay(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AutonomyCheckWaits(unittest.TestCase):
+    """A Mac can run far below real time: the autonomy check's waits count
+    simulation time there, with longer wall-clock ceilings."""
+    def dry_run(self, kind):
+        from arc_sim import cli
+        printed = []
+        with patch.dict(os.environ, {'ARC_HOST_KIND': kind}), \
+                patch.object(cli, 'say', side_effect=lambda text='': printed.append(str(text))):
+            self.assertEqual(cli.main(['check', '--autonomy', '--dry-run']), 0)
+        return '\n'.join(printed)
+
+    def test_macos_passes_the_wall_scale(self):
+        from arc_sim import cli
+        self.assertIn(f'--wall-scale {cli.MACOS_CHECK_WALL_SCALE:g}', self.dry_run('macos'))
+
+    def test_linux_keeps_wall_clock_waits(self):
+        self.assertNotIn('--wall-scale', self.dry_run('linux'))
