@@ -29,6 +29,15 @@ else
     warn "${arch}: Intel Macs build the amd64 image; untested"
 fi
 
+echo "Power"
+if pmset -g 2>/dev/null | grep -Eq '^[[:space:]]*lowpowermode[[:space:]]+1'; then
+    warn "Low Power Mode is on: the Docker VM stalls and runs time out. Turn it off in System Settings > Battery"
+elif pmset -g batt 2>/dev/null | grep -q "'Battery Power'"; then
+    warn "on battery: plug in for normal simulation speed"
+else
+    ok "on power adapter, Low Power Mode off"
+fi
+
 echo "Python"
 if [[ ! -x "${REPO}/.venv/bin/python3" ]]; then
     python3 -m venv "${REPO}/.venv"

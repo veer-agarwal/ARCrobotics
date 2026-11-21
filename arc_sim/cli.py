@@ -418,6 +418,9 @@ def _build_selected_sources(backend, loaded, args, snapshot):
 
 def start(loaded, backend, args):
     """Start the world and wait for the gates. Returns (run_dir, process)."""
+    power = hostgpu.macos_power_warning()
+    if power:
+        say('WARNING: ' + power)
     loaded['autonomy_profile'] = getattr(args, 'autonomy_profile', 'validation')
     if loaded['autonomy_profile'] == 'practice' and not backend.sentry(loaded)['stack']['nav']:
         raise Abort('Autonomy Practice requires a navigation scenario')

@@ -50,6 +50,32 @@ def host_kind():
     return 'linux'
 
 
+PMSET = os.environ.get('ARC_PMSET_BIN') or '/usr/bin/pmset'
+
+
+def macos_power_warning():
+    """Why a Mac will run the sim far below its usual speed, or ''.
+
+    Low Power Mode throttles the CPUs that the Docker VM shares; on battery
+    it starved the VM so long that readiness gates and checks timed out.
+    """
+    if host_kind() != 'macos':
+        return ''
+    try:
+        settings = subprocess.run([PMSET, '-g'], capture_output=True, text=True, timeout=5).stdout
+        battery = subprocess.run([PMSET, '-g', 'batt'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    low_power = bool(re.search(r'^\s*lowpowermode\s+1\b', settings, re.M))
+    on_battery = "'Battery Power'" in battery
+    if low_power:
+        return ('Low Power Mode is on: macOS throttles the CPUs the Docker VM uses, and runs can '
+                'stall for minutes. Turn it off (System Settings > Battery) and plug in.')
+    if on_battery:
+        return 'The Mac is on battery: plug in for normal simulation speed.'
+    return ''
+
+
 def gpu_mode(docker_cmd):
     """One of wsl, runtime, cdi, macos, none. docker_cmd is the argv prefix for Docker."""
     if host_kind() == 'macos':

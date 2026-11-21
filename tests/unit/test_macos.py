@@ -347,3 +347,25 @@ class AutonomyCheckWaits(unittest.TestCase):
 
     def test_linux_keeps_wall_clock_waits(self):
         self.assertNotIn('--wall-scale', self.dry_run('linux'))
+
+
+class PowerWarning(unittest.TestCase):
+    def warn(self, settings, battery, kind='macos'):
+        outputs = {('-g',): settings, ('-g', 'batt'): battery}
+        def run(argv, **_):
+            return subprocess.CompletedProcess(argv, 0, stdout=outputs[tuple(argv[1:])])
+        with patch.dict(os.environ, {'ARC_HOST_KIND': kind}), \
+                patch.object(hostgpu.subprocess, 'run', side_effect=run):
+            return hostgpu.macos_power_warning()
+
+    def test_low_power_mode_is_named(self):
+        self.assertIn('Low Power Mode', self.warn(' lowpowermode         1\n', "Now drawing from 'Battery Power'"))
+
+    def test_battery_alone(self):
+        self.assertIn('battery', self.warn(' lowpowermode         0\n', "Now drawing from 'Battery Power'"))
+
+    def test_plugged_in_is_quiet(self):
+        self.assertEqual(self.warn(' lowpowermode         0\n', "Now drawing from 'AC Power'"), '')
+
+    def test_other_hosts_never_ask(self):
+        self.assertEqual(self.warn('', '', kind='linux'), '')

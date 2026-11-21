@@ -158,6 +158,7 @@ run to judge that gate.
 | bootstrap sits at `Starting >>> ros_gz_bridge` for hours, or is killed | the Docker VM is out of memory (no swap) | more VM memory, stop other containers, or `ARC_BUILD_JOBS=1` |
 | RTF far below 1, gates time out | CPU rendering with few CPUs, or CAD visuals on | more CPUs for the Docker VM; leave `ARC_CAD_VISUALS` unset; Headless mode |
 | a run is much slower than usual | something else on the Mac is busy (a big build, another test suite) | let it finish; the VM shares the Mac's cores |
+| readiness gates take ~15 min each; checks time out (`./arc` warns about Low Power Mode) | Low Power Mode or battery throttles the Mac, and the Docker VM stalls | turn off Low Power Mode (System Settings > Battery), plug in, run again |
 | Open RViz / Open Gazebo: `This run is in Headless / Testing mode` | windows need a Visual run | stop it, start it in Visual / Interactive |
 | Screen Sharing asks for a password | the one for this run | the password `./arc view` printed (also in `runs/<run>/run.json`, `vnc_password`) |
 | Foxglove cannot connect | host networking is off | Docker Desktop > Settings > Resources > Network. Rancher Desktop: not available yet |
