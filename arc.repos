@@ -14,10 +14,10 @@ repositories:
   controls_odin1_nav:
     type: git
     url: git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git
-    # odin1-gazebo-sim: production nav, referee and mission packages and the
-    # deployment profiles (the Odin1 mount calibration). The simulator packages
-    # moved to simulation/ (docs/MIGRATION.md); this pin did not need to move.
-    version: 673be11f8a447de7f4276d91b54673b37e37ee6d
+    # main: the production nav, referee and mission packages and the deployment
+    # profiles the robot runs. Footprint, inflation and every Nav2 parameter come
+    # from here unchanged (simulation/sentry_sim/sentry_sim/autonomy.py).
+    version: 127ad167256144a02c5b101beb67cb67ca1d14b1
   CV_Detection:
     type: git
     url: git@gitlab.com:nyu-robomaster/CV_Detection.git
