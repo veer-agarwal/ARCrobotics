@@ -9,7 +9,7 @@ repositories:
   controls_odin1_nav:
     type: git
     url: git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git
-    version: odin1-gazebo-sim
+    version: main
   CV_Detection:
     type: git
     url: git@gitlab.com:nyu-robomaster/CV_Detection.git
