@@ -68,6 +68,12 @@ def default_tf_edges(edges_seen):
 # Short-lived or tool nodes whose use_sim_time does not affect the simulation.
 IGNORED_NODE_PREFIXES = ('_ros2cli', 'launch_ros', 'transform_listener_impl', 'spawn_sentry',
                          'smoke_check')
+# Nodes that run on wall time on purpose; either value passes.
+#   fake_referee: an injected test-state heartbeat whose consumers expire it by
+#     monotonic wall time (sentry_sim/autonomy.py referee_actions).
+#   mcu_velocity_adapter: the production adapter's freshness limits are wall
+#     clock; ArcSim moves it to sim time only in navigation runs.
+WALL_CLOCK_NODES = {'fake_referee', 'mcu_velocity_adapter'}
 
 
 def parse_rate(text):
@@ -252,6 +258,9 @@ def main():
             if value is None:
                 print(f'SKIP  {"use_sim_time " + full_name:<36} parameter service did not answer',
                       flush=True)
+            elif name in WALL_CLOCK_NODES:
+                report(True, f'use_sim_time {full_name}',
+                       ('true' if value else 'false') + ' (wall time by design)')
             else:
                 report(value, f'use_sim_time {full_name}', 'true' if value else 'false')
 
