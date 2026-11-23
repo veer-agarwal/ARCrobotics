@@ -647,8 +647,11 @@ def _gates(scenario):
             out.append(('Nav2 active', f'for i in $(seq {attempts}); do timeout -k 1 {probe} ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', budget))
     if combined(scenario):
         visibility = scenario['run']['target_visibility']
-        out.append(('plates', ' && '.join(_echo_once(t, 30, 'nav_msgs/msg/Odometry')
-                                          for t in PLATE_TOPICS), 60))
+        # The four echoes run at once: one after another, four Python ros2 CLI
+        # start-ups (6-9 s each in a Mac VM) used up the whole budget.
+        echoes = [_echo_once(t, 30, 'nav_msgs/msg/Odometry') for t in PLATE_TOPICS]
+        out.append(('plates', ' '.join(f'{e} & p{i}=$!;' for i, e in enumerate(echoes))
+                    + ' ' + ' && '.join(f'wait $p{i}' for i in range(len(echoes))), 60))
         # The pipeline's first output proves it runs end to end. An opponent that
         # hides takes longer to appear; one that is never visible produces none.
         if visibility != 'never':
