@@ -37,6 +37,11 @@ MAX_RANGE_M = 30.0
 MAX_RATE_HZ = 15.0
 DEFAULT_RATE_HZ = 10.0
 
+# Odin1 firmware 0.13.1 nominal imu -> lidar extrinsic (vendor default, not per-unit calibration).
+VENDOR_IMU_TO_LIDAR_XYZ = (-0.02810, 0.02410, 0.03456)
+VENDOR_IMU_TO_LIDAR_RPY = (0.01653, 0.00414, 0.00951)
+ODIN1_IMU_RATE_HZ = 400.0     # firmware and robot (controls_odin1_nav docs/bringup/ODIN1.md)
+
 MOUNT_TOLERANCE_M = 1.0e-3
 MOUNT_TOLERANCE_RAD = 1.0e-3
 
@@ -149,6 +154,21 @@ def test_imu_and_lidar_frames_match_the_profile(urdf, profile):
         if frame == frames['imu']:
             assert xyz == pytest.approx([0.0, 0.0, 0.0])
             assert rpy == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_imu_to_lidar_is_the_vendor_default_extrinsic(urdf, profile):
+    # imu is the odin1_link origin, so odin1_link -> lidar is the imu -> lidar extrinsic.
+    frames = profile['frames']
+    assert _origin(_joint_to(urdf, frames['imu'])) == ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+    xyz, rpy = _origin(_joint_to(urdf, frames['lidar']))
+    assert xyz == pytest.approx(VENDOR_IMU_TO_LIDAR_XYZ, abs=1e-9)
+    assert rpy == pytest.approx(VENDOR_IMU_TO_LIDAR_RPY, abs=1e-9)
+
+
+def test_rates_are_the_odin1_defaults(urdf):
+    sensors = {s.get('type'): s for g in urdf.findall('gazebo') for s in g.findall('sensor')}
+    assert float(sensors['gpu_lidar'].findtext('update_rate')) == DEFAULT_RATE_HZ
+    assert float(sensors['imu'].findtext('update_rate')) == ODIN1_IMU_RATE_HZ
 
 
 def test_odin1_rides_the_yaw_turret_not_the_pitch_stage(urdf, profile):

@@ -93,7 +93,7 @@ def smoke_command(backend, loaded, duration, dock=('docker',)):
     robot = backend.sentry(loaded)
     rates = {'/robot/odometry': 50, '/joint_states': 100}
     if robot['sensors']['odin1_lidar']:
-        rates.update({'/odin1/cloud_raw': 15, '/odin1/imu': 200})
+        rates.update({'/odin1/cloud_raw': 10, '/odin1/imu': 400})
     if robot['sensors']['operator_camera']:
         rates['/camera/image'] = 30
     check = ['ros2', 'run', 'sentry_sim', 'smoke_check.py',

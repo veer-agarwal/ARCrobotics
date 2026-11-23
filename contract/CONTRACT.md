@@ -26,8 +26,8 @@ Injected referee test-state heartbeats use wall time to match consumer freshness
 
 | Topic | Type | Scope | Frame | Rate (Hz) | Notes |
 |---|---|---|---|---|---|
-| `/odin1/cloud_raw` | `sensor_msgs/msg/PointCloud2` | robot | lidar | 15 | FLOAT32 x/y/z; at most 240 x 180 points; 120 x 90 deg; 0.20-30 m; non-finite out of range. imu -> lidar is the identity transform (the real factory extrinsic is not in Git). |
-| `/odin1/imu` | `sensor_msgs/msg/Imu` | robot | imu | 200 |  |
+| `/odin1/cloud_raw` | `sensor_msgs/msg/PointCloud2` | robot | lidar | 10 | Odin1 driver layout (firmware 0.13.1): x/y/z FLOAT32, intensity UINT8, confidence UINT16, offset_time FLOAT32, in that order (packed, point_step 19; the real byte offsets are unconfirmed, read fields by name). Simulated: confidence 1000 and offset_time 0 on every point (gpu_lidar renders a frame at one instant). Organized, at most 240 x 180 points; 120 x 90 deg; 0.20-30 m; non-finite out of range. imu -> lidar is the Odin1 firmware vendor default extrinsic, not per-unit calibration. |
+| `/odin1/imu` | `sensor_msgs/msg/Imu` | robot | imu | 400 |  |
 | `gimbal/attitude` | `cv_auto_aim_interfaces/msg/GimbalAttitude` | robot | gimbal_inertial | 100 |  |
 | `/image_raw` | `sensor_msgs/msg/Image` | robot | camera_optical_frame |  | Aim camera (sentry_autoaim_sim/config/camera.yaml): 640 x 480, 79.2 deg, fx = fy = 386.8. Not the operator camera. The production detector reads the Basler or RealSense directly, not this topic; a ROS-image input for the detector is a known gap. |
 | `/camera_info` | `sensor_msgs/msg/CameraInfo` | robot | camera_optical_frame |  |  |
@@ -142,6 +142,7 @@ Aim frames carried in message headers: `gimbal_inertial`, `camera_optical_frame`
 
 | Name | Backend |
 |---|---|
+| `/arc/sim/odin1/cloud_gz` | gazebo |
 | `/shooter/fire` | gazebo |
 | `/referee_system/shoot_info` | gazebo |
 | `/referee_system/attack_info` | gazebo |
@@ -157,8 +158,8 @@ Aim frames carried in message headers: `gimbal_inertial`, `camera_optical_frame`
 
 Rates are measured against `/clock`, within 15 %:
 
-- `/odin1/cloud_raw`: 15 Hz
-- `/odin1/imu`: 200 Hz
+- `/odin1/cloud_raw`: 10 Hz
+- `/odin1/imu`: 400 Hz
 - `/robot/odometry`: 50 Hz
 - `/joint_states`: 100 Hz
 

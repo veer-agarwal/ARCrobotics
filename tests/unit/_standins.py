@@ -262,6 +262,8 @@ class StandIns(unittest.TestCase):
             # Never a real dashboard bridge: nothing listens here unless a test starts a stand-in.
             ARC_BRIDGE_PORT=str(free_port()),
             ARC_XDG_OPEN_BIN=os.path.join(fakes, 'fake-xdg-open'),
+            # Same answers on every host: tests that want macOS or WSL set it themselves.
+            ARC_HOST_KIND='linux',
             ARC_DEPS_DIR=deps, ARC_PINS_FILE=pins, ARC_TRACKING_FILE=tracking,
             ARC_WORKSPACE_DIR=workspace, ARC_RUNS_DIR=os.path.join(self.tmp, 'runs'))
 

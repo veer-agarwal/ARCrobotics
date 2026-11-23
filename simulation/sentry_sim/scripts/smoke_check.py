@@ -4,7 +4,7 @@ use_sim_time on every node. Prints one PASS/FAIL line per check and exits 1 on a
 
   ros2 run sentry_sim smoke_check.py                         # defaults below
   ros2 run sentry_sim smoke_check.py --min-rtf 0.5 --duration 20
-  ros2 run sentry_sim smoke_check.py --rate /odin1/cloud_raw=15 --rate /robot/odometry=50
+  ros2 run sentry_sim smoke_check.py --rate /odin1/cloud_raw=10 --rate /robot/odometry=50
 
 Rates are measured against simulation time (/clock), so they are the rates the simulated
 sensors produce whatever the real-time factor is. The real-time factor is measured separately as
@@ -29,8 +29,8 @@ from rosidl_runtime_py.utilities import get_message
 from tf2_msgs.msg import TFMessage
 
 DEFAULT_RATES = {
-    '/odin1/cloud_raw': 15.0,
-    '/odin1/imu': 200.0,
+    '/odin1/cloud_raw': 10.0,
+    '/odin1/imu': 400.0,
     '/robot/odometry': 50.0,
     '/joint_states': 100.0,
 }
@@ -68,6 +68,12 @@ def default_tf_edges(edges_seen):
 # Short-lived or tool nodes whose use_sim_time does not affect the simulation.
 IGNORED_NODE_PREFIXES = ('_ros2cli', 'launch_ros', 'transform_listener_impl', 'spawn_sentry',
                          'smoke_check')
+# Nodes that run on wall time on purpose; either value passes.
+#   fake_referee: an injected test-state heartbeat whose consumers expire it by
+#     monotonic wall time (sentry_sim/autonomy.py referee_actions).
+#   mcu_velocity_adapter: the production adapter's freshness limits are wall
+#     clock; ArcSim moves it to sim time only in navigation runs.
+WALL_CLOCK_NODES = {'fake_referee', 'mcu_velocity_adapter'}
 
 
 def parse_rate(text):
@@ -252,6 +258,9 @@ def main():
             if value is None:
                 print(f'SKIP  {"use_sim_time " + full_name:<36} parameter service did not answer',
                       flush=True)
+            elif name in WALL_CLOCK_NODES:
+                report(True, f'use_sim_time {full_name}',
+                       ('true' if value else 'false') + ' (wall time by design)')
             else:
                 report(value, f'use_sim_time {full_name}', 'true' if value else 'false')
 

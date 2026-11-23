@@ -275,6 +275,7 @@ One runtime image, entrypoint and host-specific GPU overlays.
 | [compose.yaml](../docker/compose.yaml) | Container mounts, ROS domain, networking and entrypoint. |
 | [entry.sh](../docker/entry.sh) | Entrypoint of the ArcSim container. Sources ROS 2, ros_gz (built from source on arm64) and the ArcSim workspace, then runs the command. entry.sh build          build simulation/ and the CV packages into /arc/wo |
 | [gpu-cdi.yaml](../docker/gpu-cdi.yaml) | Configuration data for docker. |
+| [gpu-macos.yaml](../docker/gpu-macos.yaml) | Docker Desktop on a Mac: no GPU, Mesa llvmpipe software rendering. |
 | [gpu-runtime.yaml](../docker/gpu-runtime.yaml) | Configuration data for docker. |
 | [gpu-wsl.yaml](../docker/gpu-wsl.yaml) | Configuration data for docker. |
 | [versions.env](../docker/versions.env) | Pinned image and bridge build versions. |
@@ -717,13 +718,14 @@ Executable ROS nodes, operator utilities and model tools.
 |---|---|
 | [build_model.py](../simulation/sentry_sim/scripts/build_model.py) | Build the Sentry model files for a given drivetrain (CONTRACT.md v0.4 addendum). |
 | [chase_cam.py](../simulation/sentry_sim/scripts/chase_cam.py) | Camera modes for the Gazebo GUI: third-person chase, first-person, free. |
-| [check_odin1_cloud.py](../simulation/sentry_sim/scripts/check_odin1_cloud.py) | Check the live simulated Odin1 cloud against the Odin1 datasheet limits. |
+| [check_odin1_cloud.py](../simulation/sentry_sim/scripts/check_odin1_cloud.py) | Check the live simulated Odin1 cloud against the Odin1 datasheet limits and the driver's point layout. |
 | [check_part2_interfaces.py](../simulation/sentry_sim/scripts/check_part2_interfaces.py) | Passively sample Part 2 cloud and odometry; never publish movement commands. |
 | [diagnose.sh](../simulation/sentry_sim/scripts/diagnose.sh) | sentry_sim diagnostics: versions, stale processes, env, model expansion, live gz + ROS checks. source install/setup.bash ros2 run sentry_sim diagnose.sh            # or: bash src/sentry_sim/scripts/diagnose.sh  |
 | [drive_teleop.py](../simulation/sentry_sim/scripts/drive_teleop.py) | Standalone controller used by ArcSim for solo driving. |
 | [gen_visuals.py](../simulation/sentry_sim/scripts/gen_visuals.py) | Generate urdf/sentry_visuals.xacro from the CAD mesh manifest (meshes/cad/manifest.json). |
 | [gen_wheel_meshes.py](../simulation/sentry_sim/scripts/gen_wheel_meshes.py) | Generate the procedural drivetrain visual meshes (binary STL, meters) into meshes/wheels/. |
 | [import_cad_meshes.py](../simulation/sentry_sim/scripts/import_cad_meshes.py) | Unpack the Onshape CAD mesh export (sentry_cad_meshes*.zip) into meshes/cad/ and regenerate urdf/sentry_visuals.xacro. |
+| [odin1_cloud_relay.py](../simulation/sentry_sim/scripts/odin1_cloud_relay.py) | Republish the bridged Gazebo lidar cloud (/arc/sim/odin1/cloud_gz) as /odin1/cloud_raw in the Odin1 driver's point layout; started by sim.launch.py with the Odin1. |
 | [odin_output_emulator.py](../simulation/sentry_sim/scripts/odin_output_emulator.py) | Ideal simulated Odin1 localization OUTPUT, not the physical onboard estimator. |
 | [smoke_check.py](../simulation/sentry_sim/scripts/smoke_check.py) | Acceptance check for a running sentry_sim: clock, topic rates, TF tree, real-time factor and use_sim_time on every node. Prints one PASS/FAIL line per check and exits 1 on any failure. |
 | [swerve_controller.py](../simulation/sentry_sim/scripts/swerve_controller.py) | Drive controller for the simulated Sentry (ROS 2 Humble, Gazebo Harmonic). |
@@ -740,6 +742,7 @@ Reusable Python implementation shared by package executables.
 | [autonomy.py](../simulation/sentry_sim/sentry_sim/autonomy.py) | Simulation device substitutions for the pinned production launch descriptions. |
 | [components.py](../simulation/sentry_sim/sentry_sim/components.py) | Which pieces a sim.launch.py run owns, and which sensors it builds, resolved in one place. |
 | [namespacing.py](../simulation/sentry_sim/sentry_sim/namespacing.py) | The robot namespace of one sim.launch.py run: groundwork for several robots in one world. |
+| [odin1_cloud.py](../simulation/sentry_sim/sentry_sim/odin1_cloud.py) | Pure-numpy repacking of the gpu_lidar cloud into the Odin1 driver layout (x y z, intensity u8, confidence u16, offset_time f32) and its fidelity limits. |
 | [part2_validation.py](../simulation/sentry_sim/sentry_sim/part2_validation.py) | ROS-independent checks for ground-truth odometry samples; never commands motion. |
 | [shooting.py](../simulation/sentry_sim/sentry_sim/shooting.py) | Interpret RMOSS shot/contact events; no physics or referee rules live here. |
 | [swerve_kinematics.py](../simulation/sentry_sim/sentry_sim/swerve_kinematics.py) | Swerve-drive kinematics for the four-module Sentry chassis. |

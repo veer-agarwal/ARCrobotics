@@ -158,19 +158,23 @@ topics:
     scope: robot
     role: sensor
     frame: lidar
-    rate_hz: 15
+    rate_hz: 10
     notes: >-
-      FLOAT32 x/y/z; at most 240 x 180 points; 120 x 90 deg; 0.20-30 m;
-      non-finite out of range. imu -> lidar is the identity transform (the real
-      factory extrinsic is not in Git).
-    source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
+      Odin1 driver layout (firmware 0.13.1): x/y/z FLOAT32, intensity UINT8,
+      confidence UINT16, offset_time FLOAT32, in that order (packed, point_step
+      19; the real byte offsets are unconfirmed, read fields by name).
+      Simulated: confidence 1000 and offset_time 0 on every point (gpu_lidar
+      renders a frame at one instant). Organized, at most 240 x 180 points;
+      120 x 90 deg; 0.20-30 m; non-finite out of range. imu -> lidar is the
+      Odin1 firmware vendor default extrinsic, not per-unit calibration.
+    source: arc:simulation/sentry_sim/scripts/odin1_cloud_relay.py
 
   - name: /odin1/imu
     type: sensor_msgs/msg/Imu
     scope: robot
     role: sensor
     frame: imu
-    rate_hz: 200
+    rate_hz: 400
     source: arc:simulation/sentry_sim/config/gazebo_bridge.yaml
 
   - name: /robot/odometry
@@ -418,6 +422,7 @@ services:
 # Behind the virtual boards. A backend may use these internally; the stack and
 # the checks must not depend on them.
 backend_private:
+  - {name: /arc/sim/odin1/cloud_gz, backend: gazebo}
   - {name: /shooter/fire, backend: gazebo}
   - {name: /referee_system/shoot_info, backend: gazebo}
   - {name: /referee_system/attack_info, backend: gazebo}
@@ -431,8 +436,8 @@ backend_private:
 
 # Rates the existing smoke check measures against /clock, +/- 15 %.
 smoke_rates:
-  /odin1/cloud_raw: 15
-  /odin1/imu: 200
+  /odin1/cloud_raw: 10
+  /odin1/imu: 400
   /robot/odometry: 50
   /joint_states: 100
 

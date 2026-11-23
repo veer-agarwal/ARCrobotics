@@ -26,7 +26,8 @@ class BridgeContract(unittest.TestCase):
         by_ros = {e['ros_topic_name']: e for e in entries}
         self.assertEqual(len(entries), len(by_ros))
         for ros, gz, rt, gt in [
-            ('/odin1/cloud_raw', '/odin1/lidar/points', 'sensor_msgs/msg/PointCloud2',
+            # /odin1/cloud_raw itself comes from odin1_cloud_relay.py (test_odin1_cloud.py).
+            ('/arc/sim/odin1/cloud_gz', '/odin1/lidar/points', 'sensor_msgs/msg/PointCloud2',
              'gz.msgs.PointCloudPacked'),
             ('/robot/odometry', '/odom', 'nav_msgs/msg/Odometry', 'gz.msgs.Odometry'),
             ('/clock', '/clock', 'rosgraph_msgs/msg/Clock', 'gz.msgs.Clock'),

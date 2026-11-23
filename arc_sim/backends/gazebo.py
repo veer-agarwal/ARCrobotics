@@ -20,6 +20,7 @@ What it can run today is enforced by capability_errors().
 """
 import math
 import os
+import re
 import shlex
 
 from .. import hostgpu, contract, paths, savedmap
@@ -52,6 +53,29 @@ PLATE_TOPICS = [f'/aim_target/plate_{i}/pose' for i in range(4)]
 # Production auto-aim nodes from CV_Detection. They must never subscribe to truth.
 PRODUCTION_AIM_NODES = ('armor_tracker_node', 'armor_processor_node', 'aim_solver_node')
 DEFAULT_MIN_RTF = 0.8
+# A single ros2 CLI call (Python start-up plus discovery) takes 6-9 s in a
+# loaded Mac Docker VM with the autonomy graph, and 27 s with Battle Practice in
+# Match Autonomy (46 nodes, 8-CPU VM); probes bounded at 3-5 s never finish there.
+MACOS_ROS_CLI_S = 45
+# The production adapter's freshness limits are wall-clock time (time.monotonic).
+# A Mac runs the world slower than real time and its Python nodes jitter, so it
+# uses the largest value each limit accepts (the adapter rejects anything
+# above): defaults 0.5 / 0.25 / 0.25 s. docs/MACOS.md lists this deviation.
+MACOS_ADAPTER_TIMEOUTS = {'safety_cloud_timeout_s': 2.0, 'echo_timeout_s': 1.0,
+                          'command_timeout_s': 0.5}
+
+
+def ros_cli_s(seconds):
+    """Timeout for one ros2 CLI call: unchanged on Linux, at least MACOS_ROS_CLI_S on a Mac."""
+    return max(seconds, MACOS_ROS_CLI_S) if hostgpu.host_kind() == 'macos' else seconds
+# A Mac's Docker VM has no GPU: sensors render on the CPU, and the auto-aim
+# acceptance scenario measured 0.27 on a 6-CPU VM. There the floor only proves
+# that simulation time advances; measure speed on a lab PC.
+MACOS_MIN_RTF = 0.1
+
+
+def default_min_rtf():
+    return MACOS_MIN_RTF if hostgpu.host_kind() == 'macos' else DEFAULT_MIN_RTF
 
 
 # ---------------------------------------------------------------- scenario shape
@@ -239,6 +263,17 @@ def launch(scenario, run_name='', view='visual', foxglove=False):
     clock_hz = os.environ.get('ARC_ROS_CLOCK_HZ', '').strip()
     if clock_hz:
         args.append(f'ros_clock_hz:={_num(float(clock_hz))}')
+    # CAD mesh visuals on the Sentry (sim.launch.py cad_visuals; unset: auto). A Mac
+    # renders sensors in software, where the ~900k-triangle CAD meshes slowed the
+    # LiDAR world from 0.55 to 0.1 real time, so it defaults to the box visuals.
+    # Collisions are boxes either way; ARC_CAD_VISUALS=true brings the meshes back.
+    cad = os.environ.get('ARC_CAD_VISUALS', '').strip().lower()
+    if not cad and hostgpu.host_kind() == 'macos':
+        cad = 'false'
+    if cad:
+        if cad not in ('true', 'false', 'auto'):
+            raise ValueError('ARC_CAD_VISUALS must be true, false or auto')
+        args.append(f'cad_visuals:={cad}')
     if scenario['referee']['enabled']:
         args.append('referee_sim:=true')
     if scenario.get('control_mode') == 'full':
@@ -392,7 +427,12 @@ def start_command(scenario, dock_env, gpu_file=None, run_name='', view='visual',
     package, launch_file, args = launch(scenario, run_name, view, foxglove)
     display = os.environ.get('DISPLAY', '') if display is None else display
     argv = compose(dock_env, gpu_file) + ['run', '--rm', '--name', CONTAINER]
-    if display and view != 'headless' and (needs_display(view) or os.path.isdir(X11_SOCKETS)):
+    if hostgpu.host_kind() == 'macos':
+        # XQuartz over TCP (hostgpu.container_display); there is no socket to share.
+        inner = hostgpu.container_display(display)
+        if inner and view != 'headless':
+            argv += ['--env', f'DISPLAY={inner}']
+    elif display and view != 'headless' and (needs_display(view) or os.path.isdir(X11_SOCKETS)):
         argv += ['--env', f'DISPLAY={display}',
                  '--volume', f'{X11_SOCKETS}:{X11_SOCKETS}:rw']
     return argv + [SERVICE, 'ros2', 'launch', package, launch_file] + args
@@ -405,7 +445,38 @@ VIEW_PATTERNS = {'gazebo': '[g]z sim -g', 'rviz': '[r]viz2 -d'}
 SERVER_PATTERN = '[ ]-s .*[.]sdf'
 
 
-def view_shell(scenario, which, log_path):
+# macOS: each window gets its own virtual display and VNC port in the container
+# (stream_relay carries the port to the Mac). Fixed numbers: one run at a time.
+VNC_DISPLAYS = {'rviz': (91, 5901), 'gazebo': (92, 5902)}
+VNC_SCREEN = '1600x1000x24'
+
+
+def vnc_display_shell(which, password):
+    """Start (or restart) the virtual display, window manager and VNC server for a view.
+
+    matchbox makes the window fill the display. x11vnc restarts on every call so
+    the password always matches the one ./arc just generated. As in view_shell,
+    program names go through variables so the script never matches its own pgrep."""
+    number, port = VNC_DISPLAYS[which]
+    display = f':{number}'
+    xvfb, wm, vnc = (shlex.quote(p) for p in (f'[X]vfb {display} ',
+                                              f'[m]atchbox-window-manager -display {display}',
+                                              f'[x]11vnc -display {display} '))
+    return ('X=Xvfb; M=matchbox-window-manager; V=x11vnc; '
+            f'if ! pgrep -f -- {xvfb} >/dev/null; then '
+            f'rm -f /tmp/.X{number}-lock /tmp/.X11-unix/X{number}; '
+            f'nohup $X {display} -screen 0 {VNC_SCREEN} -nolisten tcp >/tmp/arc_xvfb{number}.log 2>&1 </dev/null & '
+            f'for i in $(seq 50); do [[ -e /tmp/.X11-unix/X{number} ]] && break; sleep 0.1; done; fi; '
+            f'if ! pgrep -f -- {wm} >/dev/null; then '
+            f'nohup $M -display {display} -use_titlebar no >/tmp/arc_wm{number}.log 2>&1 </dev/null & fi; '
+            f'pkill -f -- {vnc}; sleep 0.3; '
+            f'$V -display {display} -rfbport {port} -localhost -passwd {shlex.quote(password)} '
+            f'-forever -shared -noxdamage -quiet -bg -o /tmp/arc_vnc{number}.log >/dev/null 2>&1 '
+            '|| { echo "the VNC server did not start"; exit 1; }; '
+            f'export DISPLAY={display}; ')
+
+
+def view_shell(scenario, which, log_path, vnc_password=None):
     """Open the Gazebo GUI or RViz on the running (possibly headless) world.
 
     Gazebo: a second `gz sim -g`, as sim.launch.py starts it, with the same
@@ -439,10 +510,15 @@ def view_shell(scenario, which, log_path):
                    f'r=rviz2; exec ros2 run $r $r -d /tmp/arc_view_{config} '
                    '--ros-args -p use_sim_time:=true')
     pattern = shlex.quote(VIEW_PATTERNS[which])
-    return (f'if pgrep -f -- {pattern} >/dev/null; then echo "already open"; exit 0; fi; '
+    # Wait until the window's process is up or its launcher has died: one ros2
+    # CLI call alone takes several seconds in a Mac's Docker VM.
+    return ((vnc_display_shell(which, vnc_password) if vnc_password else '') +
+            f'if pgrep -f -- {pattern} >/dev/null; then echo "already open"; exit 0; fi; '
             f'nohup bash -c {shlex.quote(command)} >{shlex.quote(log_path)} 2>&1 </dev/null & '
-            'sleep 3; '
-            f'if pgrep -f -- {pattern} >/dev/null; then echo opened; exit 0; fi; '
+            'launcher=$!; for i in $(seq 60); do sleep 0.5; '
+            f'pgrep -f -- {pattern} >/dev/null && {{ echo opened; exit 0; }}; '
+            'kill -0 $launcher 2>/dev/null || break; done; '
+            'kill -0 $launcher 2>/dev/null && { echo opened; exit 0; }; '
             f'echo "it exited at once:"; tail -n 5 {shlex.quote(log_path)}; exit 1')
 
 
@@ -509,12 +585,29 @@ def _echo_once(topic, timeout, msg_type=None):
             + (f' {msg_type}' if msg_type else '') + ' >/dev/null')
 
 
+# Readiness gates are wall-clock budgets around Python ros2 CLI calls. In a Mac
+# Docker VM each call takes 6-9 s and the world runs slower than real time, so
+# the plates gate (four echoes in a row) missed its 60 s. macOS doubles every
+# gate's budget and each `timeout N ros2 ...` inside it; other hosts are unchanged.
+MACOS_GATE_SCALE = 2
+_ROS_CALL_TIMEOUT = re.compile(r'\btimeout (\d+) ros2 ')
+
+
 def gates(scenario):
     """Readiness gates, in order: (name, shell command run in the container, timeout s).
 
     Each must exit 0. They prove the world is up and data flows, not just that
     a process started.
     """
+    out = _gates(scenario)
+    if hostgpu.host_kind() != 'macos':
+        return out
+    scale = MACOS_GATE_SCALE
+    return [(name, _ROS_CALL_TIMEOUT.sub(lambda m: f'timeout {int(m.group(1)) * scale} ros2 ', shell),
+             timeout * scale) for name, shell, timeout in out]
+
+
+def _gates(scenario):
     robot = sentry(scenario)
     topics = ' '.join(shlex.quote(t) for t in required_topics(scenario))
     out = [
@@ -527,27 +620,38 @@ def gates(scenario):
         ('odometry', _echo_once('/robot/odometry', 30, 'nav_msgs/msg/Odometry'), 45),
     ]
     if robot.get('shooter'):
+        # The same lookup as `ros2 pkg prefix`, without the ROS CLI: one Python ros2
+        # call took longer than this gate's 10 s in a Mac Docker VM.
         out.append(('shooter_library',
-                    'test -f "$(ros2 pkg prefix sentry_sim)/lib/libProjectileShooter.so" || '
-                    '{ echo "Optional shooter is not built: run ./arc check --hardware"; exit 1; }', 10))
+                    'for p in ${AMENT_PREFIX_PATH//:/ }; do '
+                    'test -f "$p/lib/libProjectileShooter.so" && exit 0; done; '
+                    'echo "Optional shooter is not built: run ./arc check --hardware"; exit 1', 10))
     if robot['sensors']['odin1_lidar']:
         out.append(('lidar', 'timeout 30 ros2 topic echo --once --field header /odin1/cloud_raw '
                              'sensor_msgs/msg/PointCloud2 >/dev/null', 45))
     if robot['stack']['nav']:
+        # One `ros2 lifecycle get` takes 6-9 s in a loaded Mac Docker VM (Python
+        # start-up and discovery), so 5 s attempts never finish there.
+        mac = hostgpu.host_kind() == 'macos'
+        attempts, probe, budget = (5, ros_cli_s(5), 150) if mac else (12, 5, 90)
         if robot['stack'].get('map'):
+            tries, wait = (6, 150) if mac else (30, 45)
             out.append(('Odin localized',
-                        'for i in $(seq 30); do timeout 2 ros2 topic echo --once --field data '
+                        f'for i in $(seq {tries}); do timeout {ros_cli_s(2)} ros2 topic echo --once --field data '
                         '/odin1/localization_source std_msgs/msg/String 2>/dev/null | '
-                        'grep -q "LOCALIZED:" && exit 0; sleep 1; done; exit 1', 45))
+                        'grep -q "LOCALIZED:" && exit 0; sleep 1; done; exit 1', wait))
         out.append(('autonomy map', _echo_once('/map', 90, 'nav_msgs/msg/OccupancyGrid'), 100))
         if not scenario.get('mapping_only'):
             # A lost service response can leave ros2 lifecycle waiting forever.
             # Bound each attempt so discovery / transport failures can retry.
-            out.append(('Nav2 active', 'for i in $(seq 12); do timeout -k 1 5 ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', 90))
+            out.append(('Nav2 active', f'for i in $(seq {attempts}); do timeout -k 1 {probe} ros2 lifecycle get /controller_server 2>/dev/null | grep -Fxq "active [3]" && exit 0; sleep 1; done; echo "controller_server did not report active"; exit 1', budget))
     if combined(scenario):
         visibility = scenario['run']['target_visibility']
-        out.append(('plates', ' && '.join(_echo_once(t, 30, 'nav_msgs/msg/Odometry')
-                                          for t in PLATE_TOPICS), 60))
+        # The four echoes run at once: one after another, four Python ros2 CLI
+        # start-ups (6-9 s each in a Mac VM) used up the whole budget.
+        echoes = [_echo_once(t, 30, 'nav_msgs/msg/Odometry') for t in PLATE_TOPICS]
+        out.append(('plates', ' '.join(f'{e} & p{i}=$!;' for i, e in enumerate(echoes))
+                    + ' ' + ' && '.join(f'wait $p{i}' for i in range(len(echoes))), 60))
         # The pipeline's first output proves it runs end to end. An opponent that
         # hides takes longer to appear; one that is never visible produces none.
         if visibility != 'never':
@@ -702,9 +806,11 @@ def services(scenario, run_name):
             settings['max_linear_speed'] = float(os.environ['ARC_DEV_MAX_LINEAR_SPEED'])
         if robot['stack']['nav']:
             settings.update(safety_cloud_topic='/odin1/cloud_obstacles_host_time', use_sim_time='true')
+        if hostgpu.host_kind() == 'macos':
+            settings.update(MACOS_ADAPTER_TIMEOUTS)
         overrides = ' '.join(f'-p {k}:={v}' for k, v in settings.items())
         adapter = (f'a=mcu_velocity_adapter; exec python3 {ADAPTER_DIR}/$a.py --ros-args {overrides}')
-        healthy = ('timeout 3 ros2 topic echo --once /mcu/bridge_healthy std_msgs/msg/Bool '
+        healthy = (f'timeout {ros_cli_s(3)} ros2 topic echo --once /mcu/bridge_healthy std_msgs/msg/Bool '
                    '2>/dev/null | grep -q "data: true"')
         out['late'].append(('production MCU adapter', _service_shell(
             'production MCU adapter', '[m]cu_velocity_adapter[.]py', adapter,
@@ -771,7 +877,7 @@ def check_commands(scenario, docker, run_dir=None, min_rtf=None):
     robot = sentry(scenario)
     data = contract.load()
     smoke = ['ros2', 'run', 'sentry_sim', 'smoke_check.py',
-             '--min-rtf', _num(DEFAULT_MIN_RTF if min_rtf is None else min_rtf)]
+             '--min-rtf', _num(default_min_rtf() if min_rtf is None else min_rtf)]
     if not robot['sensors']['odin1_lidar']:
         # smoke_check.py's defaults assume the Odin1; give it the reduced set.
         for topic, hz in data['smoke_rates'].items():
@@ -846,9 +952,9 @@ def world_name(scenario):
     return ET.parse(path).getroot().find('world').get('name')
 
 
-TARGET_RESET = (f'timeout 15 ros2 service call {TARGET_DRIVER}/reset_target '
+TARGET_RESET = (f'timeout {ros_cli_s(15)} ros2 service call {TARGET_DRIVER}/reset_target '
                 'std_srvs/srv/Trigger | grep -q "success=True" && echo "opponent back at its spawn"')
-STOP_SENTRY = ("timeout 5 ros2 topic pub --times 10 --rate 20 /cmd_vel geometry_msgs/msg/Twist '{}' "
+STOP_SENTRY = (f"timeout {ros_cli_s(5)} ros2 topic pub --times 10 --rate 20 /cmd_vel geometry_msgs/msg/Twist '{{}}' "
                '>/dev/null')
 # Spawn height, as sim.launch.py's spawn_sentry (-z 0.05): it settles onto the floor.
 SPAWN_Z = 0.05

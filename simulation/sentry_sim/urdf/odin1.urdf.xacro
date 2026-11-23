@@ -12,28 +12,54 @@
                     => imu     (IMU frame,         matches frames.imu)
   and two Gazebo sensors:
       gpu_lidar with <topic>[gz_topic_prefix]/lidar   gz publishes the point cloud on [gz_topic_prefix]/lidar/points
-                                                      (and a LaserScan on [gz_topic_prefix]/lidar), 15 Hz
-      imu       with <topic>[gz_topic_prefix]/imu     200 Hz, gaussian noise + bias on gyro and accelerometer
+                                                      (and a LaserScan on [gz_topic_prefix]/lidar), 10 Hz
+      imu       with <topic>[gz_topic_prefix]/imu     400 Hz, gaussian noise + bias on gyro and accelerometer
   Defaults: gz /odin1/lidar/points and /odin1/imu, bridged in config/gazebo_bridge.yaml to ROS
-  /odin1/cloud_raw (sensor_msgs/PointCloud2, frame_id lidar) and /odin1/imu (sensor_msgs/Imu, frame_id imu).
+  /arc/sim/odin1/cloud_gz and /odin1/imu (sensor_msgs/Imu, frame_id imu). scripts/odin1_cloud_relay.py
+  republishes the cloud as /odin1/cloud_raw (sensor_msgs/PointCloud2, frame_id lidar) in the Odin1 driver's
+  point layout: x y z FLOAT32 | intensity UINT8 | confidence UINT16 | offset_time FLOAT32
+  (sentry_sim/odin1_cloud.py has the mapping and its limits).
 
   Specs from https://www.3dmanifold.com/products/odin1/ and the Manifold technical specifications
   (https://manifoldtechltd.github.io/wiki/odin_series/odin1/14.%20Technical%20Specifications_.html):
       FOV 120 deg H x 90 deg V, angular resolution 0.5 x 0.5 deg
       range 0.2 m .. 30 m (10 % reflectivity), 70 m (90 %)
-      up to 700k pts/s, 10 fps default, 15 fps max  => 240 x 180 = 43,200 pts/frame x 15 Hz = 648k pts/s
+      up to 700k pts/s, 10 fps default, 15 fps max  => 240 x 180 = 43,200 pts/frame x 10 Hz = 432k pts/s
       depth accuracy +/-3 cm (1 sigma)
+  FOV, resolution, range and noise are datasheet values ([SPEC]), not measured on our unit.
+  The cloud rate is the 10 fps default (the Odin1 firmware 0.13.1 default; 4 to 10 Hz measured on the
+  robot, controls_odin1_nav docs/bringup/ODIN1.md). The IMU rate is 400 Hz, as the firmware and the robot
+  (ODIN1.md: /odin1/imu 400 Hz).
+
+  Fidelity limits of the cloud (see also docs/PARITY.md):
+    - gpu_lidar renders every ray of a frame at one instant, so offset_time is 0 for every point and a
+      deskew by offset_time does nothing; the real sensor's motion distortion is not simulated.
+    - confidence is a constant 1000; the driver's confidence threshold never drops a simulated point.
+    - the Odin1's on-device SLAM is not simulated. ArcSim emulates the Odin pose output from Gazebo truth
+      (scripts/odin_output_emulator.py); nothing in the simulator consumes this cloud as a SLAM input.
 
   Mount: xyz / rpy must equal odin1.body_to_imu in controls_odin1_nav/config/deployments/shanghai_sentry.yaml,
   the calibration source for the real robot. odin1_link is the IMU origin. test/test_odin1_mount.py fails
   if the two drift apart.
-  lidar_xyz / lidar_rpy default to identity. The real imu -> lidar extrinsic is device factory calibration
-  and is not in Git; read it from a running driver on the Jetson (ros2 run tf2_ros tf2_echo imu lidar).
+  imu -> lidar: imu sits at the odin1_link origin (identity) and lidar is its sibling under odin1_link, so
+  lidar_xyz / lidar_rpy (odin1_link -> lidar) ARE the imu -> lidar extrinsic. The defaults are the Odin1
+  firmware 0.13.1 NOMINAL default (xyz -0.02810 0.02410 0.03456 m, rpy 0.01653 0.00414 0.00951 rad), not
+  the per-unit factory calibration of our sensor. For a given unit, read it from a running driver on the
+  Jetson (ros2 run tf2_ros tf2_echo imu lidar) and pass it as lidar_xyz / lidar_rpy. URDF rpy is
+  fixed-axis roll-pitch-yaw. The vendor's angle order is not confirmed; at these small angles the
+  opposite order would change the rotation by about 2e-4 rad (0.01 deg).
   Geometry closer than min_range returns no point and can block the rays behind it (seen with Gazebo
   Fortress gpu_lidar), so robot parts inside 0.20 m of the lens can leave an empty patch in the cloud.
   Live check: ros2 run sentry_sim check_odin1_cloud.py
-  IMU noise defaults are typical of a consumer MEMS IMU (BMI088/ICM class): gyro 2e-4 rad/s noise, 1e-3 rad/s bias,
-  accel 7e-3 m/s^2 noise, 2e-2 m/s^2 bias, 200 Hz.
+  IMU: the Odin1 has a TDK ICM-42605. The noise defaults are ICM-42605-class STARTING values, not fitted to
+  our unit ([BENCH]: replace with an Allan-variance fit of a static recording):
+    white noise: datasheet low-noise-mode densities (TDK ICM-42605 datasheet DS-000292, section 3:
+    gyro 3.8 mdps/sqrt(Hz), accel 70 ug/sqrt(Hz)) times sqrt(400 Hz), the discrete per-sample sigma
+    (Kalibr convention):  gyro 6.63e-5 rad/s/sqrt(Hz) x 20 = 1.3e-3 rad/s,
+                          accel 6.86e-4 m/s^2/sqrt(Hz) x 20 = 1.4e-2 m/s^2.
+    bias: kept from the earlier generic MEMS model (gyro 1e-3 rad/s, accel 2e-2 m/s^2): a residual
+    turn-on bias after calibration. They are not datasheet values (the datasheet's raw zero-rate and
+    zero-g offsets are much larger and are calibrated out on the device).
   Override any spec via the macro parameters.
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -48,15 +74,15 @@
                                     ang_res_deg:=0.5
                                     min_range:=0.20
                                     max_range:=30.0
-                                    update_rate:=15
+                                    update_rate:=10
                                     range_noise_stddev:=0.03
-                                    imu_rate:=200
-                                    gyro_noise:=2e-4
+                                    imu_rate:=400
+                                    gyro_noise:=1.3e-3
                                     gyro_bias:=1e-3
-                                    accel_noise:=7e-3
+                                    accel_noise:=1.4e-2
                                     accel_bias:=2e-2
-                                    lidar_xyz:='0 0 0'
-                                    lidar_rpy:='0 0 0'
+                                    lidar_xyz:='-0.02810 0.02410 0.03456'
+                                    lidar_rpy:='0.01653 0.00414 0.00951'
                                     visualize:=false">
 
     <!-- ===== sensor body ===== -->

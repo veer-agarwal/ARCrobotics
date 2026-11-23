@@ -90,7 +90,9 @@
   direction: GZ_TO_ROS
 
 # --- Odin1 (gpu_lidar <topic> is /odin1/lidar; gz appends /points for the cloud) ---
-- ros_topic_name: /odin1/cloud_raw
+# The cloud is bridged to a simulator-private topic; scripts/odin1_cloud_relay.py (started by
+# sim.launch.py) republishes it as /odin1/cloud_raw in the Odin1 driver's field layout.
+- ros_topic_name: /arc/sim/odin1/cloud_gz
   gz_topic_name: /odin1/lidar/points
   ros_type_name: sensor_msgs/msg/PointCloud2
   gz_type_name: gz.msgs.PointCloudPacked

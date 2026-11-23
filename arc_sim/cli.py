@@ -92,12 +92,14 @@ def cmd_bootstrap(args):
         for directory in backend.host_dirs():
             os.makedirs(directory, exist_ok=True)
     dock_env, gpu_file = _docker_for(backend, None, args.dry_run)
-    image = True if args.dry_run else docker.image_exists(backend.IMAGE)
-    steps = backend.prepare_commands(dock_env, image_present=image and not args.rebuild and not args.shooter,
-                                     workspace_built=backend.built() and not args.rebuild and not args.shooter,
-                                     gpu_file=gpu_file, shooter=args.shooter)
-    if not steps:
-        say('  image and workspace already built (use --rebuild to force)')
+    # The image build and the workspace build always run. Docker reuses every
+    # unchanged layer, so an unchanged image takes seconds, and a `git pull`
+    # that changes docker/Dockerfile is picked up (skipping the build when the
+    # image existed left new packages out). colcon is incremental too: an
+    # unchanged workspace takes about a minute; checking only that install/
+    # existed left stale packages behind (a new module failed to import).
+    steps = backend.prepare_commands(dock_env, image_present=False,
+                                     workspace_built=False, gpu_file=gpu_file, shooter=args.shooter)
     for step in steps:
         if _run(step, args.dry_run) != 0:
             say(f'FAILED: {_quote(step)}')
@@ -153,6 +155,10 @@ def _docker_for(backend, loaded, dry_run):
     mode = hostgpu.gpu_mode(docker.command())
     if hostgpu.host_kind() == 'jetson' and mode == 'none':
         raise Abort('Jetson GPU access is unavailable. Configure the NVIDIA Container Toolkit runtime or CDI; CPU rendering is not an AGX acceptance path.')
+    if mode == 'macos':
+        say('macOS: the Docker VM (Docker or Rancher Desktop) gives containers no GPU, so Gazebo renders the camera and '
+            'LiDAR on the CPU (Mesa llvmpipe). Expect a lower real-time factor than a lab '
+            'PC. See docs/MACOS.md.')
     if mode == 'none':
         say('WARNING: No Docker GPU runtime or CDI device detected. Gazebo camera and '
             'GPU LiDAR may use slow CPU software rendering. Install/configure NVIDIA '
@@ -266,19 +272,30 @@ def _stop(backend, run_dir, process=None, dry_run=False):
     if process is not None and process.poll() is None:
         pgid = os.getpgid(process.pid)
     if pgid:
+        # macOS answers EPERM, not ESRCH, for a group whose members have all
+        # exited but are not reaped yet, so both mean "nothing left to stop".
+        # Reap our own child while waiting, so it does not linger as a zombie.
+        gone = (ProcessLookupError, PermissionError)
         for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 0)):
             try:
                 os.killpg(pgid, sig)
-            except ProcessLookupError:
+            except gone:
                 break
             for _ in range(wait * 10):
+                if process is not None:
+                    process.poll()
                 try:
                     os.killpg(pgid, 0)
-                except ProcessLookupError:
+                except gone:
                     break
                 time.sleep(0.1)
     if state.get('display_granted'):
         hostgpu.revoke_display(state['display_granted'])
+    for pid in (state.get('vnc_relays') or {}).values():
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
     runs.write(run_dir, state='stopped', stopped_at=time.time())
     try:
         runsummary.write(run_dir)
@@ -401,6 +418,9 @@ def _build_selected_sources(backend, loaded, args, snapshot):
 
 def start(loaded, backend, args):
     """Start the world and wait for the gates. Returns (run_dir, process)."""
+    power = hostgpu.macos_power_warning()
+    if power:
+        say('WARNING: ' + power)
     loaded['autonomy_profile'] = getattr(args, 'autonomy_profile', 'validation')
     if loaded['autonomy_profile'] == 'practice' and not backend.sentry(loaded)['stack']['nav']:
         raise Abort('Autonomy Practice requires a navigation scenario')
@@ -621,33 +641,70 @@ def cmd_view(args):
     run_dir, state = _current_run_scenario()
     loaded, backend = _run_scenario(state)
     log = f'{backend.RUNS_MOUNT}/{os.path.basename(run_dir)}/{args.which}_window.log'
+    # A Mac shows the window over VNC (no XQuartz): see _open_vnc_view.
+    vnc = hostgpu.host_kind() == 'macos'
+    password = (state.get('vnc_password') or __import__('secrets').token_hex(4)) if vnc else None
     argv = backend.exec_command(['docker'] if args.dry_run else docker.command(),
-                                backend.view_shell(loaded, args.which, log))
+                                backend.view_shell(loaded, args.which, log, vnc_password=password))
     if args.dry_run:
         say(f'  $ {_quote(argv)}')
         return 0
-    if not os.environ.get('DISPLAY'):
+    if not vnc and not os.environ.get('DISPLAY'):
         raise Abort('There is no desktop display here (DISPLAY is not set), so no window can open.')
     if state.get('state') != 'ready':
         raise Abort(f'The run {os.path.basename(run_dir)} is {state.get("state")}, not ready yet.')
     if state.get('view') == 'headless':
         raise Abort('This run is in Headless / Testing mode, so no window can open. Start it '
                     'in Visual mode to use Gazebo or RViz.')
-    if not state.get('display'):
+    if not vnc and not state.get('display'):
         raise Abort('This run was started without a desktop display, so it cannot open windows. '
                     'Stop it and start it again from your desktop session.')
     if not docker.ensure_access(say):
         return 1
-    user = __import__('getpass').getuser()
-    if not state.get('display_granted') and hostgpu.grant_display(user):
-        runs.write(run_dir, display_granted=user)
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    if vnc:
+        runs.write(run_dir, vnc_password=password)
+    else:
+        user = __import__('getpass').getuser()
+        if not state.get('display_granted') and hostgpu.grant_display(user):
+            runs.write(run_dir, display_granted=user)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=90)
     text = (result.stdout + result.stderr).strip()
     if result.returncode != 0:
         raise Abort(f'{args.which} did not open: {text or f"exit code {result.returncode}"}')
     name = {'gazebo': 'Gazebo', 'rviz': 'RViz'}[args.which]
+    if vnc:
+        _open_vnc_view(run_dir, backend, args.which, password)
     say(f'{name} is already open.' if 'already open' in text else f'{name} opened.')
     return 0
+
+
+def _open_vnc_view(run_dir, backend, which, password):
+    """macOS: forward the view's VNC port to 127.0.0.1 and open it in Screen Sharing.
+
+    One stream_relay process per port, kept until the run stops (_stop ends it)."""
+    import socket
+    from . import stream_relay
+    port = backend.VNC_DISPLAYS[which][1]
+    with socket.socket() as probe:
+        listening = probe.connect_ex(('127.0.0.1', port)) == 0
+    if not listening:
+        relay = subprocess.Popen(
+            [sys.executable, '-m', 'arc_sim.stream_relay', '--listen', str(port), '--']
+            + docker.command() + ['exec', '-i', backend.CONTAINER, 'python3', stream_relay.SCRIPT,
+                                  '--connect', str(port)],
+            cwd=paths.REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        pids = dict(runs.read(run_dir).get('vnc_relays') or {})
+        pids[which] = relay.pid
+        runs.write(run_dir, vnc_relays=pids)
+        for _ in range(50):
+            with socket.socket() as probe:
+                if probe.connect_ex(('127.0.0.1', port)) == 0:
+                    break
+            time.sleep(0.1)
+    url = f'vnc://:{password}@127.0.0.1:{port}'
+    subprocess.run([os.environ.get('ARC_XDG_OPEN_BIN') or 'open', url], check=False)
+    say(f'Showing it in Screen Sharing (vnc://127.0.0.1:{port}, password {password}).')
 
 
 def _ready_run():
@@ -1326,6 +1383,12 @@ else:
     return 0 if data['status'] == 'pass' else 1
 
 
+# A Mac's Docker VM renders sensors on the CPU and can run far below real
+# time (0.05-0.5 measured). The autonomy check's waits are simulation time
+# there, and every wall-clock ceiling is this many times longer.
+MACOS_CHECK_WALL_SCALE = 6
+
+
 def _check_autonomy(args):
     """One authenticated build/start/acceptance/stop operation for the autonomy scenario."""
     import json
@@ -1341,7 +1404,8 @@ def _check_autonomy(args):
     check = backend.exec_command(['docker'] if args.dry_run else docker.command(),
         'set -e; ros2 node list; ros2 topic list; '
         'pgrep -af "[/](ultraviolet_odin1_nav|nav2_[^/]+)/"; '
-        'python3 /arc/simulation/arc_checks/check_autonomy.py --behavior')
+        'python3 /arc/simulation/arc_checks/check_autonomy.py --behavior'
+        + (f' --wall-scale {MACOS_CHECK_WALL_SCALE:g}' if hostgpu.host_kind() == 'macos' else ''))
     args.view, args.no_bridge = 'headless', False
     if args.dry_run:
         for command in commands:
@@ -1384,7 +1448,7 @@ def _check_autonomy(args):
         phase('container_environment', backend.exec_command(docker.command(),
             'set -e; uname -m; cat /etc/os-release; gz sim --version; '
             'dpkg-query -W; printenv ROS_DISTRO GZ_PARTITION ROS_DOMAIN_ID'), 60)
-        phase('autonomy', check, 420)
+        phase('autonomy', check, 420 * (MACOS_CHECK_WALL_SCALE if hostgpu.host_kind() == 'macos' else 1))
         report['status'] = 'pass'
     except (Abort, RuntimeError, OSError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
         report['status'], report['error'] = 'fail', str(error) or 'Interrupted'
@@ -1433,6 +1497,8 @@ def _check_saved_map(args):
         shell = ('set -e; python3 /arc/simulation/arc_checks/check_autonomy.py '
                  '--profile practice --output-dir ' + shlex.quote(output) +
                  f' --expected-start-x {start[0]:g} --expected-start-y {start[1]:g}')
+        if hostgpu.host_kind() == 'macos':
+            shell += f' --wall-scale {MACOS_CHECK_WALL_SCALE:g}'
         shell += ' --saved-map ' + shlex.quote(savedmap.container_path(saved_map))
         return backend.exec_command(dock, shell)
 
@@ -1519,7 +1585,8 @@ def _check_saved_map(args):
         run_dir, process = start(navigation, backend, args)
         report['navigation_run'] = run_dir
         phase('saved_map_relocalization', navigation_acceptance(
-            inside + '/navigation', saved, (-1.2, -1.5)), 420)
+            inside + '/navigation', saved, (-1.2, -1.5)),
+            420 * (MACOS_CHECK_WALL_SCALE if hostgpu.host_kind() == 'macos' else 1))
         stop_current()
 
         # 4. Break only the Nav2 origin. Pair validation must reject it.
@@ -1725,7 +1792,8 @@ def main(argv=None):
     p = sub.add_parser('bootstrap', help='fetch pinned repositories and build what runs need')
     p.add_argument('--only', nargs='+', metavar='REPO', help='fetch only these repositories')
     p.add_argument('--fetch-only', action='store_true', help='do not build the image or workspace')
-    p.add_argument('--rebuild', action='store_true', help='rebuild the image and workspace')
+    p.add_argument('--rebuild', action='store_true',
+                   help='kept for old scripts: bootstrap always updates the image and workspace')
     p.add_argument('--dry-run', action='store_true')
     p.add_argument('--shooter', action='store_true', help='build the optional native RMOSS practice shooter')
     p.set_defaults(func=cmd_bootstrap)

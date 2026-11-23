@@ -71,6 +71,9 @@ def main():
     parser.add_argument('--saved-map', default='')
     parser.add_argument('--expected-start-x', type=float, default=-1.8)
     parser.add_argument('--expected-start-y', type=float, default=-1.5)
+    parser.add_argument('--wall-scale', type=float, default=1.0,
+                        help='wall-clock ceiling of each wait, as a multiple of its sim-time budget '
+                             '(a Mac runs well below real time)')
     args = parser.parse_args()
     saved = load_saved_map(args.saved_map) if args.saved_map else None
     profile = 'validation' if args.behavior else args.profile
@@ -158,10 +161,24 @@ def main():
         (folder / 'snapshot.json').write_text(json.dumps(evidence))
     # Wall-time cadence also captures evidence if simulation time stalls.
     next_snapshot = time.monotonic() + 5
+    def sim_now():
+        return node.get_clock().now().nanoseconds * 1e-9
+
     def wait(predicate, seconds, reason):
+        # The budget is simulation time, so a host below real time is not
+        # failed for being slow; the wall-clock ceiling still catches a stalled
+        # simulation. At real time (--wall-scale 1) this is the old behaviour.
         nonlocal next_snapshot
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
+        scaled = args.wall_scale > 1.0
+        wall_end = time.monotonic() + seconds * (args.wall_scale if scaled else 1.0)
+        sim_end = None  # set once /clock has been seen
+        while time.monotonic() < wall_end:
+            if scaled:
+                now = sim_now()
+                if sim_end is None and now > 0:
+                    sim_end = now + seconds
+                if sim_end is not None and now >= sim_end:
+                    break
             rclpy.spin_once(node, timeout_sec=0.1)
             try:
                 position = tf.lookup_transform('map', 'base_footprint', Time()).transform.translation
@@ -235,7 +252,9 @@ def main():
                     return jpeg[:2] == bytes([255, 216]) and len(jpeg) > 1000
                 except Exception:
                     return False
-            wait(camera_ready, 5, 'No live robot POV')
+            # A GPU host serves the first frame within a second. A Mac renders the
+            # camera on the CPU, and each try can spend up to 3 s on the request.
+            wait(camera_ready, 30, 'No live robot POV')
         def referee(command, topic, field, expected_value):
             accepted = False
             deadline = time.monotonic() + 5

@@ -1,0 +1,23 @@
+# Docker Desktop on a Mac (Apple silicon or Intel). There is no GPU to pass in:
+# Docker Desktop's Linux VM exposes none, so Gazebo's camera and GPU LiDAR
+# render on the CPU with Mesa llvmpipe, through headless EGL. Windows (Gazebo,
+# RViz) go to XQuartz over TCP; ./arc sets DISPLAY per run (see docs/MACOS.md).
+#
+# network_mode: host and ipc: host from compose.yaml stay: on Docker Desktop
+# they mean the Linux VM's network and IPC, which is all DDS needs inside the
+# container. The dashboard reaches the bridge through bridge_relay when the
+# port is not forwarded to the Mac.
+services:
+  sim:
+    # Private shared memory, freed when the container exits. With ipc: host
+    # (compose.yaml) Fast DDS segments left by killed runs stayed in the VM's
+    # /dev/shm; with 16 MB segments it filled (5.8 GB, 962 files) and new
+    # processes fell back to UDP. No ROS runs on the Mac itself, so nothing
+    # outside the container needs host IPC; docker exec shares this namespace.
+    ipc: private
+    shm_size: "2gb"
+    environment:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
+      # Whole point clouds over shared memory (see the file's header).
+      FASTRTPS_DEFAULT_PROFILES_FILE: /arc/docker/fastdds-large-data.xml

@@ -1,47 +1,94 @@
 # ArcSim
 
-One dashboard, one Gazebo world and one simulation clock for testing the Sentry's
-production software against simulated hardware. ROS 2 Humble and Gazebo Harmonic
-run in Docker; the host runs the launcher and browser dashboard.
+A simulator for the Sentry. It runs our real production software (navigation,
+auto-aim, the MCU adapter) against a simulated robot, arena and opponent, so you
+can test without hardware. Gazebo and ROS 2 run inside Docker; you control
+everything from a page in your browser.
 
-**Start with [QUICKSTART.md](QUICKSTART.md)** for installation, AGX setup and controls.
+You don't need to know Gazebo, ROS or Docker to use it.
 
-For slow lab-PC runs, GPU setup, and HP-driven Match Autonomy debugging, see
-the [lab performance audit](docs/LAB_PERFORMANCE_AUDIT.md).
-For agent handoff, read [AGENT_CONTEXT.md](AGENT_CONTEXT.md).
+## 1. Set up once (pick your computer)
+
+| Your computer | Do this first | Guide |
+|---|---|---|
+| **Linux PC with an NVIDIA GPU** (lab PC) | Docker + NVIDIA Container Toolkit; `sudo -v` in the terminal you launch from | [QUICKSTART.md](QUICKSTART.md) |
+| **Jetson AGX Orin** | JetPack 6, Docker with the NVIDIA runtime | [QUICKSTART.md, Jetson section](QUICKSTART.md#jetson-agx-orin-native-arm64-setup) |
+| **Mac (Apple silicon)** | Docker Desktop or Rancher Desktop, then `bash scripts/setup_macos.sh` | [docs/MACOS.md](docs/MACOS.md) |
+| **Windows** | WSL2 with Ubuntu 22.04 and Docker Desktop; run everything inside WSL | [docs/WINDOWS_PLAN.md](docs/WINDOWS_PLAN.md) (full guide coming) |
+
+Every computer also needs an SSH key on your GitLab account (`ssh -T git@gitlab.com`
+should greet you by name).
+
+Then, on any of them:
 
 ```bash
-./arc bootstrap      # fetch pinned dependencies and build
-./arc                # open the existing dashboard
+git clone git@gitlab.com:nyu-robomaster/autonomy/isaac-sim.git arc-sim
+cd arc-sim
+./arc bootstrap      # downloads the code it tests and builds everything (slow the first time)
 ```
 
-Keep Docker sudo-only. If authentication is needed, use `sudo -v` in the terminal
-that launches ArcSim. No Docker-group membership or socket permission changes are needed.
+## 2. Run it
 
-## What you can do
+```bash
+./arc
+```
 
-- Run **Match Autonomy** with an [XML behavior tree](docs/XML_STRATEGY.md):
-  patrol, scan, retreat on low HP/overheat, and stop on invalid state. Edit
-  strategy priorities and parameters in XML; Nav2 executes the navigation.
-- Drive in **Sentry vs opponent** with Browser WASD, terminal controls or a browser
-  gamepad; track the opponent through the production aim stack and serial bridge.
-- Watch the tactical map, robot POV and Gazebo view; record runs and reset poses.
-- Run **Jetson autonomy**: production cloud processing, occupancy mapping, Nav2
-  and the MCU chassis adapter, with explicitly emulated Odin pose output.
-  Send numeric goals or enable **Click map to navigate** in Practice controls.
-  Choose **Autonomy Practice** to omit optional camera, mission and wheel diagnostics,
-  or **Engineering validation** for the full runtime. Production navigation and
-  safety processing stay enabled in both; see the [runtime audit](docs/AUTONOMY_RUNTIME.md).
-- Build the optional attributed RMOSS shooter for manual physical projectiles and
-  identified armor/body/wall contacts. Analytical `/aim/hit` remains a separate metric.
-- Select **Stable** pinned sources or **Local Development** for an existing Controls
-  checkout. Local mode includes uncommitted edits, mounts source read-only and builds
-  in an isolated workspace; it never changes the production branch.
+Your browser opens the dashboard. Pick a scenario, pick how to run it, and press
+**Start Simulation**. The status lights turn green in about a minute.
 
-Implemented does not mean fully accepted: see [CURRENT_STATUS.md](CURRENT_STATUS.md)
-for live evidence and remaining checks. Physical Odin SLAM, real camera-based CV,
-AGX qualification and referee-controlled matches remain outstanding. HP/ammo/heat
-and match controls are placeholders, not firing authorization.
+**How to run it:**
+
+- **Visual / Interactive**: watch and drive. Gazebo and RViz windows can be opened
+  from the page (on a Mac they open in Screen Sharing).
+- **Headless / Testing**: no windows. Faster, and the right choice for checks or
+  over SSH.
+
+**What to run:**
+
+| You want to... | Scenario | Robot control / runtime |
+|---|---|---|
+| Drive the Sentry against an opponent, with the real auto-aim | **Battle Practice** | manual (Browser WASD) |
+| Watch the Sentry play on its own (behavior tree + Nav2) | **Battle Practice** | **Match Autonomy** |
+| Test navigation and mapping on the production autonomy stack | **Autonomy Practice** | runtime **Practice** (lighter) or **Validation** (camera and all diagnostics) |
+| Check that everything works | any running scenario | **Run Checks** in the page, or `./arc check --live` |
+
+Developer mode (switch at the top right) also lists engineering tests: spinning,
+strafing, occluded and lost targets, sensor faults.
+
+Drive with **Browser WASD** (W/S forward/back, A/D sideways, Q/E turn, Space stops).
+Stop with **Stop Simulation**, or Ctrl+C in the terminal.
+
+## Without the dashboard
+
+```bash
+./arc up scenarios/sentry_vs_opponent.yaml --headless --detach   # start, return when ready
+./arc status                                                     # what is running
+./arc down                                                       # stop it
+./arc check --live scenarios/check_opponent_spin.yaml            # full check: start, test, stop
+./arc --help                                                     # everything else
+```
+
+Each run saves its logs and metrics in `runs/<time>-<scenario>/`.
+
+## When something goes wrong
+
+Look up the message in [QUICKSTART.md, "When something goes wrong"](QUICKSTART.md#when-something-goes-wrong),
+or the Mac table in [docs/MACOS.md](docs/MACOS.md#when-something-goes-wrong).
+
+## Good to know
+
+- **What is real and what is simulated:** the CV tracker, processor and aim
+  solver, Nav2 and the MCU adapter are the production code, unchanged. The robot,
+  sensors, arena and opponent are simulated. Detections come from simulator truth,
+  not camera images. HP, ammo and heat are values you set by hand, not a referee.
+  Details: [CURRENT_STATUS.md](CURRENT_STATUS.md).
+- **Speed:** a lab PC with a GPU runs in real time. A Mac has no GPU in Docker, so
+  sensor-heavy scenarios run slower than real time; results stay correct, just slower.
+- **Testing your own Controls changes:** pick **Local Development** in the page to
+  build your Controls checkout, uncommitted edits included. See
+  [QUICKSTART.md](QUICKSTART.md#test-an-existing-controls-checkout).
+
+## For developers
 
 To check the 6 cm mapping threshold in a dedicated stationary simulation, run
 `./arc check --mapping`. It builds the edited Controls checkout in Local Development
@@ -54,36 +101,24 @@ An existing simulator must be stopped first. This requires a built ArcSim image,
 Docker access, and a desktop display for RViz. The first Local Development build
 can take several minutes.
 
-## Repository ownership
-
 | Area | Purpose |
 |---|---|
-| `arc`, `arc_sim/` | CLI, existing dashboard, scenario validation and lifecycle |
-| `simulation/sentry_sim/` | Robot, worlds, sensors, motor layer, autonomy composition and optional shooter |
-| `simulation/sentry_autoaim_sim/` | Opponent, ideal detections, virtual gimbal, aim evaluation and controller |
-| `simulation/arc_hardware/`, `arc_dashboard/`, `arc_checks/` | Virtual serial hardware, dashboard ROS bridge and acceptance checks |
-| `scenarios/`, `rules/`, `contract/` | Run configuration, placeholder rule data and interface definitions |
-| `docker/` | Humble/Harmonic build and runtime environment |
+| `arc`, `arc_sim/` | CLI, dashboard, scenario validation and lifecycle |
+| `simulation/sentry_sim/` | Robot, worlds, sensors, motor layer, autonomy composition, optional shooter |
+| `simulation/sentry_autoaim_sim/` | Opponent, ideal detections, virtual gimbal, aim evaluation, controller |
+| `simulation/arc_hardware/`, `arc_dashboard/`, `arc_checks/` | Virtual serial hardware, dashboard ROS bridge, acceptance checks |
+| `scenarios/`, `rules/`, `contract/` | Run configuration, placeholder rule data, interface definitions |
+| `docker/` | The image, plus per-host overlays (NVIDIA, WSL, macOS) |
 | `tests/`, `bench/` | Host checks and AGX performance qualification |
-| `arc.repos`, `deps/` | Dependency pins and ignored external checkouts |
-| `workspace/`, `runs/` | Ignored build products and run evidence |
+| `arc.repos`, `deps/` | Pinned production repositories (`deps/` is ignored) |
+| `workspace/`, `runs/` | Build products and run evidence (ignored) |
 
-Production Controls and CV stay in their owning repositories. ArcSim builds/runs
-those components rather than maintaining duplicate controllers. The original
-Controls simulator remains the fallback; see [MIGRATION.md](docs/MIGRATION.md).
+Production Controls and CV code stays in its own repositories; ArcSim builds and
+runs it from the pins in `arc.repos`.
 
-## Team references
-
-- [Quickstart](QUICKSTART.md): setup, driving, navigation, Local Development and AGX.
-- [Current status](CURRENT_STATUS.md): what is implemented and actually verified.
-- [Architecture](docs/ARCHITECTURE.md): execution paths and folder/file inventory.
-- [Dashboard](docs/DASHBOARD.md) and [scenarios](docs/SCENARIOS.md): operator behavior.
-- [Parity](docs/PARITY.md), [contract](contract/CONTRACT.md) and
-  [conventions](docs/CONVENTIONS.md): interfaces, frames and limitations.
-- [Roadmap](ROADMAP.md): remaining engineering milestones.
-- [Benchmark](docs/BENCHMARK.md): AGX measurement procedure.
-
-Useful CLI commands: `./arc --help`, `./arc check`, `./arc check --autonomy`,
-`./arc check --hardware`, `./arc status`, `./arc down`. Live verification commands
-build, start, save evidence and stop as one operation; don't substitute a passing
-startup gate for an acceptance result.
+References: [architecture](docs/ARCHITECTURE.md), [dashboard](docs/DASHBOARD.md),
+[scenarios](docs/SCENARIOS.md), [XML strategy](docs/XML_STRATEGY.md),
+[autonomy runtime](docs/AUTONOMY_RUNTIME.md), [parity](docs/PARITY.md),
+[contract](contract/CONTRACT.md), [conventions](docs/CONVENTIONS.md),
+[lab performance](docs/LAB_PERFORMANCE_AUDIT.md), [roadmap](ROADMAP.md),
+[benchmark](docs/BENCHMARK.md), [agent handoff](AGENT_CONTEXT.md).

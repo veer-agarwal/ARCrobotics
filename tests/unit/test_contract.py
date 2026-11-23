@@ -123,6 +123,14 @@ class AgainstSimulation(unittest.TestCase):
                 self.assertIn(t['name'], bridge)
                 self.assertEqual(bridge[t['name']]['ros_type_name'], t['type'])
 
+    def test_odin1_cloud_relay_publishes_the_cloud(self):
+        cloud = self.by_name['/odin1/cloud_raw']
+        self.assertTrue(cloud['source'].endswith('sentry_sim/scripts/odin1_cloud_relay.py'))
+        relay = _read(ARC, *SIM, 'scripts', 'odin1_cloud_relay.py')
+        self.assertIn("'output_topic', '/odin1/cloud_raw'", relay)
+        self.assertIn('PointCloud2', relay)
+        self.assertEqual(cloud['type'], 'sensor_msgs/msg/PointCloud2')
+
     def test_every_bridged_topic_is_classified(self):
         private = '\n'.join(p['name'] for p in self.data['backend_private'])
         for name in _bridge(*SIM, 'config', 'gazebo_bridge.yaml'):
@@ -275,10 +283,13 @@ class ModelFacts(unittest.TestCase):
         self.assertNotIn('offset', block)
         self.assertIn('<robot_base_frame>base_footprint</robot_base_frame>', block)
 
-    def test_imu_to_lidar_is_identity(self):
+    def test_imu_to_lidar_is_the_vendor_default(self):
+        # Odin1 firmware 0.13.1 nominal extrinsic; the contract notes say so.
         odin = _read(ARC, *SIM, 'urdf', 'odin1.urdf.xacro')
-        self.assertIn("lidar_xyz:='0 0 0'", odin)
-        self.assertIn("lidar_rpy:='0 0 0'", odin)
+        self.assertIn("lidar_xyz:='-0.02810 0.02410 0.03456'", odin)
+        self.assertIn("lidar_rpy:='0.01653 0.00414 0.00951'", odin)
+        cloud = {t['name']: t for t in contract.load()['topics']}['/odin1/cloud_raw']
+        self.assertIn('vendor default', cloud['notes'])
 
     def test_drivetrains_listed_are_the_ones_the_model_has(self):
         drives = contract.load()['drivetrains']
