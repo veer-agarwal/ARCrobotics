@@ -90,10 +90,10 @@ or the Mac table in [docs/MACOS.md](docs/MACOS.md#when-something-goes-wrong).
 
 ## For developers
 
-To check the 6 cm mapping threshold in a dedicated stationary simulation, run
+To check the mapping floor tolerance (7.5 cm, from Controls' `shanghai_sentry.yaml`) in a dedicated stationary simulation, run
 `./arc check --mapping`. It builds the edited Controls checkout in Local Development
-mode, tests 5 cm and 7 cm fixtures, saves the 3D OctoMap and flattened Nav2 map,
-and opens RViz with both displays. The 6 cm fixture is diagnostic; the exact
+mode, tests 6 cm and 9 cm fixtures, saves the 3D OctoMap and flattened Nav2 map,
+and opens RViz with both displays. The 7.5 cm fixture is diagnostic; the exact
 inclusive boundary is covered by the Controls C++ test. Navigation control stays
 off. Inspect the maps under the printed run directory, then use `./arc down`.
 For automated runs, `./arc check --mapping --headless` saves and stops the instance.

@@ -44,7 +44,7 @@ worlds:
       centre: {x: 0.0, y: 0.0, yaw: 0.0}
 
   mapping_threshold:
-    description: Dedicated 5 cm, 6 cm and 7 cm OctoMap projection fixtures
+    description: Dedicated 6 cm, 7.5 cm and 9 cm OctoMap projection fixtures
     gazebo_world: mapping_threshold
     spawns:
       red_start: {x: -1.8, y: -1.5, yaw: 0.0}

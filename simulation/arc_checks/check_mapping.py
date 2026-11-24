@@ -2,10 +2,12 @@
 """Check real simulated lidar -> production OctoMap -> Nav2 OccupancyGrid."""
 import argparse
 import json
+import os
 from pathlib import Path
 import time
 
 import rclpy
+import yaml
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from nav_msgs.msg import OccupancyGrid
 from octomap_msgs.msg import Octomap
@@ -19,6 +21,18 @@ def region_values(grid, x0, x1, y0, y1):
             for y in range(grid.info.height) for x in range(grid.info.width)
             if x0 <= origin.x + (x + .5) * r <= x1
             and y0 <= origin.y + (y + .5) * r <= y1]
+
+
+# Fixture heights in worlds/mapping_threshold.sdf, around the profile's floor tolerance.
+LOW_M, BOUNDARY_M, HIGH_M = .06, .075, .09
+LOW, BOUNDARY, HIGH = '6cm', '7.5cm', '9cm'
+PROFILE = Path(os.environ.get('CONTROLS_ODIN1_DIR', '/deps/controls_odin1_nav'),
+               'config/deployments/shanghai_sentry.yaml')
+
+
+def profile_floor_tolerance():
+    """The Sentry deployment's floor tolerance, which the production launch applies."""
+    return float(yaml.safe_load(PROFILE.read_text())['mapping']['ground_maximum_height_m'])
 
 
 def main():
@@ -38,9 +52,14 @@ def main():
             qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
         subscriptions.append(node.create_subscription(
             kind, topic, lambda msg, key=topic: latest.update({key: msg}), qos))
-    report = {'passed': False, 'threshold_m': .06,
+    threshold = profile_floor_tolerance()
+    assert LOW_M < threshold < HIGH_M, (
+        f'The {threshold * 100:g} cm floor tolerance in {PROFILE} is outside the '
+        f'{LOW_M * 100:g}/{HIGH_M * 100:g} cm fixtures: resize them in mapping_threshold.sdf')
+    report = {'passed': False, 'threshold_m': threshold, 'profile': str(PROFILE),
               'source': 'Gazebo lidar; production calibrated OctoMap and 2D projection',
-              'boundary_note': 'Physical 6 cm fixture is reported; exact boundary is checked by C++ unit test.'}
+              'boundary_note': 'The boundary fixture is reported; the exact boundary is '
+                               'checked by the Controls C++ unit test.'}
 
     def wait(predicate, seconds, error):
         deadline = time.monotonic() + seconds
@@ -62,21 +81,23 @@ def main():
         request = GetParameters.Request(names=['calibrated_ground_max_height'])
         future = client.call_async(request)
         wait(future.done, 10, 'Cannot read ground threshold')
-        assert abs(future.result().values[0].double_value - .06) < 1e-9
+        running = future.result().values[0].double_value
+        assert abs(running - threshold) < 1e-9, (
+            f'octomap_server uses a {running} m floor tolerance; the profile says {threshold} m')
         # Wait through several confirmed obstacle observations, independent of RTF.
         def fixtures_ready():
             grid = latest['/mapping/occupancy']
             low = region_values(grid, -.5, .5, -2.9, -2.5)
             high = region_values(grid, -.5, .5, -.5, -.1)
             return low.count(0) >= 3 and 100 in high
-        wait(fixtures_ready, 120, '5 cm free / 7 cm occupied fixtures did not appear')
+        wait(fixtures_ready, 120, f'{LOW} free / {HIGH} occupied fixtures did not appear')
         grid = latest['/mapping/occupancy']
         report['fixtures'] = {}
-        for name, y in [('5cm', -2.7), ('6cm', -1.5), ('7cm', -.3)]:
+        for name, y in [(LOW, -2.7), (BOUNDARY, -1.5), (HIGH, -.3)]:
             values = region_values(grid, -.5, .5, y-.2, y+.2)
             report['fixtures'][name] = {str(v): values.count(v) for v in (-1, 0, 100)}
-        assert report['fixtures']['5cm']['100'] == 0, '5 cm fixture marked as obstacle'
-        assert report['fixtures']['7cm']['100'] > 0, '7 cm fixture not marked'
+        assert report['fixtures'][LOW]['100'] == 0, f'{LOW} fixture marked as obstacle'
+        assert report['fixtures'][HIGH]['100'] > 0, f'{HIGH} fixture not marked'
         assert grid.header.frame_id == 'map'
         assert latest['/octomap_binary'].data, 'Empty 3D OctoMap'
         # Relay may be one update behind. Require an exact same-grid delivery.
