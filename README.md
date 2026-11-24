@@ -34,7 +34,8 @@ cd arc-sim
 ```
 
 Your browser opens the dashboard. Pick a scenario, pick how to run it, and press
-**Start Simulation**. The status lights turn green in about a minute.
+**Start Simulation**. The status lights turn green in about a minute on a lab
+PC, and in two to three minutes on a Mac.
 
 **How to run it:**
 
@@ -70,6 +71,38 @@ Stop with **Stop Simulation**, or Ctrl+C in the terminal.
 
 Each run saves its logs and metrics in `runs/<time>-<scenario>/`.
 
+## Make a map, then navigate on it
+
+The same steps as the robot (`run.sh` mapping, `save-map.sh`, then navigation on
+the saved map), from the command line. The dashboard does not pick saved maps yet.
+
+```bash
+./arc up scenarios/jetson_autonomy.yaml --detach    # live mapping; send it goals in RViz to explore
+./arc map save my_map                               # saves the Nav2 map and its frame pair
+./arc down
+./arc up scenarios/jetson_autonomy.yaml --saved-map runs/<run>/maps/my_map/nav2_map.yaml --detach
+./arc view rviz                                     # Nav2 Goal and waypoints, as on the robot
+```
+
+`./arc map list` shows saved maps. On a saved map the simulated Odin reports a
+match about a second after start, then Nav2 starts. In the simulator
+localization always succeeds; it never loses the robot.
+
+## Checks
+
+Each starts what it needs, tests, saves its logs and stops.
+
+| Command | What it proves |
+|---|---|
+| `./arc check` | the host tests, no simulator |
+| `./arc check --live scenarios/check_opponent_spin.yaml` | a scenario's live checks (any scenario) |
+| `./arc check --autonomy` | production autonomy drives around an obstacle |
+| `./arc check --saved-map` | map, save, relocalize from another start, navigate |
+| `./arc check --mapping` | the OctoMap floor tolerance (below) |
+| `./arc check --hardware` | the production serial paths and camera |
+
+`--live-only` skips the host tests.
+
 ## When something goes wrong
 
 Look up the message in [QUICKSTART.md, "When something goes wrong"](QUICKSTART.md#when-something-goes-wrong),
@@ -82,23 +115,28 @@ or the Mac table in [docs/MACOS.md](docs/MACOS.md#when-something-goes-wrong).
   sensors, arena and opponent are simulated. Detections come from simulator truth,
   not camera images. HP, ammo and heat are values you set by hand, not a referee.
   Details: [CURRENT_STATUS.md](CURRENT_STATUS.md).
+- **Which robot settings:** navigation, costmaps and mapping use the Controls
+  Sentry profile, `config/deployments/shanghai_sentry.yaml`, unchanged, from the
+  commit pinned in `arc.repos`. Other profiles (the infantry ones) can't be picked yet.
 - **Speed:** a lab PC with a GPU runs in real time. A Mac has no GPU in Docker, so
   sensor-heavy scenarios run slower than real time; results stay correct, just slower.
+  Plug the Mac in and turn Low Power Mode off: on battery the Docker VM can stall.
 - **Testing your own Controls changes:** pick **Local Development** in the page to
   build your Controls checkout, uncommitted edits included. See
   [QUICKSTART.md](QUICKSTART.md#test-an-existing-controls-checkout).
 
 ## For developers
 
-To check the mapping floor tolerance (7.5 cm, from Controls' `shanghai_sentry.yaml`) in a dedicated stationary simulation, run
-`./arc check --mapping`. It builds the edited Controls checkout in Local Development
-mode, tests 6 cm and 9 cm fixtures, saves the 3D OctoMap and flattened Nav2 map,
+To check the mapping floor tolerance in a dedicated stationary simulation, run
+`./arc check --mapping`. The tolerance comes from Controls' `shanghai_sentry.yaml`
+(7.5 cm today). The check builds the edited Controls checkout in Local Development
+mode, requires a 6 cm block to stay free and a 9 cm block to be marked, saves the 3D OctoMap and flattened Nav2 map,
 and opens RViz with both displays. The 7.5 cm fixture is diagnostic; the exact
 inclusive boundary is covered by the Controls C++ test. Navigation control stays
 off. Inspect the maps under the printed run directory, then use `./arc down`.
 For automated runs, `./arc check --mapping --headless` saves and stops the instance.
 An existing simulator must be stopped first. This requires a built ArcSim image,
-Docker access, and a desktop display for RViz. The first Local Development build
+Docker access, and a display for RViz (Screen Sharing on a Mac). The first Local Development build
 can take several minutes.
 
 | Area | Purpose |
