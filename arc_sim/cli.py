@@ -36,7 +36,7 @@ import time
 
 from . import (contract, docker, hostgpu, paths, repos, runs, runsummary, savedmap,
                scenario as scenario_mod)
-from .backends import get as get_backend
+from .backends import gazebo, get as get_backend
 
 
 class Abort(Exception):
@@ -1508,11 +1508,16 @@ def _check_saved_map(args):
         'grep -qx /mapping_cloud_filter <<<"$nodes"; '
         '! grep -qx /controller_server <<<"$nodes"; '
         '! grep -qx /planner_server <<<"$nodes"; '
-        'timeout 60 ros2 topic echo --once /mapping/cloud_filtered sensor_msgs/msg/PointCloud2 >/dev/null; '
-        'timeout 60 ros2 topic echo --once /mapping/occupancy nav_msgs/msg/OccupancyGrid >/dev/null; '
-        'timeout 60 ros2 topic echo --once /map nav_msgs/msg/OccupancyGrid >/dev/null; '
-        'timeout 10 ros2 topic echo --once --field data /odin1/localization_source '
-        'std_msgs/msg/String | grep -q "MAPPING OUTPUT"')
+        + ''.join(f'timeout {gazebo.ros_cli_s(60)} ros2 topic echo --once {topic} {kind} >/dev/null '
+                  f'|| {{ echo "no message on {topic}"; exit 1; }}; '
+                  for topic, kind in (('/mapping/cloud_filtered', 'sensor_msgs/msg/PointCloud2'),
+                                      ('/mapping/occupancy', 'nav_msgs/msg/OccupancyGrid'),
+                                      ('/map', 'nav_msgs/msg/OccupancyGrid')))
+        + f'source=$(timeout {gazebo.ros_cli_s(10)} ros2 topic echo --once --field data '
+        '/odin1/localization_source std_msgs/msg/String) || '
+        '{ echo "no message on /odin1/localization_source"; exit 1; }; '
+        'grep -q "MAPPING OUTPUT" <<<"$source" || '
+        '{ echo "localization source is not MAPPING OUTPUT: $source"; exit 1; }')
 
     if args.dry_run:
         for command in commands:
