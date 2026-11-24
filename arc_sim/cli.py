@@ -1896,7 +1896,7 @@ def main(argv=None):
 
     p = sub.add_parser('check', help='offline checks; --live also checks a running world')
     p.add_argument('--mapping', action='store_true',
-                   help='check 6 cm OctoMap projection in a dedicated mapping-only sim; open RViz and retain it')
+                   help='check the OctoMap floor tolerance in a dedicated mapping-only sim; open RViz and retain it')
     p.add_argument('--headless', action='store_true',
                    help='mapping check: no windows; stop the test instance after saving')
     p.add_argument('--autonomy', action='store_true',

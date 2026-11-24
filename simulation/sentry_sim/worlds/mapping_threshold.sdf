@@ -79,21 +79,21 @@
         </visual>
       </link>
     </model>
-    <model name="low_5cm">
+    <model name="low_6cm">
       <static>true</static>
-      <pose>0 -2.7 0.025 0 0 0</pose>
+      <pose>0 -2.7 0.03 0 0 0</pose>
       <link name="body">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.8 0.6 0.05</size>
+              <size>0.8 0.6 0.06</size>
             </box>
           </geometry>
         </collision>
         <visual name="visual">
           <geometry>
             <box>
-              <size>0.8 0.6 0.05</size>
+              <size>0.8 0.6 0.06</size>
             </box>
           </geometry>
           <material>
@@ -102,21 +102,21 @@
         </visual>
       </link>
     </model>
-    <model name="boundary_6cm">
+    <model name="boundary_7_5cm">
       <static>true</static>
-      <pose>0 -1.5 0.03 0 0 0</pose>
+      <pose>0 -1.5 0.0375 0 0 0</pose>
       <link name="body">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.8 0.6 0.06</size>
+              <size>0.8 0.6 0.075</size>
             </box>
           </geometry>
         </collision>
         <visual name="visual">
           <geometry>
             <box>
-              <size>0.8 0.6 0.06</size>
+              <size>0.8 0.6 0.075</size>
             </box>
           </geometry>
           <material>
@@ -125,21 +125,21 @@
         </visual>
       </link>
     </model>
-    <model name="obstacle_7cm">
+    <model name="obstacle_9cm">
       <static>true</static>
-      <pose>0 -0.3 0.035 0 0 0</pose>
+      <pose>0 -0.3 0.045 0 0 0</pose>
       <link name="body">
         <collision name="collision">
           <geometry>
             <box>
-              <size>0.8 0.6 0.07</size>
+              <size>0.8 0.6 0.09</size>
             </box>
           </geometry>
         </collision>
         <visual name="visual">
           <geometry>
             <box>
-              <size>0.8 0.6 0.07</size>
+              <size>0.8 0.6 0.09</size>
             </box>
           </geometry>
           <material>
