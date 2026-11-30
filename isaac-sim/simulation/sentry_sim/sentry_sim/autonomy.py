@@ -5,8 +5,6 @@ map loading are omitted. Their output is explicitly emulated, while the real
 cloud processors, OctoMap and Nav2 actions run in this same launch/world.
 """
 import importlib.util
-import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -35,16 +33,8 @@ def simulation_time(value):
 
 
 def simulation_nav_overlay(profile):
-    overlay = profile.nav2_overlay()
-    for name in ('local_costmap', 'global_costmap'):
-        params = overlay[name][name]['ros__parameters']
-        # Bound the padded footprint, then leave a 10 cm cost gradient beyond
-        # it. The deployment's 22 cm inflation is inside its 42 cm footprint.
-        radius = max(math.hypot(x, y) for x, y in json.loads(params['footprint']))
-        radius += math.sqrt(2) * params['footprint_padding'] + 0.10
-        layer = params['inflation_layer']
-        layer['inflation_radius'] = max(layer['inflation_radius'], radius)
-    return overlay
+    """Use the selected Controls profile's costmap geometry and inflation unchanged."""
+    return profile.nav2_overlay()
 
 
 def referee_actions(root=None):
@@ -72,7 +62,8 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
     if saved_map and not os.path.isabs(saved_map):
         raise ValueError('saved_map must be an absolute path: ' + saved_map)
     from ament_index_python.packages import get_package_share_directory
-    from launch.actions import GroupAction, SetLaunchConfiguration, LogInfo, Shutdown
+    from launch.actions import (DeclareLaunchArgument, GroupAction, LogInfo,
+                                SetLaunchConfiguration, Shutdown)
     from launch_ros.actions import Node
 
     root = Path(os.environ.get('CONTROLS_ODIN1_DIR', '/deps/controls_odin1_nav'))
@@ -126,7 +117,13 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
                     ('/robot/odometry', '/arc/nav/odometry')]
             return Node(**kwargs)
         module.Node = sim_node
-        return [a for a in module.generate_launch_description().entities if isinstance(a, Node)]
+        entities = module.generate_launch_description().entities
+        # Every other launch argument keeps the production default (for example
+        # cpp_nodes), so a new Controls argument needs no ArcSim change.
+        defaults = [SetLaunchConfiguration(a.name, a.default_value) for a in entities
+                    if isinstance(a, DeclareLaunchArgument) and a.default_value is not None
+                    and a.name not in config]
+        return defaults + [a for a in entities if isinstance(a, Node)]
 
     # The physical mapping run does not start Nav2 or its live-obstacle path.
     # Those production nodes belong to navigation, after the map is saved.
@@ -162,7 +159,10 @@ def actions(profile='validation', mapping_only=False, behavior=False, behavior_a
              parameters=[{'use_sim_time': True, 'saved_map': saved_map,
                  'simulated_odin_map': (str(Path(saved_map).with_name('sim_odin_map.json'))
                                         if saved_map else '')}]),
-        optional_node(package='ultraviolet_odin1_nav', executable='planar_robot_frame.py',
+        # odin1_bringup.launch.py's choice: the C++ node unless cpp_nodes is false.
+        optional_node(package='ultraviolet_odin1_nav',
+             executable=('planar_robot_frame' if (source / 'src/planar_robot_frame.cpp').is_file()
+                         else 'planar_robot_frame.py'),
              name='planar_robot_frame', output='screen', parameters=[mount, {'use_sim_time': True}]),
         # The operator relay runs in Navigation mode only. In Match Autonomy
         # the XML executor owns all Navigate/Spin requests.

@@ -618,6 +618,11 @@
           <button id="use-browser-keyboard">Browser WASD</button>
           <button id="use-keyboard">Terminal keyboard</button>
           <button id="use-gamepad">Gamepad</button>
+          <label id="chassis-motion-label">Our chassis <select id="chassis-motion" aria-label="Our chassis motion">
+            <option value="follow">Follow commands</option>
+            <option value="left">Spin left</option>
+            <option value="right">Spin right</option>
+          </select></label>
           <label>Opponent <select id="opponent-motion">
             <option value="static">Stationary</option>
             <option value="strafe">Strafe</option>
@@ -867,7 +872,11 @@
       </div>
       <div id="driver-note" hidden>This engineering test sets its own driving and faults. Nothing to choose here.</div>
       <details id="advanced">
-        <summary>Advanced <small>diagnostics, Controls code, windows</small></summary>
+        <summary>Advanced <small>map, diagnostics, Controls code, windows</small></summary>
+        <div class="adv-row">
+          <label class="adv-name" for="setup-map">Map<small>Arena layout</small></label>
+          <select id="setup-map" aria-label="Map"></select>
+        </div>
         <div id="p-diagnostics" class="adv-row">
           <div class="adv-name">Diagnostics<small>How much the run measures</small></div>
           <div class="seg" role="radiogroup" aria-label="Diagnostics">
@@ -952,7 +961,8 @@
         <span data-take="rules-card"></span>
         <span data-take="match-state" data-closest="section" data-id="p-match"></span>
         <section id="p-opponent" class="panel">
-          <h3>Opponent</h3>
+          <h3>Chassis and opponent</h3>
+          <span data-take="chassis-motion-label"></span>
           <span data-take="opponent-motion" data-closest="label"></span>
         </section>
         <details id="p-unused" class="panel">
@@ -1290,6 +1300,7 @@ function renderSetup() {
   const chosen = byId("scenario").value;
   // The full battle worlds: practice scenarios the robot's own strategy can run in.
   const featured = scenarios.filter((s) => s.runnable && s.category === "practice" &&
+    (developer || s.world !== "arc_2027_sentry_tournament") &&
     (s.control_modes || []).some((m) => m.id === "full" && m.supported) && (developer || OPERATOR_SCENARIOS.has(s.file)));
   const holder = byId("scenario-cards"), wanted = featured.map((s) => s.file).join(" ");
   if (wanted !== cardsFor) {
@@ -1305,6 +1316,21 @@ function renderSetup() {
   }
   for (const card of holder.children) card.setAttribute("aria-checked", String(card.dataset.file === chosen));
   const scenario = scenarios.find((s) => s.file === chosen);
+  const mapSelect = byId("setup-map");
+  const mapNames = {arc_2027_sentry_tournament: "1v1", arc_2026_3v3: "3v3"};
+  const mapOptions = new Map();
+  for (const item of scenarios) {
+    if (!item.runnable || item.category !== "practice" ||
+        !(item.control_modes || []).some((mode) => mode.id === "full" && mode.supported)) continue;
+    if (!mapOptions.has(item.world) || item.file === chosen) mapOptions.set(item.world, item);
+  }
+  mapSelect.textContent = "";
+  for (const [world, item] of mapOptions) {
+    mapSelect.append(new Option(mapNames[world] || item.title, item.file));
+  }
+  if (scenario && mapOptions.has(scenario.world)) mapSelect.value = mapOptions.get(scenario.world).file;
+  mapSelect.disabled = byId("scenario").disabled || !scenario || !mapOptions.has(scenario.world);
+
   byId("p-allscenarios").classList.toggle("chosen", !!scenario && !featured.includes(scenario));
   const modes = (scenario && scenario.control_modes) || [], mode = byId("control-mode").value;
   const fixed = modes.length === 1 && modes[0].id === "configured";
@@ -1497,6 +1523,7 @@ function startLayout() {
     const card = event.target.closest("[data-file]");
     if (card) choose("scenario", card.dataset.file);
   });
+  byId("setup-map").addEventListener("change", () => choose("scenario", byId("setup-map").value));
   byId("driver-cards").addEventListener("click", (event) => {
     const card = event.target.closest("[data-mode]");
     if (card && !card.disabled && card.dataset.mode) choose("control-mode", card.dataset.mode);
@@ -1625,7 +1652,7 @@ function kv(table, rows) {
 
 // ---- scenarios and keys ---------------------------------------------------
 const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
-const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "jetson_autonomy.yaml"]);
+const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "sentry_tournament_duel.yaml", "jetson_autonomy.yaml"]);
 
 async function loadScenarios() {
   scenarios = (await api("/api/scenarios")).scenarios;
@@ -2238,6 +2265,12 @@ function renderPractice() {
   const s = live && live.available && live.shooting;
   $("practice-fire").disabled = !(s && s.enabled && status && status.active);
   $("opponent-motion").disabled = !(status && status.active && status.combined);
+  const chassisControl = $("chassis-motion"), chassisRun = status?.run?.id || "";
+  if (chassisControl.dataset.run !== chassisRun) {
+    chassisControl.dataset.run = chassisRun;
+    chassisControl.value = chassisControl.dataset.applied = "follow";
+  }
+  chassisControl.disabled = !(status && status.active && status.combined);
   $("practice-impact").hidden = !s || !s.enabled;
   if (!s) return;
   const e = s.impacts.length ? s.impacts[s.impacts.length - 1] : null;
@@ -2971,6 +3004,17 @@ $("controls-mode").addEventListener("change", () => {
 $("controls-path").value = storageGet("arcControlsCheckout") || "";
 $("controls-path").addEventListener("change", () => storageSet("arcControlsCheckout", $("controls-path").value));
 $("start").addEventListener("click", () => act("/api/start", sourceSelection()));
+$("chassis-motion").addEventListener("change", async () => {
+  const control = $("chassis-motion"), previous = control.dataset.applied || "follow";
+  control.disabled = true;
+  try {
+    await api("/api/control", {kind: "chassis", motion: control.value});
+    control.dataset.applied = control.value;
+  } catch (error) {
+    control.value = previous;
+    showError("Could not change chassis motion", error.message);
+  } finally { renderPractice(); }
+});
 $("opponent-motion").addEventListener("change", () => act("/api/control", {
   kind: "opponent", motion: $("opponent-motion").value
 }, (r) => r.message));

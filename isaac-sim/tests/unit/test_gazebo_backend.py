@@ -2,6 +2,7 @@
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -14,6 +15,8 @@ SOLO = os.path.join(paths.SCENARIOS_DIR, 'sentry_solo.yaml')
 VS = os.path.join(paths.SCENARIOS_DIR, 'sentry_vs_opponent.yaml')
 VS_HEADLESS = os.path.join(paths.SCENARIOS_DIR, 'check_opponent_spin.yaml')
 DOCK = ['docker']
+# Some tests run the container's shell snippets on the host: GNU timeout, wc, etc.
+GNU_USERLAND = sys.platform.startswith('linux')
 
 
 def _variant(base=SOLO, robot=0, **changes):
@@ -312,6 +315,20 @@ class Views(unittest.TestCase):
         self.assertIn('sentry_sim/rviz/sentry.rviz',
                       gazebo.view_shell(scenario.load(SOLO), 'rviz', '/dev/null'))
 
+    def test_navigation_layout_opens_without_workspace_install(self):
+        loaded = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'), 'nav')
+        script = gazebo.view_shell(loaded, 'rviz', '/dev/null')
+        source = '/arc/simulation/sentry_sim/rviz/navigation.rviz'
+        self.assertIn(source, script)
+        # Simulate a workspace built before this layout was introduced.
+        with tempfile.TemporaryDirectory() as directory:
+            layout = os.path.join(directory, 'navigation.rviz')
+            with open(layout, 'w') as handle:
+                handle.write('Fixed Frame: map\n')
+            result, calls = self._run(script.replace(source, layout))
+        self.assertEqual(result.stdout.strip(), 'opened', result.stdout + result.stderr)
+        self.assertIn('-d /tmp/arc_view_navigation.rviz', calls)
+
     def test_already_open_is_not_opened_twice(self):
         result, calls = self._run(gazebo.view_shell(scenario.load(VS), 'gazebo', '/dev/null'),
                                   fake_procs='gz sim -g --gui-config x\n')
@@ -358,12 +375,14 @@ class ResetsAndRecording(unittest.TestCase):
                     calls_text = handle.read()
             return result, calls_text
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_target_uses_the_drivers_own_service(self):
         result, calls = self._run(gazebo.reset_target_shell(scenario.load(VS)))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('ros2 service call /aim_target_driver/reset_target std_srvs/srv/Trigger', calls)
         self.assertIsNone(gazebo.reset_target_shell(scenario.load(SOLO)))
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_robots_stops_then_teleports_never_resets_the_world(self):
         script = gazebo.reset_robots_shell(scenario.load(VS))
         self.assertNotIn('/control', script)          # no world reset: it rewinds simulation time
@@ -377,6 +396,7 @@ class ResetsAndRecording(unittest.TestCase):
         self.assertTrue(lines[2].startswith('ros2 topic pub'))
         self.assertIn('reset_target', lines[3])
 
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_reset_robots_reports_a_refused_teleport(self):
         result, calls = self._run(gazebo.reset_robots_shell(scenario.load(VS)), gz_ok=False)
         self.assertNotEqual(result.returncode, 0)
@@ -453,6 +473,7 @@ class DashboardBridge(unittest.TestCase):
 
 
 class Gates(unittest.TestCase):
+    @unittest.skipUnless(GNU_USERLAND, 'runs container shell on the host; needs GNU coreutils (Linux)')
     def test_nav2_gate_recovers_from_lost_response_and_rejects_inactive(self):
         s = scenario.load(os.path.join(paths.SCENARIOS_DIR, 'jetson_autonomy.yaml'))
         s['autonomy_profile'] = 'practice'
@@ -592,7 +613,8 @@ class NativeBuildSafety(unittest.TestCase):
     def test_arm_build_budget_and_override(self):
         from unittest.mock import patch
         from arc_sim import hostgpu
-        with patch.object(hostgpu.platform, 'machine', return_value='aarch64'), patch.dict(os.environ, {}, clear=True):
+        with patch.object(hostgpu.platform, 'machine', return_value='aarch64'), \
+                patch.dict(os.environ, {'ARC_HOST_KIND': 'linux'}, clear=True):
             self.assertEqual(hostgpu.build_jobs(), '2')
             with patch.dict(os.environ, {'ARC_BUILD_JOBS': '4'}):
                 self.assertEqual(hostgpu.build_jobs(), '4')

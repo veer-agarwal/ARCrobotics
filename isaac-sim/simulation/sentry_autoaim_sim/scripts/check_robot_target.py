@@ -83,8 +83,17 @@ def main():
            f'({", ".join(str(len(plates[i])) for i in plates)} messages received)')
 
     # ---- layout -----------------------------------------------------------------------------------
-    if all(plates[i] for i in plates):
-        latest = [plates[i][-1].pose.pose for i in plates]
+    # The four plates come on separate topics, so their newest messages can be
+    # a simulation step apart; on a spinning robot (3 rad/s, 200 Hz) that alone
+    # is 15 mrad and 3.9 mm. Compare one instant: the newest stamp all four share.
+    def stamp(message):
+        return Time.from_msg(message.header.stamp).nanoseconds
+    shared = (set.intersection(*(set(map(stamp, plates[i])) for i in plates))
+              if all(plates[i] for i in plates) else set())
+    if shared:
+        instant = max(shared)
+        latest = [next(m for m in reversed(plates[i]) if stamp(m) == instant).pose.pose
+                  for i in plates]
         centers = np.array([[p.position.x, p.position.y, p.position.z] for p in latest])
         rotations = [g.quaternion_to_matrix(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w)
                      for p in latest]
@@ -100,7 +109,7 @@ def main():
                f'{worst_mm:.3f} mm, largest axis deviation {worst_axis:.1e} vs TargetGeometry(4, '
                f'{rm.ARMOR_RADIUS_M} m, {math.degrees(rm.PLATE_TILT_RAD):.0f} deg)')
     else:
-        report(False, 'layout', 'not every plate published')
+        report(False, 'layout', 'not every plate published at one shared time')
         cx = cy = None
 
     # ---- cloud --------------------------------------------------------------------------------------

@@ -444,3 +444,35 @@ The Behavior rules panel has a small XML drop box at the top in Developer mode.
 Drop one `.xml` file (up to 64 KB), or select **Choose XML**, to replace the draft
 rule boxes using the existing XML validator. Select **Apply to robot** to activate
 the imported rules. Invalid files leave the current draft and live rules intact.
+
+Navigation RViz opens in a top-down view with the global costmap's colored
+inflation overlay above the occupancy map. Raw lidar, TF axes, and odometry trails
+start hidden; enable them in Displays for diagnostics. The local costmap is
+available as a separate, initially disabled overlay. Close an existing RViz window
+and open RViz again from the dashboard to load the updated layout.
+
+The new navigation and mapping RViz layouts load directly from the mounted ArcSim
+source directory, so adding a layout does not require rebuilding the workspace.
+After updating launcher Python code, restart `./arc` to reload it.
+
+Simulation global and local costmaps use the selected Controls deployment profile's
+inflation radius, cost scaling, footprint, and footprint padding unchanged. ArcSim
+adds no extra inflation margin. The pinned Shanghai profile specifies 0.22 m
+inflation, scaling 3.0, and 0.02 m padding; newer Controls revisions can differ.
+Restart the simulation to regenerate its navigation parameters after a change.
+
+On **Start a simulation**, scenario cards retain their scenario names.
+Use **Advanced → Map** to select **1v1** (Sentry Tournament) or **3v3** (ARC 2026).
+The dropdown lists runnable practice worlds with a compatible full-autonomy
+scenario, so future map scenarios appear automatically. Selecting a map selects
+its associated scenario and spawn configuration. Arena choice does not change
+the number of robots to six.
+
+In Battle Practice and Sentry Tournament runs, **Chassis and opponent → Our
+chassis** selects **Follow commands**, **Spin left**, or **Spin right**. Spin is
+1 rad/s and uses the simulated wheel controller's acceleration and speed limits.
+It overrides drivetrain yaw only; translation commands continue in the existing
+chassis frame. The separate Type C gimbal controller counter-rotates the yaw joint
+and continues world-frame tracking. Select Follow commands to stop continuous
+spin and return yaw control to manual/Nav2 commands. This is a simulation-only
+mode, starts off on each run, and is rejected on models without a yaw joint.

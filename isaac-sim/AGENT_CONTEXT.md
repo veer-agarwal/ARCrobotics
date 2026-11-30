@@ -57,7 +57,8 @@ its machine, workload, or measurements with this native Linux baseline.
 
 Match Autonomy defaults to bounded 100 Hz ROS clock delivery in both runtime
 profiles. Explicit `ARC_ROS_CLOCK_HZ=0` restores every-tick delivery. Physics
-remains 1 ms, camera 640×480 at 30 Hz, LiDAR 15 Hz. The referee test source
+remains 1 ms, camera 640×480 at 30 Hz, LiDAR 10 Hz (15 Hz before the Odin1
+firmware sensor model). The referee test source
 publishes 5 Hz wall-time heartbeats because consumers expire received state
 using steady wall time. A sim-time heartbeat caused the old stale-state cycle
 at low RTF. Do not mask timing faults by casually increasing safety timeouts.

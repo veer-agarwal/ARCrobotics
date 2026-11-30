@@ -37,6 +37,11 @@ MAX_RANGE_M = 30.0
 MAX_RATE_HZ = 15.0
 DEFAULT_RATE_HZ = 10.0
 
+# Odin1 firmware 0.13.1 nominal imu -> lidar extrinsic (vendor default, not per-unit calibration).
+VENDOR_IMU_TO_LIDAR_XYZ = (-0.02810, 0.02410, 0.03456)
+VENDOR_IMU_TO_LIDAR_RPY = (0.01653, 0.00414, 0.00951)
+ODIN1_IMU_RATE_HZ = 400.0     # firmware and robot (controls_odin1_nav docs/bringup/ODIN1.md)
+
 MOUNT_TOLERANCE_M = 1.0e-3
 MOUNT_TOLERANCE_RAD = 1.0e-3
 
@@ -149,6 +154,21 @@ def test_imu_and_lidar_frames_match_the_profile(urdf, profile):
         if frame == frames['imu']:
             assert xyz == pytest.approx([0.0, 0.0, 0.0])
             assert rpy == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_imu_to_lidar_is_the_vendor_default_extrinsic(urdf, profile):
+    # imu is the odin1_link origin, so odin1_link -> lidar is the imu -> lidar extrinsic.
+    frames = profile['frames']
+    assert _origin(_joint_to(urdf, frames['imu'])) == ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0])
+    xyz, rpy = _origin(_joint_to(urdf, frames['lidar']))
+    assert xyz == pytest.approx(VENDOR_IMU_TO_LIDAR_XYZ, abs=1e-9)
+    assert rpy == pytest.approx(VENDOR_IMU_TO_LIDAR_RPY, abs=1e-9)
+
+
+def test_rates_are_the_odin1_defaults(urdf):
+    sensors = {s.get('type'): s for g in urdf.findall('gazebo') for s in g.findall('sensor')}
+    assert float(sensors['gpu_lidar'].findtext('update_rate')) == DEFAULT_RATE_HZ
+    assert float(sensors['imu'].findtext('update_rate')) == ODIN1_IMU_RATE_HZ
 
 
 def test_odin1_rides_the_yaw_turret_not_the_pitch_stage(urdf, profile):
@@ -305,7 +325,7 @@ def test_odin_static_snapshot_survives_late_subscribers():
     assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
 
 
-def test_simulation_inflation_covers_deployment_footprint():
+def test_simulation_costmap_buffers_match_controls_profile():
     import importlib.util
     from sentry_sim.autonomy import simulation_nav_overlay
 
@@ -318,7 +338,15 @@ def test_simulation_inflation_covers_deployment_footprint():
     original = profile.nav2_overlay()
     overlay = simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
-        radius = overlay[name][name]['ros__parameters']['inflation_layer']['inflation_radius']
-        assert radius > .53
-        assert original[name][name]['ros__parameters']['inflation_layer']['inflation_radius'] == .22
-    assert profile.nav2_overlay() == original
+        params = overlay[name][name]['ros__parameters']
+        assert params['inflation_layer']['inflation_radius'] == profile.data['nav2']['inflation_radius_m']
+        assert params['inflation_layer']['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
+        assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
+    assert overlay == original
+    # A different Controls tuning must flow through without a simulator clamp.
+    profile.data['nav2']['inflation_radius_m'] = .65
+    profile.data['nav2']['cost_scaling_factor'] = 5.0
+    changed = simulation_nav_overlay(profile)
+    for name in ('local_costmap', 'global_costmap'):
+        layer = changed[name][name]['ros__parameters']['inflation_layer']
+        assert layer == {'inflation_radius': .65, 'cost_scaling_factor': 5.0}

@@ -107,9 +107,19 @@ RUN if [[ "${TARGETARCH}" == "amd64" ]]; then \
         && echo 'source /opt/ros_gz/install/setup.bash' > /etc/profile.d/ros_gz.sh; \
     fi
 
+# Gazebo and RViz windows on a Mac: XQuartz cannot give a container OpenGL above
+# 1.4, so on a Mac each window renders on a virtual display (Xvfb, Mesa OpenGL
+# 4.5) and is shown over VNC (docs/MACOS.md). Unused on Linux. Its own layer, so
+# adding it does not rebuild ros_gz.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends xvfb x11vnc matchbox-window-manager \
+    && rm -rf /var/lib/apt/lists/*
+
 # The image user has the host user's ids, so files written to the mounted
-# repository (workspace/, runs/) stay owned by them.
-RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
+# repository (workspace/, runs/) stay owned by them. A Mac user's group is
+# usually staff (gid 20), which Ubuntu already has as dialout: reuse an
+# existing group with that id instead of failing.
+RUN (getent group "${USER_GID}" >/dev/null || groupadd --gid "${USER_GID}" "${USERNAME}") \
     && useradd \
         --uid "${USER_UID}" \
         --gid "${USER_GID}" \
@@ -117,7 +127,7 @@ RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
         --shell /bin/bash \
         "${USERNAME}" \
     && mkdir -p /arc /deps \
-    && chown "${USERNAME}:${USERNAME}" /arc
+    && chown "${USERNAME}:${USER_GID}" /arc
 
 USER ${USERNAME}
 WORKDIR /arc

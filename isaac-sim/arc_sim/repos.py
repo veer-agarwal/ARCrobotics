@@ -115,8 +115,10 @@ def bootstrap(only=None, log=print):
             log(f'{name}: using your checkout {path} ({note}); left untouched')
             continue
         try:
+            cloned = False
             if not os.path.exists(path):
                 log(f'{name}: cloning {entry["url"]}')
+                cloned = True
                 # A blobless partial clone downloads file contents only for the
                 # commits checked out. CV_Detection's full history is ~430 MB.
                 try:
@@ -139,7 +141,9 @@ def bootstrap(only=None, log=print):
                 failures.append(f'{name}: {path} has uncommitted changes; not touching it. '
                                 'Commit, stash or remove them, then run bootstrap again.')
                 continue
-            if head(path) != entry['version']:
+            # A --no-checkout clone has HEAD at the remote's default branch but
+            # an empty working tree, so check out even when that is the pin.
+            if cloned or head(path) != entry['version']:
                 fetched = _git('cat-file', '-e', entry['version'] + '^{commit}',
                                cwd=path, check=False)
                 if fetched.returncode != 0:

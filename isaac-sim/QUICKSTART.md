@@ -6,6 +6,9 @@ or know Gazebo.
 
 ## What you need
 
+On a Mac (Apple silicon), follow [docs/MACOS.md](docs/MACOS.md) instead of this
+section. Windows runs ArcSim inside WSL2; see [docs/WINDOWS_PLAN.md](docs/WINDOWS_PLAN.md).
+
 - Linux with an NVIDIA GPU. Desktop: verify with `nvidia-smi`. Jetson AGX Orin: follow the AGX section below; desktop driver installation is not appropriate for Jetson.
 - Docker with the NVIDIA container toolkit.
 - Docker access through sudo: run `sudo -v` and `./arc` from the same
@@ -33,7 +36,8 @@ cd arc-sim
 3. Builds the simulator, CV packages, and pinned Jetson-side autonomy packages.
 
 The first run takes a while (the image build is the long part). Later runs
-take seconds.
+reuse the image and rebuild only what changed, about a minute. Run
+`./arc bootstrap` again after every `git pull`.
 
 Expected result: `Bootstrap finished.`
 
@@ -255,8 +259,9 @@ The dashboard reports the active source path, commit and tracked dirty state.
 parameter. Local mode is intentionally mutable and is not called reproducible;
 keep the saved hashes with test results. Stable builds stay separate. Legacy CLI
 `ARC_DEP_CONTROLS_ODIN1_NAV` overrides still exist, but are not the dashboard's
-Stable mode. Rebuild the Docker image with `./arc bootstrap --rebuild` only when
-image dependencies change; choosing Local Development does not rebuild the image.
+Stable mode. `./arc bootstrap` brings the Docker image up to date (unchanged
+layers are reused, so it takes seconds); choosing Local Development does not
+rebuild the image.
 
 ## Jetson AGX Orin: native ARM64 setup
 

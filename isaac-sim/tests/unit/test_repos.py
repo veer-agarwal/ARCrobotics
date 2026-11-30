@@ -81,6 +81,26 @@ class BootstrapAndPropose(unittest.TestCase):
         self.assertEqual(repos.bootstrap(log=lambda m: None), [])
         self.assertEqual(self.head(), self.first)
 
+    def test_bootstrap_checks_out_a_pin_equal_to_the_remote_head(self):
+        # A --no-checkout clone already has HEAD at the default branch tip, so a
+        # pin equal to it used to leave an empty working tree, which the next
+        # bootstrap reported as "uncommitted changes".
+        work = os.path.join(self.tmp, 'work')
+        with open(os.path.join(work, 'tracked.txt'), 'w') as handle:
+            handle.write('content')
+        _git('add', 'tracked.txt', cwd=work)
+        _git('commit', '-q', '-m', 'three', cwd=work)
+        tip = _git('rev-parse', 'HEAD', cwd=work)
+        _git('push', '-q', 'origin', 'HEAD:main', cwd=work)
+        with open(self.pins) as handle:
+            text = handle.read().replace(self.first, tip)
+        with open(self.pins, 'w') as handle:
+            handle.write(text)
+        self.assertEqual(repos.bootstrap(log=lambda m: None), [])
+        self.assertEqual(self.head(), tip)
+        self.assertTrue(os.path.isfile(os.path.join(self.deps, 'dep', 'tracked.txt')))
+        self.assertEqual(repos.bootstrap(log=lambda m: None), [])
+
     def test_bootstrap_moves_to_a_new_pin_and_is_idempotent(self):
         repos.bootstrap(log=lambda m: None)
         repos.propose(write=True, log=lambda m: None)

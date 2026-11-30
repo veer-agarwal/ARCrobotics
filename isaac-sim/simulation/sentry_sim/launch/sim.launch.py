@@ -108,7 +108,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 import yaml
 
-from sentry_sim import components, namespacing
+from sentry_sim import components, namespacing, odin1_cloud
 
 # Start poses (x, y, yaw): the Red / Blue Starting Zone centres of the ARC 2026 field (worlds/arc_arena.sdf
 # header; +X runs Red -> Blue, origin at the field centre). Red faces +X, Blue faces -X.
@@ -758,6 +758,15 @@ def launch_setup(context, *args, **kwargs):
             pkg, 'launch', 'gazebo_bridge.launch.py')),
         launch_arguments={'config': bridge_config}.items())
     actions.append(GroupAction([PushRosNamespace(ns), bridge]) if ns else bridge)
+    # Odin1 cloud: the bridge publishes the gpu_lidar cloud on a simulator-private topic and this
+    # relay republishes it as /odin1/cloud_raw in the Odin1 driver's point layout
+    # (sentry_sim/odin1_cloud.py), stamp unchanged.
+    if with_odin1:
+        cloud_in, cloud_out = odin1_cloud.relay_topics(ns, raw_topics)
+        actions.append(Node(package='sentry_sim', executable='odin1_cloud_relay.py',
+                            name='odin1_cloud_relay', output='screen',
+                            parameters=[{'use_sim_time': True, 'input_topic': cloud_in,
+                                         'output_topic': cloud_out}], **in_ns))
 
     # ---- controllers ------------------------------------------------------------------------
     swerve_params = dict(SWERVE_PARAMS, drive=drive, use_sim_time=True)
@@ -792,7 +801,12 @@ def launch_setup(context, *args, **kwargs):
 
     # ---- visualisation / tooling ------------------------------------------------------------
     if rviz:
-        rviz_path = os.path.join(pkg, 'rviz', 'sentry.rviz')
+        rviz_config = ('mapping.rviz' if _as_bool(lc['profile_mapping_only']) else
+                       'navigation.rviz') if autonomy else 'sentry.rviz'
+        rviz_path = os.path.join(pkg, 'rviz', rviz_config)
+        source_layout = os.path.join('/arc/simulation/sentry_sim/rviz', rviz_config)
+        if os.path.isfile(source_layout):
+            rviz_path = source_layout
         if autonomy:
             with open(rviz_path) as f:
                 rviz_text = f.read().replace('Fixed Frame: odom', 'Fixed Frame: map')

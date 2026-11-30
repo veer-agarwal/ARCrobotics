@@ -151,9 +151,13 @@ See [architecture](ARCHITECTURE.md#autonomy-boundary) for the isolated TF path.
 `odin1.body_to_imu` in `config/deployments/shanghai_sentry.yaml`; a test in
 `sentry_sim` enforces that.
 
-`imu -> lidar` is the **identity** transform. The real extrinsic is device
-factory calibration and is not in Git. On a Jetson with the driver running,
-read it with `ros2 run tf2_ros tf2_echo imu lidar`.
+`imu -> lidar` defaults to the Odin1 firmware 0.13.1 **nominal** extrinsic:
+xyz (-0.02810, 0.02410, 0.03456) m, rpy (0.01653, 0.00414, 0.00951) rad. It is
+the vendor default, not the factory calibration of our unit. `imu` sits at the
+`odin1_link` origin, so `odin1_link -> lidar` (the xacro's `lidar_xyz` /
+`lidar_rpy`) is exactly `imu -> lidar`. On a Jetson with the driver running,
+read the unit's own value with `ros2 run tf2_ros tf2_echo imu lidar` and pass it
+as `lidar_xyz` / `lidar_rpy`.
 
 ## Cameras
 
@@ -224,7 +228,7 @@ any other) backend strips these and provides the contract equivalent:
 | `JointPositionController` on `pitch_joint` (`/gimbal/pitch_cmd`) | gimbal pitch PID | a virtual gimbal board: `aim_solution` in, `gimbal/attitude` out |
 | `JointStatePublisher` | `/joint_states`, 100 Hz | `/joint_states` with the nine joint names above |
 | `OdometryPublisher` | world pose and body twist, `odom -> base_footprint` TF, 50 Hz | the same, with the same frame semantics (see "Odometry") |
-| `<sensor type="gpu_lidar">`, `<sensor type="imu">` | Odin1 cloud and IMU | `/odin1/cloud_raw` 15 Hz, `/odin1/imu` 200 Hz, in frames `lidar` and `imu` |
+| `<sensor type="gpu_lidar">`, `<sensor type="imu">` | Odin1 cloud and IMU | `/odin1/cloud_raw` 10 Hz (through `odin1_cloud_relay.py`, Odin1 driver field layout), `/odin1/imu` 400 Hz, in frames `lidar` and `imu` |
 | `<sensor type="camera">` | operator camera | `/camera/image` and `/camera/camera_info` with the intrinsics above |
 | `<mu1>`, `<mu2>`, `<fdir1>`, `<slip1>`, `<slip2>` | tyre friction and slip | the backend's own friction materials; `wheel_mu` 1.0, body 0.2 |
 | `<selfCollide>false</selfCollide>` | wheels may overlap the chassis | disable self-collision (see below) |

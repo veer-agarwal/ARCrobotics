@@ -52,7 +52,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import behavior_rules, cli, docker, match, metrics, paths, runs, runsummary, scenario as scenario_mod
+from . import behavior_rules, cli, docker, hostgpu, match, metrics, paths, runs, runsummary, scenario as scenario_mod
 from .backends import get as get_backend
 
 ARC = os.path.join(paths.REPO_ROOT, 'arc')
@@ -60,7 +60,7 @@ WEB_DIR = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(WEB_DIR, 'launcher.html')
 LOG_LIMIT = 4000
 # Overridable so tests can substitute a stand-in, like docker.DOCKER.
-XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN', 'xdg-open')
+XDG_OPEN = os.environ.get('ARC_XDG_OPEN_BIN') or ('open' if sys.platform == 'darwin' else 'xdg-open')
 TIMELINE_POINTS = 600
 # "Save as default" writes the file the next run loads. Overridable so tests leave it alone.
 DEFAULT_RULES_FILE = os.environ.get('ARC_SENTRY_RULES_FILE') or os.path.join(
@@ -234,7 +234,7 @@ def list_scenarios():
             default_mode = ('configured' if loaded['category'] == 'test' else
                             'nav' if robot['stack']['nav'] else
                             'aim' if robot['stack']['autoaim'] else 'manual')
-            item.update(name=loaded['name'], title=loaded['title'],
+            item.update(name=loaded['name'], title=loaded['title'], world=loaded['world'],
                         target_visibility=loaded['run']['target_visibility'],
                         description=loaded.get('description', ''),
                         category=loaded['category'], runnable=not problems, problems=problems,
@@ -292,12 +292,15 @@ class Job:
         if self.process.poll() is None:
             try:
                 os.killpg(self.process.pid, signal.SIGINT)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):   # EPERM: macOS, group already exited
                 pass
             try:
                 self.process.wait(timeout=wait)
             except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
         self.thread.join(timeout=5)
 
     def summary(self):
@@ -321,7 +324,9 @@ class Launcher:
         self.metrics = metrics.RunMetrics()
         self._views = (0.0, None, {})     # (when, run id, {gazebo, rviz})
         self._health_lock = threading.Lock()
-        self._health = (0.0, None, None)
+        # (time, run id, run state, container running). Keyed by state too: a probe
+        # made while a run was starting must not answer for it once it is ready.
+        self._health = (0.0, None, None, None)
         self._relay = (None, None)        # (run id, bridge_relay.Relay) when direct is refused
         self._rules_lock = threading.Lock()
 
@@ -501,7 +506,8 @@ class Launcher:
 
     def open_folder(self, run):
         run_dir = self._run_dir(run)
-        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')
+                or hostgpu.host_kind() == 'macos'):
             raise ActionError(f'no desktop display here; the folder is {run_dir}')
         try:
             subprocess.Popen([XDG_OPEN, run_dir], stdin=subprocess.DEVNULL,
@@ -579,10 +585,10 @@ class Launcher:
         if kind in ('gamepad', 'browser_keyboard'):
             self.want_controller.clear()
             self.stop_controller()
-        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent'):
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent', 'chassis'):
             raise ActionError('Unknown operator action')
         result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire'
-            else '/opponent' if kind == 'opponent' else '/control',
+            else '/opponent' if kind == 'opponent' else '/chassis' if kind == 'chassis' else '/control',
             body=dict(body, release=True) if kind == 'release' else body)
         if result is None:
             raise ActionError(reason)
@@ -913,9 +919,10 @@ class Launcher:
             if current and current['id'] == run['id']:
                 if current['container_running'] and current['view'] != 'headless':
                     self._open_views(current, get_backend(current['backend']))
-                self._health = (time.monotonic(), run['id'], current['container_running'])
+                self._health = (time.monotonic(), run['id'], run['state'],
+                                current['container_running'])
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            self._health = (time.monotonic(), run['id'], None)
+            self._health = (time.monotonic(), run['id'], run['state'], None)
         finally:
             self._health_lock.release()
 
@@ -928,10 +935,11 @@ class Launcher:
         run = data['run']
         active = run is not None and run['state'] in ('starting', 'ready')
         if active:
-            stamp, run_id, alive = self._health
-            if run_id == run['id'] and time.monotonic() - stamp < 10:
+            stamp, run_id, state, alive = self._health
+            same = run_id == run['id'] and state == run['state']
+            if same and time.monotonic() - stamp < 10:
                 run['container_running'] = alive
-            if (run_id != run['id'] or time.monotonic() - stamp >= 3) and self._health_lock.acquire(blocking=False):
+            if (not same or time.monotonic() - stamp >= 3) and self._health_lock.acquire(blocking=False):
                 threading.Thread(target=self._refresh_health, args=(run,), daemon=True).start()
         start_failed = (self.last_start is not None and not self.last_start.running()
                         and self.last_start.rc not in (0, None))
@@ -974,7 +982,8 @@ class Launcher:
         views = {'available': False, 'gazebo': False, 'rviz': False, 'reason': None}
         if active and run['state'] == 'ready' and loaded:
             raw = runs.read(run['dir']) or {}
-            views['available'] = bool(raw.get('display')) and run['view'] != 'headless'
+            views['available'] = ((bool(raw.get('display')) or hostgpu.host_kind() == 'macos')
+                                  and run['view'] != 'headless')
             if run['view'] == 'headless':
                 views['reason'] = ('Headless / Testing mode: no windows in this run. Start it in '
                                    'Visual / Interactive mode to open Gazebo or RViz.')

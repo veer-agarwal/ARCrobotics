@@ -78,7 +78,7 @@ def test_clock_is_filtered_out_of_the_real_bridge_config():
     filtered_names = [e['ros_topic_name'] for e in filtered]
     assert '/clock' not in filtered_names
     assert len(filtered) == len(entries) - 1
-    for name in ('/robot/odometry', '/odin1/cloud_raw', '/joint_states', '/tf'):
+    for name in ('/robot/odometry', '/arc/sim/odin1/cloud_gz', '/joint_states', '/tf'):
         assert name in filtered_names, f'{name} must still be bridged'
 
 

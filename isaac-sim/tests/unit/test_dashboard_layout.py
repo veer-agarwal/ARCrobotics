@@ -38,7 +38,7 @@ open-folder timeline timeline-note run-detail run-log debug log'''.split()
 # Ids the classic markup gained so the new layout can take those elements; none replaces an old one.
 ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note',
                     'typec-hud', 'typec-ctrl', 'typec-vision', 'typec-chassis',
-                    'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status',
+                    'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status', 'chassis-motion-label', 'chassis-motion',
                     'pov-boxes', 'pov-tools', 'pov-boxes-on', 'pov-truth-on', 'pov-boxes-note'}
 # Old elements the new layout does not move, and what stands in for them there.
 STAND_INS = {
@@ -359,6 +359,20 @@ class PanelTable(unittest.TestCase):
             self.assertIn(part, keyed)
         for volatile in ('live.', 'matchData', 'metrics'):
             self.assertNotIn(volatile, keyed)
+
+    def test_start_screen_exposes_both_arena_layouts(self):
+        items = {item['file']: item for item in launcher.list_scenarios()}
+        allowed = set(re.search(r'const OPERATOR_SCENARIOS = new Set\(\[(.*?)\]\)', PAGE)
+                      .group(1).replace('"', '').replace(' ', '').split(','))
+        for filename, world in [('sentry_tournament_duel.yaml', 'arc_2027_sentry_tournament'),
+                                ('sentry_vs_opponent.yaml', 'arc_2026_3v3')]:
+            self.assertIn(filename, allowed)
+            self.assertTrue(items[filename]['runnable'])
+            self.assertEqual(items[filename]['world'], world)
+            self.assertTrue(any(mode['id'] == 'full' and mode['supported']
+                                for mode in items[filename]['control_modes']))
+        self.assertIn('arc_2027_sentry_tournament: "1v1"', PAGE)
+        self.assertIn('arc_2026_3v3: "3v3"', PAGE)
 
     def test_the_operator_scenarios_and_the_cards_hold_no_other_scenario_names(self):
         script = PAGE[PAGE.index('<script>'):]
