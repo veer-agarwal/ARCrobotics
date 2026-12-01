@@ -84,6 +84,12 @@ the saved map), from the command line. The dashboard does not pick saved maps ye
 ./arc view rviz                                     # Nav2 Goal and waypoints, as on the robot
 ```
 
+While mapping, send goals into free space a few metres at a time (dashboard **Go** or
+**Click map to navigate**, or RViz) until the whole arena has been seen. The dashboard
+(`./arc`) follows a run started from the terminal, saved map included: goals, the robot's
+position and **Resets → Reset scenario** work on it. The occupancy map itself is shown in
+RViz, not on the dashboard's map.
+
 `./arc map list` shows saved maps. On a saved map the simulated Odin reports a
 match about a second after start, then Nav2 starts. In the simulator
 localization always succeeds; it never loses the robot.
