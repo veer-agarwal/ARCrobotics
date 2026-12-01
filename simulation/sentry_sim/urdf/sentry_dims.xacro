@@ -101,13 +101,13 @@
 
   <!-- ===== Odin1 mount. Bolted to the TURRET (yaw) frame, left side. Does NOT pitch. =====
        Values are body_to_imu from controls_odin1_nav/config/deployments/shanghai_sentry.yaml
-       (turret_link origin at ground). CAD adapter centre agrees to ~1 cm. -->
-  <xacro:property name="odin1_x"          value="0.0123"/>
-  <xacro:property name="odin1_y"          value="0.1636"/>
-  <xacro:property name="odin1_z"          value="0.5099"/>
-  <xacro:property name="odin1_roll"       value="-0.0324"/>  <!-- from quaternion [-0.01617,-0.00475,0.01109,0.99980] -->
-  <xacro:property name="odin1_pitch"      value="-0.0092"/>
-  <xacro:property name="odin1_yaw"        value="0.0223"/>
+       (turret_link origin at ground), Controls main as pinned in arc.repos. CAD adapter centre agrees to ~2 cm. -->
+  <xacro:property name="odin1_x"          value="-0.0003"/>
+  <xacro:property name="odin1_y"          value="0.1645"/>
+  <xacro:property name="odin1_z"          value="0.4919"/>
+  <xacro:property name="odin1_roll"       value="-0.0348"/>  <!-- from quaternion [-0.01722,-0.01750,0.01088,0.99964] -->
+  <xacro:property name="odin1_pitch"      value="-0.0346"/>
+  <xacro:property name="odin1_yaw"        value="0.0224"/>
   <!-- adapter bracket envelope (visual/collision only) -->
   <xacro:property name="adapter_x_min"    value="-0.045"/>
   <xacro:property name="adapter_x_max"    value="0.038"/>
