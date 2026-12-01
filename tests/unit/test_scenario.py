@@ -160,5 +160,35 @@ class Resolution(unittest.TestCase):
         self.assertIn('detector', loaded['robots'][0]['stack'])
 
 
+class MachineDomain(unittest.TestCase):
+    """ARC_ROS_DOMAIN_ID moves every run on one PC to another ROS domain, so two PCs on one
+    network do not see each other's topics."""
+
+    def setUp(self):
+        self.addCleanup(os.environ.pop, scenario.DOMAIN_VARIABLE, None)
+
+    def test_unset_or_empty_keeps_the_scenario_file_domain(self):
+        self.assertEqual(scenario.load(SOLO)['ros']['domain_id'], 42)
+        os.environ[scenario.DOMAIN_VARIABLE] = ' '
+        self.assertEqual(scenario.load(SOLO)['ros']['domain_id'], 42)
+
+    def test_it_replaces_the_domain_in_the_file_and_the_gazebo_partition_follows(self):
+        from arc_sim.backends import gazebo
+        os.environ[scenario.DOMAIN_VARIABLE] = '43'
+        loaded = scenario.load(SOLO)
+        self.assertEqual(loaded['ros']['domain_id'], 43)
+        env = gazebo.compose_env(loaded)
+        self.assertEqual((env['ARC_ROS_DOMAIN_ID'], env['ARC_GZ_PARTITION']), ('43', 'arc_43'))
+        self.assertIn('ROS domain 43', scenario.describe(loaded))
+
+    def test_a_value_that_is_not_a_safe_domain_is_refused_by_name(self):
+        for bad in ('abc', '-1', '4.5', '102', '232'):
+            os.environ[scenario.DOMAIN_VARIABLE] = bad
+            with self.assertRaises(scenario.ScenarioError) as raised:
+                scenario.load(SOLO)
+            self.assertIn('ARC_ROS_DOMAIN_ID', str(raised.exception))
+            self.assertIn('0 to 101', str(raised.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

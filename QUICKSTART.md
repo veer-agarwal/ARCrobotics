@@ -154,6 +154,19 @@ anything.
 
 Each run leaves its log and aim-metrics CSVs in `runs/<time>-<scenario>/`.
 
+### Two PCs on one network
+
+Every scenario runs on ROS domain 42, and the container shares the PC's network, so two
+PCs on one network hear each other's topics. Give one of them its own domain: add
+
+```bash
+export ARC_ROS_DOMAIN_ID=43
+```
+
+to `~/.bashrc` on that PC and open a new terminal. Every `./arc` command there then uses
+domain 43 and Gazebo partition `arc_43`; the start line prints `domain 43`. Set it in
+`~/.bashrc`, not in one terminal, so `./arc`, `./arc up` and `./arc view rviz` agree.
+
 ## For developers and CI: the same thing without the page
 
 The dashboard only runs these commands for you; they all still work directly.
@@ -210,6 +223,8 @@ purpose; the dashboard shows an orange banner while they run.
 | `The ArcSim image or workspace is not built` | bootstrap was cut short | `./arc bootstrap` |
 | `A simulation is already running` | an earlier run is still up | `./arc down` |
 | `The controls_odin1_nav simulator ... is running` | the old simulator is up on the same ROS domain | stop it (Ctrl+C in its terminal) |
+| Two PCs on one network show each other's robot, or data jumps | both run on ROS domain 42 and hear each other | on one PC add `export ARC_ROS_DOMAIN_ID=43` to `~/.bashrc`, open a new terminal, `./arc down`, start again |
+| `ARC_ROS_DOMAIN_ID=...: use a whole number from 0 to 101` | the domain set for this PC is not a usable one | fix or unset the variable |
 | `gate ... failed` | the world started but data is not flowing | read the log lines printed under the error; the full log path is printed at start |
 | `This scenario opens windows, but there is no DISPLAY` | `--debug-gui` over SSH | drop `--debug-gui`; the dashboard works over SSH (`./arc launcher --no-browser`, forward the port) |
 | Open Gazebo / Open RViz is greyed out: "started as Dashboard only" (classic layout: "Headless / Testing mode") | the run was started headless | stop it and start it again with Windows set to **Gazebo and RViz available** (classic: **Visual / Interactive**) |
