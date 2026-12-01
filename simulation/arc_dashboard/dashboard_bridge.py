@@ -35,7 +35,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dashboard_state import State, load_pinhole, plate_geometry, Pinhole  # noqa: E402
+from dashboard_state import State, load_pinhole, plate_geometry, Pinhole, pose_in  # noqa: E402
 # The Sentry's HP scale. Installed in the image; from this checkout when run from it (host tests).
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sentry_sim'))
 from sentry_sim.health import SENTRY_MAX_HP  # noqa: E402
@@ -123,6 +123,12 @@ class Bridge(Node):
         from tf2_ros import Buffer, TransformListener
         self.tf = Buffer()
         TransformListener(self.tf, self)
+        # The arena frame. Without the nav stack that is odom. With it, it is map: the same as odom
+        # while the robot maps, but on a saved map odom starts again at the spawn point.
+        self.world = 'map' if autonomy else 'odom'
+        self.odom_in_world = None
+        if autonomy:
+            self.create_timer(0.5, self.on_world_frame, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.create_subscription(Odometry, '/robot/odometry', self.on_odometry, qos_profile_sensor_data)
         for index, topic in enumerate(PLATE_TOPICS):
             self.create_subscription(Odometry, topic, lambda m, i=index: self.on_plate(m, i), 10)
@@ -462,10 +468,25 @@ class Bridge(Node):
             self.control_pub.publish(message)
             return {'ok': True, 'message': 'Browser control active; release controls to stop'}
 
+    def on_world_frame(self):
+        """Where odom sits in the map. It does not move once the simulated Odin has localized."""
+        from tf2_ros import TransformException
+        try:
+            t = self.tf.lookup_transform('map', 'odom', Time())
+        except TransformException:
+            return
+        tr, q = t.transform.translation, t.transform.rotation
+        self.odom_in_world = (tr.x, tr.y, tr.z, q.x, q.y, q.z, q.w)
+
     def on_odometry(self, msg):
         p, q, t = msg.pose.pose.position, msg.pose.pose.orientation, msg.twist.twist
+        pose = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+        if self.world != 'odom':
+            if self.odom_in_world is None:
+                return          # not localized yet: no position is better than one in the wrong frame
+            pose = pose_in(self.odom_in_world, pose)
         with self.lock:
-            self.state.sentry_pose = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+            self.state.sentry_pose = pose
             self.state.sentry_twist = (t.linear.x, t.linear.y, t.angular.z)
 
     def on_plate(self, msg, index):
@@ -576,7 +597,7 @@ class Bridge(Node):
         for jpeg, stamp, encoded in reversed(self.frames):
             at = stamp.nanoseconds / 1e9
             detecting = newest is not None and at - newest < 0.1
-            if now - encoded > 0.25 or (self.tf.can_transform('odom', 'pitch_link', stamp)
+            if now - encoded > 0.25 or (self.tf.can_transform(self.world, 'pitch_link', stamp)
                                         and (not detecting or newest >= at)):
                 return jpeg, stamp
         return self.frames[-1][:2]
@@ -587,7 +608,7 @@ class Bridge(Node):
         from dashboard_state import CAMERA_OFFSET_M, mat_vec, quat_to_matrix
         from tf2_ros import TransformException
         try:
-            t = self.tf.lookup_transform('odom', 'pitch_link', stamp)
+            t = self.tf.lookup_transform(self.world, 'pitch_link', stamp)
         except TransformException:
             return stamp.nanoseconds / 1e9, None
         tr, q = t.transform.translation, t.transform.rotation
@@ -598,7 +619,7 @@ class Bridge(Node):
     def on_tf(self):
         from tf2_ros import TransformException
         try:
-            t = self.tf.lookup_transform('odom', 'pitch_link', Time())
+            t = self.tf.lookup_transform(self.world, 'pitch_link', Time())
         except TransformException:
             return
         tr, q = t.transform.translation, t.transform.rotation

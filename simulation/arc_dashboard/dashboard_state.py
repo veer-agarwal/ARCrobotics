@@ -6,7 +6,8 @@ here; snapshot() turns them into what the dashboard draws, in the world
 (arena) frame, metres and radians:
 
   sentry    truth: x, y, yaw from /robot/odometry (the world pose: odom is the
-            arena frame), and the gimbal's world yaw from TF odom -> pitch_link
+            arena frame, except on a saved map, where the bridge moves it into the
+            map frame first), and the gimbal's world yaw from TF world -> pitch_link
   opponent  truth: centre = mean of the four plate positions, heading = plate
             0's outward facing (as check_robot_target.py does); each plate's
             position, facing, and whether the ideal detector sees it
@@ -159,6 +160,15 @@ def quat_mul(a, b):
     bx, by, bz, bw = b
     return (aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
             aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+
+
+def pose_in(frame, pose):
+    """`pose` (x, y, z, qx, qy, qz, qw) given in a frame, in that frame's parent; `frame` is the
+    frame's own pose in the parent. On a saved map the odometry starts again at the spawn point
+    while the arena (map) frame does not, so the robot's odom pose is moved by odom's pose in the
+    map before the dashboard draws it."""
+    p = mat_vec(quat_to_matrix(*frame[3:]), pose[:3])
+    return (frame[0] + p[0], frame[1] + p[1], frame[2] + p[2]) + tuple(quat_mul(frame[3:], pose[3:]))
 
 
 def pose_between(history, stamp):

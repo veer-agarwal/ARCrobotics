@@ -354,7 +354,7 @@ class WithTheFrame(unittest.TestCase):
         self.assertIn("self.frames.append((self.jpeg, Time.from_msg(msg.header.stamp), time.monotonic()))", bridge)
         # A frame waits for its own detection and TF, but never for long.
         self.assertIn('if now - encoded > 0.25 or (self.tf.can_transform(', bridge)
-        self.assertIn("self.tf.lookup_transform('odom', 'pitch_link', stamp)", bridge)
+        self.assertIn("self.tf.lookup_transform(self.world, 'pitch_link', stamp)", bridge)
         self.assertIn('self.state.add_detection(Time.from_msg(msg.header.stamp).nanoseconds / 1e9, armors)', bridge)
         self.assertIn("'/detector/armors', self.on_armors", bridge)
         # The camera's intrinsics are read once and the topic is then left alone.
