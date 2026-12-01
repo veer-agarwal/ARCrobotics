@@ -457,12 +457,13 @@ After updating launcher Python code, restart `./arc` to reload it.
 
 Simulation global and local costmaps use the selected Controls deployment profile's
 inflation radius, cost scaling, footprint, and footprint padding unchanged. ArcSim
-adds no extra inflation margin. The pinned Shanghai profile specifies 0.22 m
-inflation, scaling 3.0, and 0.02 m padding; newer Controls revisions can differ.
+adds no extra inflation margin. The pinned Shanghai profile specifies 0.65 m
+inflation, scaling 3.0, and 0.02 m padding; other Controls revisions can differ.
 Restart the simulation to regenerate its navigation parameters after a change.
 
 On **Start a simulation**, scenario cards retain their scenario names.
-Use **Advanced → Map** to select **1v1** (Sentry Tournament) or **3v3** (ARC 2026).
+Use **Advanced → Map** to select **3v3** (ARC 2026) or **Autonomy Practice**;
+Developer view adds **1v1** (Sentry Tournament), like the duel itself.
 The dropdown lists runnable practice worlds with a compatible full-autonomy
 scenario, so future map scenarios appear automatically. Selecting a map selects
 its associated scenario and spawn configuration. Arena choice does not change
