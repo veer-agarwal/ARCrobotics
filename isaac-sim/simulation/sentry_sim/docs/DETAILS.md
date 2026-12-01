@@ -297,7 +297,7 @@ Robot frame: origin on the ground under the yaw axis, +X forward, +Y left, +Z up
 | turret side posts | x -0.10..0.06, y ±0.072, z 0.21..0.51 |
 | pitch axis | along Y through (0, *, 0.482) |
 | pitch limits | 28 deg down .. 25 deg up (Type C firmware `PITCH_MIN_ANGLE` / `PITCH_MAX_ANGLE`, robot_sentry.h) |
-| Odin1 (IMU datum) | (0.0123, 0.1636, 0.5099) on turret_link, from shanghai_sentry.yaml |
+| Odin1 (IMU datum) | (-0.0003, 0.1645, 0.4919) on turret_link, from shanghai_sentry.yaml |
 
 The Odin1 adapter bolts to the left turret side post (the yaw frame). It turns with yaw and
 does **not** move with pitch.

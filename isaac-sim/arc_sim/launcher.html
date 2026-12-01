@@ -1322,6 +1322,7 @@ function renderSetup() {
   for (const item of scenarios) {
     if (!item.runnable || item.category !== "practice" ||
         !(item.control_modes || []).some((mode) => mode.id === "full" && mode.supported)) continue;
+    if (!developer && !OPERATOR_SCENARIOS.has(item.file)) continue;   // Operator view: only what its scenario list holds
     if (!mapOptions.has(item.world) || item.file === chosen) mapOptions.set(item.world, item);
   }
   mapSelect.textContent = "";
@@ -1652,7 +1653,7 @@ function kv(table, rows) {
 
 // ---- scenarios and keys ---------------------------------------------------
 const CATEGORIES = [["practice", "Practice"], ["test", "Engineering tests"], [null, "Not valid"]];
-const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "sentry_tournament_duel.yaml", "jetson_autonomy.yaml"]);
+const OPERATOR_SCENARIOS = new Set(["sentry_vs_opponent.yaml", "jetson_autonomy.yaml"]);
 
 async function loadScenarios() {
   scenarios = (await api("/api/scenarios")).scenarios;

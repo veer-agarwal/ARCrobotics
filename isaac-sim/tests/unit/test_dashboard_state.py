@@ -223,6 +223,39 @@ class Evaluation(unittest.TestCase):
         self.assertAlmostEqual(e['target_plate_error_m'], 0.0, places=3)
 
 
+class SavedMapFrame(unittest.TestCase):
+    """On a saved map the nav stack's odometry starts again at the spawn point. Seen live: the
+    dashboard drew the robot 2.3 m from where it was and called every arrival "stopped short"."""
+
+    def test_an_odom_pose_is_moved_by_where_odom_sits_in_the_map(self):
+        odom_in_map = (-1.8, -1.5, 0.0, 0.0, 0.0, 0.0, 1.0)             # the spawn point, no turn
+        pose = ds.pose_in(odom_in_map, (4.27, 1.21, -0.05, 0.0, 0.0, 0.856, 0.518))
+        for got, want in zip(pose, (2.47, -0.29, -0.05, 0.0, 0.0, 0.856, 0.518)):
+            self.assertAlmostEqual(got, want, places=6)
+
+    def test_a_turned_spawn_turns_position_and_heading(self):
+        half = math.sqrt(0.5)
+        odom_in_map = (1.0, 2.0, 0.0, 0.0, 0.0, half, half)             # spawned facing +Y
+        pose = ds.pose_in(odom_in_map, (1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
+        self.assertAlmostEqual(pose[0], 1.0)
+        self.assertAlmostEqual(pose[1], 3.0)
+        self.assertAlmostEqual(ds.yaw_of_quat(*pose[3:]), math.pi / 2)
+
+    def test_while_mapping_odom_is_the_map_and_nothing_moves(self):
+        pose = (0.4, -0.2, 0.0, 0.0, 0.0, 0.1, 0.995)
+        self.assertEqual(ds.pose_in((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0), pose), pose)
+
+    def test_the_bridge_draws_in_the_map_frame_when_the_nav_stack_runs(self):
+        with open(os.path.join(paths.SIMULATION_DIR, 'arc_dashboard', 'dashboard_bridge.py'), encoding='utf-8') as handle:
+            bridge = handle.read()
+        self.assertIn("self.world = 'map' if autonomy else 'odom'", bridge)
+        self.assertIn("self.tf.lookup_transform('map', 'odom', Time())", bridge)
+        self.assertIn('pose = pose_in(self.odom_in_world, pose)', bridge)
+        # Until the simulated Odin has localized there is no position, not one in the wrong frame.
+        self.assertIn('if self.odom_in_world is None:\n                return', bridge)
+        self.assertNotIn("'odom', 'pitch_link'", bridge)                 # the gimbal and camera follow
+
+
 class Trails(unittest.TestCase):
     def test_trails_are_sampled_and_windowed(self):
         state = ds.State()

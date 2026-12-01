@@ -276,7 +276,14 @@ def main():
                 sources = node.get_publishers_info_by_topic(topic)
                 assert len(sources) == 1 and sources[0].node_name == 'fake_referee', sources
         assert latest['/mcu/bridge_healthy'].data
-        nodes = dict(node.get_node_names_and_namespaces())
+
+        def graph():
+            return dict(node.get_node_names_and_namespaces())
+        # Discovery tells this node about the others one by one. The goal relay publishes
+        # nothing this check reads, so it can show up a moment after the streams do.
+        if not args.behavior:
+            wait(lambda: 'foxglove_nav_goal' in graph(), 15, 'The operator goal relay is not running')
+        nodes = graph()
         live_mapping = {'mapping_cloud_filter', 'octomap_server', 'mapping_occupancy_relay'}
         expected = {'planar_robot_frame', 'obstacle_cloud_filter', 'odin_cloud_restamper',
                     'mcu_velocity_adapter'}

@@ -42,6 +42,10 @@ DEFAULT_RUN = {'duration_s': 0, 'target_visibility': 'always'}
 DEFAULT_PERCEPTION = {'dropout': 0.0, 'latency_s': 0.0, 'position_noise_m': 0.0,
                       'angle_noise_deg': 0.0}
 OPPONENT_ONLY = ('motion',)
+# Set on a PC to move every run on it to another ROS domain (and Gazebo
+# partition). Two PCs on one network otherwise share domain 42 and see each
+# other's topics. 0 to 101 is the range that is safe on Linux.
+DOMAIN_VARIABLE = 'ARC_ROS_DOMAIN_ID'
 
 
 class ScenarioError(ValueError):
@@ -215,8 +219,22 @@ def active_faults(faults):
             if channel in FAULT_CHANNELS and any(settings.values())}
 
 
+def machine_domain(path):
+    """This PC's ROS domain if the operator set one, else None."""
+    raw = os.environ.get(DOMAIN_VARIABLE, '').strip()
+    if not raw:
+        return None
+    if not raw.isdigit() or int(raw) > 101:
+        raise ScenarioError(path, [f'{DOMAIN_VARIABLE}={raw!r}: use a whole number from 0 to 101'])
+    return int(raw)
+
+
 def resolve(data, path):
     world = worlds()[data['world']]
+    ros = dict({'domain_id': contract.load()['ros']['default_domain_id']}, **data.get('ros', {}))
+    domain = machine_domain(path)
+    if domain is not None:
+        ros['domain_id'] = domain
     # Single-robot compatibility mode counts robots that run a stack. The
     # four-plate opponent is part of the scene: its topics (/aim_target/*) are
     # global, so one Sentry plus an opponent is still single-robot.
@@ -256,8 +274,7 @@ def resolve(data, path):
         run=dict(DEFAULT_RUN, **data.get('run', {})),
         faults=active_faults(data.get('faults', {})),
         time=dict({'real_time_factor': 1.0}, **data.get('time', {})),
-        ros=dict({'domain_id': contract.load()['ros']['default_domain_id']},
-                 **data.get('ros', {})),
+        ros=ros,
         referee=dict({'enabled': False}, **data.get('referee', {})),
         metrics=dict({'bag': False}, **data.get('metrics', {})),
         world_info=world,
