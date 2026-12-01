@@ -364,9 +364,12 @@ class PanelTable(unittest.TestCase):
         items = {item['file']: item for item in launcher.list_scenarios()}
         allowed = set(re.search(r'const OPERATOR_SCENARIOS = new Set\(\[(.*?)\]\)', PAGE)
                       .group(1).replace('"', '').replace(' ', '').split(','))
+        # Both arenas are in the Map list; the 1v1 duel is a Developer scenario, so Operator
+        # view offers neither its card nor its map.
+        self.assertEqual(allowed, {'sentry_vs_opponent.yaml', 'jetson_autonomy.yaml'})
+        self.assertIn('if (!developer && !OPERATOR_SCENARIOS.has(item.file)) continue;', PAGE)
         for filename, world in [('sentry_tournament_duel.yaml', 'arc_2027_sentry_tournament'),
                                 ('sentry_vs_opponent.yaml', 'arc_2026_3v3')]:
-            self.assertIn(filename, allowed)
             self.assertTrue(items[filename]['runnable'])
             self.assertEqual(items[filename]['world'], world)
             self.assertTrue(any(mode['id'] == 'full' and mode['supported']
