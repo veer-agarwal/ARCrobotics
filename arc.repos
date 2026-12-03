@@ -15,8 +15,9 @@ repositories:
     type: git
     url: git@gitlab.com:nyu-robomaster/autonomy/controls_odin1_nav.git
     # main: the production nav, referee and mission packages and the deployment
-    # profiles the robot runs. Footprint, inflation and every Nav2 parameter come
-    # from here unchanged (simulation/sentry_sim/sentry_sim/autonomy.py).
+    # profiles the robot runs. Every Nav2 parameter comes from here; only the
+    # costmap footprint and inflation radius are sized to the simulated robot
+    # (simulation/sentry_sim/sentry_sim/autonomy.py).
     version: 127ad167256144a02c5b101beb67cb67ca1d14b1
   CV_Detection:
     type: git

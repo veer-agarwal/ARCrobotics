@@ -325,9 +325,11 @@ def test_odin_static_snapshot_survives_late_subscribers():
     assert next(t for t in retained if t.child_frame_id == 'lidar') is updated_lidar
 
 
-def test_simulation_costmap_buffers_match_controls_profile():
+def test_simulation_costmaps_use_the_simulated_footprint():
+    import copy
     import importlib.util
-    from sentry_sim.autonomy import simulation_nav_overlay
+    import json
+    from sentry_sim import autonomy
 
     source = PROFILE.parents[2] / 'ros_ws/src/ultraviolet_odin1_nav/scripts/deployment_profile.py'
     spec = importlib.util.spec_from_file_location('arc_test_deployment', source)
@@ -335,18 +337,57 @@ def test_simulation_costmap_buffers_match_controls_profile():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     profile = module.load_deployment_profile(PROFILE)
+    before = copy.deepcopy(dict(robot=profile.data['robot'], nav2=profile.data['nav2']))
     original = profile.nav2_overlay()
-    overlay = simulation_nav_overlay(profile)
+    overlay = autonomy.simulation_nav_overlay(profile)
+    # The profile object itself is left as loaded.
+    assert dict(robot=profile.data['robot'], nav2=profile.data['nav2']) == before
+    assert profile.nav2_overlay() == original
+
+    # The simulated body is the armor square of sentry_dims.xacro; its corners stay inside.
+    xacro = ET.parse(TEST_DIR.parent / 'urdf' / 'sentry_dims.xacro').getroot()
+    dims = {p.get('name'): p.get('value') for p in xacro.iter()
+            if p.tag.endswith('property')}
+    corner = math.hypot(float(dims['armor_len']) / 2, float(dims['armor_wid']) / 2)
+    assert autonomy.SIM_FOOTPRINT_RADIUS_M == pytest.approx(corner, abs=0.005)
+
+    profile_radius = max(math.hypot(x, y) for x, y in profile.data['robot']['footprint_m'])
+    oversized = profile_radius > autonomy.SIM_FOOTPRINT_RADIUS_M
     for name in ('local_costmap', 'global_costmap'):
         params = overlay[name][name]['ros__parameters']
-        assert params['inflation_layer']['inflation_radius'] == profile.data['nav2']['inflation_radius_m']
-        assert params['inflation_layer']['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
+        radius = max(math.hypot(x, y) for x, y in json.loads(params['footprint']))
+        layer = params['inflation_layer']
         assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
-    assert overlay == original
-    # A different Controls tuning must flow through without a simulator clamp.
-    profile.data['nav2']['inflation_radius_m'] = .65
+        assert layer['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
+        if oversized:
+            assert radius == pytest.approx(autonomy.SIM_FOOTPRINT_RADIUS_M, abs=1e-3)
+            assert layer['inflation_radius'] == min(
+                profile.data['nav2']['inflation_radius_m'], autonomy.SIM_INFLATION_RADIUS_M)
+            # Inflation still reaches past the padded footprint, or it would do nothing.
+            assert layer['inflation_radius'] > radius + params['footprint_padding']
+        else:
+            assert overlay == original
+    if oversized:
+        # Nothing but the footprint, inflation radius and collision zones differs.
+        for name in ('local_costmap', 'global_costmap'):
+            mine, theirs = (o[name][name]['ros__parameters'] for o in (overlay, original))
+            for key in ('footprint', 'footprint_padding'):
+                mine[key] = theirs[key]
+            mine['inflation_layer']['inflation_radius'] = (
+                theirs['inflation_layer']['inflation_radius'])
+        for zone in autonomy.COLLISION_ZONES:
+            monitor = overlay['collision_monitor']['ros__parameters']
+            if zone in monitor:
+                points = monitor[zone]['points']
+                reference = original['collision_monitor']['ros__parameters'][zone]['points']
+                assert max(map(abs, points)) < max(map(abs, reference))
+                monitor[zone]['points'] = reference
+        assert overlay == original
+
+    # Controls tuning still flows through: scaling as is, inflation up to the sim cap.
+    profile.data['nav2']['inflation_radius_m'] = .45
     profile.data['nav2']['cost_scaling_factor'] = 5.0
-    changed = simulation_nav_overlay(profile)
+    changed = autonomy.simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
         layer = changed[name][name]['ros__parameters']['inflation_layer']
-        assert layer == {'inflation_radius': .65, 'cost_scaling_factor': 5.0}
+        assert layer == {'inflation_radius': .45, 'cost_scaling_factor': 5.0}
