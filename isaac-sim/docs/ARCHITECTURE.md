@@ -64,8 +64,9 @@ the guards, actions and poses.
 The emulator retains the complete static TF set for late subscribers. Model TF
 is private before filtering; production owns the body/IMU transforms. `/clock`
 is shared. Nav2 owns velocity in the autonomy scenario; manual driving is disabled.
-Costmap footprint, padding and inflation come unchanged from the Controls deployment
-profile; the simulation adds no margin. The autonomy baseline adds zero range noise; other scenarios retain
+Costmap padding and cost scaling come from the Controls deployment profile. The footprint
+is the simulated robot's 0.41 m circle and inflation is capped at 0.50 m when the profile's
+footprint is larger than the simulated body. The autonomy baseline adds zero range noise; other scenarios retain
 the existing noise model. No map is prefilled from arena truth.
 
 ### Aim, shooting and operator controls

@@ -5,6 +5,7 @@ map loading are omitted. Their output is explicitly emulated, while the real
 cloud processors, OctoMap and Nav2 actions run in this same launch/world.
 """
 import importlib.util
+import math
 import os
 from pathlib import Path
 import sys
@@ -32,9 +33,52 @@ def simulation_time(value):
     return value
 
 
+# The simulated Sentry is the 0.58 m square of urdf/sentry_dims.xacro, so its corners
+# sweep a 0.41 m circle. The pinned Controls profile plans for a 0.5334 m operator
+# estimate and 0.65 m inflation, which closes the lanes of the simulated arenas.
+# Costmaps and collision zones are built for the simulated body instead. Inflation
+# never exceeds the profile's. Every other Nav2 parameter is the profile's, unchanged.
+SIM_FOOTPRINT_RADIUS_M = 0.41
+SIM_INFLATION_RADIUS_M = 0.50
+SIM_FOOTPRINT_SIDES = 16
+COLLISION_ZONES = ('stop_zone', 'slowdown_zone', 'approach_zone')
+
+
+def simulation_footprint():
+    step = 2 * math.pi / SIM_FOOTPRINT_SIDES
+    return [[round(SIM_FOOTPRINT_RADIUS_M * math.cos(i * step), 4),
+             round(SIM_FOOTPRINT_RADIUS_M * math.sin(i * step), 4)]
+            for i in range(SIM_FOOTPRINT_SIDES)]
+
+
 def simulation_nav_overlay(profile):
-    """Use the selected Controls profile's costmap geometry and inflation unchanged."""
-    return profile.nav2_overlay()
+    """The Controls profile's Nav2 overlay with the simulated robot's footprint."""
+    overlay = profile.nav2_overlay()
+    robot, nav2 = profile.data['robot'], profile.data['nav2']
+    footprint, inflation = robot['footprint_m'], nav2['inflation_radius_m']
+    if max(math.hypot(x, y) for x, y in footprint) <= SIM_FOOTPRINT_RADIUS_M:
+        return overlay  # the profile already fits the simulated body
+    robot['footprint_m'] = simulation_footprint()
+    nav2['inflation_radius_m'] = min(inflation, SIM_INFLATION_RADIUS_M)
+    try:
+        sized = profile.nav2_overlay()
+    finally:
+        robot['footprint_m'], nav2['inflation_radius_m'] = footprint, inflation
+    for name in ('local_costmap', 'global_costmap'):
+        if name not in overlay:
+            continue
+        params = overlay[name][name]['ros__parameters']
+        source = sized[name][name]['ros__parameters']
+        params['footprint'] = source['footprint']
+        params['footprint_padding'] = source['footprint_padding']
+        params['inflation_layer']['inflation_radius'] = (
+            source['inflation_layer']['inflation_radius'])
+    monitor = overlay.get('collision_monitor', {}).get('ros__parameters', {})
+    for zone in COLLISION_ZONES:
+        if zone in monitor:
+            monitor[zone]['points'] = (
+                sized['collision_monitor']['ros__parameters'][zone]['points'])
+    return overlay
 
 
 def referee_actions(root=None):

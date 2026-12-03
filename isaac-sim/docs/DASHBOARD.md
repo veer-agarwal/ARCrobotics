@@ -455,10 +455,14 @@ The new navigation and mapping RViz layouts load directly from the mounted ArcSi
 source directory, so adding a layout does not require rebuilding the workspace.
 After updating launcher Python code, restart `./arc` to reload it.
 
-Simulation global and local costmaps use the selected Controls deployment profile's
-inflation radius, cost scaling, footprint, and footprint padding unchanged. ArcSim
-adds no extra inflation margin. The pinned Shanghai profile specifies 0.65 m
-inflation, scaling 3.0, and 0.02 m padding; other Controls revisions can differ.
+Simulation global and local costmaps take cost scaling and footprint padding from the
+selected Controls deployment profile. The footprint is the simulated robot's: a 0.41 m
+circle, the corner sweep of the 0.58 m body in `sentry_dims.xacro`. The pinned Shanghai
+profile plans for a 0.5334 m estimate with 0.65 m inflation, which closes the lanes of
+the simulated arenas, so ArcSim uses 0.41 m with at most 0.50 m inflation and sizes the
+collision monitor zones to match (`simulation_nav_overlay` in
+`simulation/sentry_sim/sentry_sim/autonomy.py`). A profile whose footprint already fits
+is used unchanged.
 Restart the simulation to regenerate its navigation parameters after a change.
 
 On **Start a simulation**, scenario cards retain their scenario names.
