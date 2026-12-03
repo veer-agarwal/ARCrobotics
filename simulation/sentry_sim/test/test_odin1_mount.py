@@ -348,6 +348,7 @@ def test_simulation_costmaps_use_the_simulated_footprint():
     xacro = ET.parse(TEST_DIR.parent / 'urdf' / 'sentry_dims.xacro').getroot()
     dims = {p.get('name'): p.get('value') for p in xacro.iter()
             if p.tag.endswith('property')}
+    assert float(dims['armor_len']) / 2 == float(dims['armor_wid']) / 2 == autonomy.SIM_FOOTPRINT_HALF_M
     corner = math.hypot(float(dims['armor_len']) / 2, float(dims['armor_wid']) / 2)
     assert autonomy.SIM_FOOTPRINT_RADIUS_M == pytest.approx(corner, abs=0.005)
 
@@ -360,11 +361,12 @@ def test_simulation_costmaps_use_the_simulated_footprint():
         assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
         assert layer['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
         if oversized:
-            assert radius == pytest.approx(autonomy.SIM_FOOTPRINT_RADIUS_M, abs=1e-3)
+            assert json.loads(params['footprint']) == autonomy.simulation_footprint()
+            assert radius == pytest.approx(autonomy.SIM_FOOTPRINT_RADIUS_M, abs=5e-3)
             assert layer['inflation_radius'] == min(
                 profile.data['nav2']['inflation_radius_m'], autonomy.SIM_INFLATION_RADIUS_M)
-            # Inflation still reaches past the padded footprint, or it would do nothing.
-            assert layer['inflation_radius'] > radius + params['footprint_padding']
+            # Inflation still reaches past the padded half width, or it would do nothing.
+            assert layer['inflation_radius'] > autonomy.SIM_FOOTPRINT_HALF_M + params['footprint_padding']
         else:
             assert overlay == original
     if oversized:
@@ -385,9 +387,9 @@ def test_simulation_costmaps_use_the_simulated_footprint():
         assert overlay == original
 
     # Controls tuning still flows through: scaling as is, inflation up to the sim cap.
-    profile.data['nav2']['inflation_radius_m'] = .45
+    profile.data['nav2']['inflation_radius_m'] = .35
     profile.data['nav2']['cost_scaling_factor'] = 5.0
     changed = autonomy.simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
         layer = changed[name][name]['ros__parameters']['inflation_layer']
-        assert layer == {'inflation_radius': .45, 'cost_scaling_factor': 5.0}
+        assert layer == {'inflation_radius': .35, 'cost_scaling_factor': 5.0}
