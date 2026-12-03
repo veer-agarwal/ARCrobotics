@@ -457,10 +457,10 @@ After updating launcher Python code, restart `./arc` to reload it.
 
 Simulation global and local costmaps take cost scaling and footprint padding from the
 selected Controls deployment profile. The footprint is the simulated robot's own 0.58 m
-square (`sentry_dims.xacro`), so the planner keeps the robot's centre 0.31 m from a wall
+square (`sentry_dims.xacro`) with no padding, so the planner keeps the robot's centre 0.29 m from a wall
 and a 0.8 m gap is open. The pinned Shanghai profile plans for a 0.5334 m circle with
 0.65 m inflation, which closes the lanes of the simulated arenas. ArcSim therefore uses
-the square with at most 0.40 m inflation and a collision stop margin of at most 0.04 m
+the square with at most 0.33 m inflation and a collision stop margin of at most 0.04 m
 (`simulation_nav_overlay` in `simulation/sentry_sim/sentry_sim/autonomy.py`). A profile
 whose footprint already fits is used unchanged. The planner does not check the square's
 corners while the robot turns, so a turn inside a gap under 0.82 m can touch a wall.

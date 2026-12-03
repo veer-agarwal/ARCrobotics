@@ -65,7 +65,7 @@ The emulator retains the complete static TF set for late subscribers. Model TF
 is private before filtering; production owns the body/IMU transforms. `/clock`
 is shared. Nav2 owns velocity in the autonomy scenario; manual driving is disabled.
 Costmap padding and cost scaling come from the Controls deployment profile. The footprint
-is the simulated robot's 0.58 m square, inflation is capped at 0.40 m and the collision stop
+is the simulated robot's 0.58 m square with no padding, inflation is capped at 0.33 m and the collision stop
 margin at 0.04 m when the profile's footprint is larger than the simulated body. The autonomy baseline adds zero range noise; other scenarios retain
 the existing noise model. No map is prefilled from arena truth.
 
