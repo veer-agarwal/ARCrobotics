@@ -585,9 +585,9 @@ class Launcher:
         if kind in ('gamepad', 'browser_keyboard'):
             self.want_controller.clear()
             self.stop_controller()
-        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'opponent', 'chassis'):
+        if kind not in ('fire', 'gamepad', 'browser_keyboard', 'drive', 'release', 'goal', 'route', 'opponent', 'chassis'):
             raise ActionError('Unknown operator action')
-        result, reason = self._bridge('/goal' if kind == 'goal' else '/fire' if kind == 'fire'
+        result, reason = self._bridge('/goal' if kind == 'goal' else '/route' if kind == 'route' else '/fire' if kind == 'fire'
             else '/opponent' if kind == 'opponent' else '/chassis' if kind == 'chassis' else '/control',
             body=dict(body, release=True) if kind == 'release' else body)
         if result is None:

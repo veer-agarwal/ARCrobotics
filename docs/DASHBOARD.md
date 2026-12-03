@@ -456,14 +456,31 @@ source directory, so adding a layout does not require rebuilding the workspace.
 After updating launcher Python code, restart `./arc` to reload it.
 
 Simulation global and local costmaps take cost scaling and footprint padding from the
-selected Controls deployment profile. The footprint is the simulated robot's: a 0.41 m
-circle, the corner sweep of the 0.58 m body in `sentry_dims.xacro`. The pinned Shanghai
-profile plans for a 0.5334 m estimate with 0.65 m inflation, which closes the lanes of
-the simulated arenas, so ArcSim uses 0.41 m with at most 0.50 m inflation and sizes the
-collision monitor zones to match (`simulation_nav_overlay` in
-`simulation/sentry_sim/sentry_sim/autonomy.py`). A profile whose footprint already fits
-is used unchanged.
+selected Controls deployment profile. The footprint is the simulated robot's own 0.58 m
+square (`sentry_dims.xacro`), so the planner keeps the robot's centre 0.31 m from a wall
+and a 0.8 m gap is open. The pinned Shanghai profile plans for a 0.5334 m circle with
+0.65 m inflation, which closes the lanes of the simulated arenas. ArcSim therefore uses
+the square with at most 0.40 m inflation and a collision stop margin of at most 0.04 m
+(`simulation_nav_overlay` in `simulation/sentry_sim/sentry_sim/autonomy.py`). A profile
+whose footprint already fits is used unchanged. The planner does not check the square's
+corners while the robot turns, so a turn inside a gap under 0.82 m can touch a wall.
 Restart the simulation to regenerate its navigation parameters after a change.
+
+### Localization and patrol
+
+In a **Click to go** run the Navigate controls have three more buttons. **Localization**
+under **1. Where and what** picks Click to go for the chosen world.
+
+- **Start localization**: the robot drives to wherever the most unmapped floor can be
+  seen from, again and again, until the map has nothing left to fill. It then drives
+  once round the arena and holds position.
+- **Patrol**: the robot loops round the outside of the mapped floor until stopped.
+- **Stop**: ends either one; the robot holds where it is.
+
+The route comes from the occupancy map the planner uses, so it works in any world
+(`simulation/arc_dashboard/coverage.py`). Each stop is an ordinary Nav2 goal on the
+Click-to-go goal interface. A goal of your own stops the route. The buttons are off
+while the robot's strategy drives.
 
 On **Start a simulation**, scenario cards retain their scenario names.
 Use **Advanced → Map** to select **3v3** (ARC 2026) or **Autonomy Practice**;

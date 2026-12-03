@@ -39,7 +39,9 @@ open-folder timeline timeline-note run-detail run-log debug log'''.split()
 ADDED_TO_CLASSIC = {'mode-switch', 'to-v2', 'map-key', 'pov-box', 'fire-note',
                     'typec-hud', 'typec-ctrl', 'typec-vision', 'typec-chassis',
                     'typec-shooter', 'typec-fire', 'typec-heat', 'rules-upload', 'rules-upload-status', 'chassis-motion-label', 'chassis-motion',
-                    'pov-boxes', 'pov-tools', 'pov-boxes-on', 'pov-truth-on', 'pov-boxes-note'}
+                    'pov-boxes', 'pov-tools', 'pov-boxes-on', 'pov-truth-on', 'pov-boxes-note',
+                    # Start localization / Patrol, inside the Navigate controls (autonomy-controls).
+                    'route-controls', 'route-localize', 'route-patrol', 'route-stop', 'route-status'}
 # Old elements the new layout does not move, and what stands in for them there.
 STAND_INS = {
     'simulation-title': 'v2-title',          # the heading of the classic Scenario card

@@ -8,7 +8,7 @@ Subscribes to the simulation's topics, keeps only the latest values
     GET /state        dashboard_state.State.snapshot() as JSON
     GET /camera.jpg   the latest /camera/image as JPEG (404 while there is none)
 
-POST /fire, /control, /goal, /referee and /opponent expose the existing
+POST /fire, /control, /goal, /route, /referee and /opponent expose the existing
 practice inputs. Driving uses an exclusive, expiring lease; opponent changes
 select the existing target driver's trajectory. No referee rules or aim
 commands are generated here. ./arc up
@@ -36,6 +36,7 @@ from rclpy.time import Time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dashboard_state import State, load_pinhole, plate_geometry, Pinhole, pose_in  # noqa: E402
+import coverage  # noqa: E402
 # The Sentry's HP scale. Installed in the image; from this checkout when run from it (host tests).
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sentry_sim'))
 from sentry_sim.health import SENTRY_MAX_HP  # noqa: E402
@@ -64,6 +65,8 @@ class Bridge(Node):
         self.referee_pending = None
         self.referee_ammo = 0
         self.behavior = None
+        self.grid = None
+        self.route, self.route_lock, self.route_seq = coverage.RouteRunner(), threading.Lock(), None
         self.autonomy = autonomy
         self.match_autonomy = match_autonomy
         self.referee_enabled = referee
@@ -95,13 +98,16 @@ class Bridge(Node):
             self.goal_pub = self.create_publisher(PoseStamped, '/goal_pose', 10)
             self.create_subscription(String, '/odin1/localization_source',
                 lambda m: self.state.autonomy.update(localization=m.data), retained)
-            self.create_subscription(OccupancyGrid, '/map',
-                lambda m: self.state.autonomy.update(map_cells=len(m.data) - m.data.count(-1)), retained)
+            self.create_subscription(OccupancyGrid, '/map', self.on_map, retained)
             if not match_autonomy:
                 # Nav2's own word on the operator's goal: published only when a goal changes state.
                 from action_msgs.msg import GoalStatusArray
                 self.create_subscription(GoalStatusArray, '/navigate_to_pose/_action/status',
                                          self.on_goal_status, retained)
+                # Start localization / Patrol: the bridge sends the goals of a route one by one
+                # (coverage.py). Planned on its own thread, so no ROS callback waits for it.
+                self.state.autonomy['route'] = self.route.status()
+                threading.Thread(target=self.route_loop, daemon=True).start()
         self.create_subscription(String, '/referee_system/shoot_info', self.on_shot, 100)
         self.create_subscription(String, '/referee_system/attack_info', self.on_impact, 100)
         from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
@@ -167,6 +173,82 @@ class Bridge(Node):
             pending = self.referee_pending
             if pending and topic == pending[0] and getattr(msg, pending[1]) == pending[2]:
                 self.referee_pending = None
+
+    def on_map(self, msg):
+        info = msg.info
+        grid = coverage.Grid(info.width, info.height, info.resolution,
+                             info.origin.position.x, info.origin.position.y, msg.data)
+        with self.lock:
+            self.grid = grid
+            self.state.autonomy.update(map_cells=len(msg.data) - msg.data.count(-1))
+
+    def publish_goal(self, x, y, yaw):
+        """Send one goal on the production Nav2 goal interface. Hold self.lock."""
+        from geometry_msgs.msg import PoseStamped
+        msg = PoseStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = float(x), float(y)
+        msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+        self.goal_pub.publish(msg)
+        return self.state.goal_sent(x, y, Time.from_msg(msg.header.stamp).nanoseconds / 1e9)
+
+    def route_loop(self):
+        failed = False
+        while rclpy.ok():
+            time.sleep(0.5)
+            try:
+                self.route_step()
+                failed = False
+            except Exception:
+                if not failed:      # once, not twice a second
+                    import traceback
+                    self.get_logger().error('route step failed:\n' + traceback.format_exc())
+                failed = True
+
+    def route_step(self):
+        with self.lock:
+            now = time.monotonic()
+            grid, pose, goal = self.grid, self.state.sentry_pose, self.state.autonomy['goal']
+            status = goal['status'] if goal and goal['seq'] == self.route_seq else None
+            running = now - self.clock_wall < 1.0
+        with self.route_lock:
+            if self.route.mode not in ('localizing', 'patrolling'):
+                return
+            # A paused simulation is not a robot that failed to arrive.
+            target = self.route.step(now, grid, pose[:2] if pose else None, status) if running else None
+            report = self.route.status()
+        with self.lock:
+            if target is not None and self.route.target == target:
+                self.route_seq = self.publish_goal(target[0], target[1], 0.0)
+            self.state.autonomy['route'] = report
+
+    def route_action(self, body):
+        action = body.get('action')
+        if action not in ('localize', 'patrol', 'stop'):
+            raise ValueError('Unknown route action')
+        if self.match_autonomy:
+            raise ValueError('The XML match tree owns navigation. Choose "Click to go" for localization and patrol.')
+        with self.lock:
+            if not self.autonomy or time.monotonic() - self.clock_wall > 0.3:
+                raise ValueError('Autonomy is not running')
+        with self.route_lock:
+            moving = False
+            if action == 'localize':
+                self.route.start_localization()
+            elif action == 'patrol':
+                self.route.start_patrol()
+            else:
+                moving = self.route.stop()
+            report = self.route.status()
+        with self.lock:
+            pose = self.state.sentry_pose
+            if moving and pose is not None:
+                # A goal where the robot already is ends the drive; Nav2 has no other stop here.
+                self.route_seq = None
+                self.publish_goal(pose[0], pose[1], 0.0)
+            self.state.autonomy['route'] = report
+        return {'ok': True, 'message': report['text'], 'route': report}
 
     def on_goal_status(self, msg):
         with self.lock:
@@ -391,19 +473,17 @@ class Bridge(Node):
             if path == '/goal':
                 if self.match_autonomy:
                     raise ValueError('The XML match tree owns navigation. Select Navigation mode for manual goals.')
-                from geometry_msgs.msg import PoseStamped
                 if not self.autonomy or now - self.clock_wall > 0.3:
                     raise ValueError('Autonomy is not running')
                 x, y, yaw = (float(body.get(k, 0)) for k in ('x', 'y', 'yaw'))
                 if not all(math.isfinite(v) for v in (x, y, yaw)) or abs(x) > 6 or abs(y) > 4:
                     raise ValueError('Goal must be finite and inside the competition arena')
-                msg = PoseStamped()
-                msg.header.frame_id = 'map'
-                msg.header.stamp = self.get_clock().now().to_msg()
-                msg.pose.position.x, msg.pose.position.y = x, y
-                msg.pose.orientation.z, msg.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
-                self.goal_pub.publish(msg)
-                seq = self.state.goal_sent(x, y, Time.from_msg(msg.header.stamp).nanoseconds / 1e9)
+                # The operator's own goal takes over from a localization sweep or a patrol.
+                with self.route_lock:
+                    if self.route.mode in ('localizing', 'patrolling'):
+                        self.route.stop('Stopped: you sent your own goal.')
+                    self.state.autonomy['route'] = self.route.status()
+                seq = self.publish_goal(x, y, yaw)
                 return {'ok': True, 'message': 'Goal submitted to production Nav2 goal interface', 'seq': seq}
             if path == '/fire':
                 if not self.fire_pub:
@@ -721,7 +801,7 @@ def serve(bridge, port):
             if (self.headers.get('Host', '') not in allowed or self.headers.get('Origin')
                     or self.headers.get('Content-Type') != 'application/json'):
                 return self._send(403, b'{"error":"invalid control request"}', 'application/json')
-            if self.path not in ('/fire', '/control', '/goal', '/referee', '/opponent', '/chassis', '/rules'):
+            if self.path not in ('/fire', '/control', '/goal', '/route', '/referee', '/opponent', '/chassis', '/rules'):
                 return self._send(404, b'{"error":"not found"}', 'application/json')
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -734,6 +814,7 @@ def serve(bridge, port):
                           else bridge.opponent_action(body) if self.path == '/opponent'
                           else bridge.chassis_action(body) if self.path == '/chassis'
                           else bridge.rules_apply(body) if self.path == '/rules'
+                          else bridge.route_action(body) if self.path == '/route'
                           else bridge.operator_action(self.path, body))
                 return self._send(200, json.dumps(result).encode(), 'application/json')
             except (ValueError, OSError) as error:
