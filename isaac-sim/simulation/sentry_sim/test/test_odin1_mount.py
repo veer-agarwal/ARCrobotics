@@ -358,7 +358,9 @@ def test_simulation_costmaps_use_the_simulated_footprint():
         params = overlay[name][name]['ros__parameters']
         radius = max(math.hypot(x, y) for x, y in json.loads(params['footprint']))
         layer = params['inflation_layer']
-        assert params['footprint_padding'] == profile.data['robot']['footprint_padding_m']
+        assert params['footprint_padding'] == (min(profile.data['robot']['footprint_padding_m'],
+                                                   autonomy.SIM_FOOTPRINT_PADDING_M)
+                                               if oversized else profile.data['robot']['footprint_padding_m'])
         assert layer['cost_scaling_factor'] == profile.data['nav2']['cost_scaling_factor']
         if oversized:
             assert json.loads(params['footprint']) == autonomy.simulation_footprint()
@@ -387,9 +389,9 @@ def test_simulation_costmaps_use_the_simulated_footprint():
         assert overlay == original
 
     # Controls tuning still flows through: scaling as is, inflation up to the sim cap.
-    profile.data['nav2']['inflation_radius_m'] = .35
+    profile.data['nav2']['inflation_radius_m'] = .31
     profile.data['nav2']['cost_scaling_factor'] = 5.0
     changed = autonomy.simulation_nav_overlay(profile)
     for name in ('local_costmap', 'global_costmap'):
         layer = changed[name][name]['ros__parameters']['inflation_layer']
-        assert layer == {'inflation_radius': .35, 'cost_scaling_factor': 5.0}
+        assert layer == {'inflation_radius': .31, 'cost_scaling_factor': 5.0}

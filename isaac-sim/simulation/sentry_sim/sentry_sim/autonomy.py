@@ -41,8 +41,9 @@ def simulation_time(value):
 # parameter is the profile's, unchanged.
 SIM_FOOTPRINT_HALF_M = 0.29
 SIM_FOOTPRINT_RADIUS_M = round(math.hypot(SIM_FOOTPRINT_HALF_M, SIM_FOOTPRINT_HALF_M), 2)   # corners
-SIM_INFLATION_RADIUS_M = 0.40
+SIM_INFLATION_RADIUS_M = 0.33
 SIM_STOP_MARGIN_M = 0.04
+SIM_FOOTPRINT_PADDING_M = 0.0   # the body itself is the limit; nothing is added round it
 COLLISION_ZONES = ('stop_zone', 'slowdown_zone', 'approach_zone')
 
 
@@ -56,17 +57,18 @@ def simulation_nav_overlay(profile):
     overlay = profile.nav2_overlay()
     robot, nav2 = profile.data['robot'], profile.data['nav2']
     footprint, inflation = robot['footprint_m'], nav2['inflation_radius_m']
-    margin = nav2['collision_stop_margin_m']
+    margin, padding = nav2['collision_stop_margin_m'], robot['footprint_padding_m']
     if max(math.hypot(x, y) for x, y in footprint) <= SIM_FOOTPRINT_RADIUS_M:
         return overlay  # the profile already fits the simulated body
     robot['footprint_m'] = simulation_footprint()
     nav2['inflation_radius_m'] = min(inflation, SIM_INFLATION_RADIUS_M)
     nav2['collision_stop_margin_m'] = min(margin, SIM_STOP_MARGIN_M)
+    robot['footprint_padding_m'] = min(padding, SIM_FOOTPRINT_PADDING_M)
     try:
         sized = profile.nav2_overlay()
     finally:
         robot['footprint_m'], nav2['inflation_radius_m'] = footprint, inflation
-        nav2['collision_stop_margin_m'] = margin
+        nav2['collision_stop_margin_m'], robot['footprint_padding_m'] = margin, padding
     for name in ('local_costmap', 'global_costmap'):
         if name not in overlay:
             continue
