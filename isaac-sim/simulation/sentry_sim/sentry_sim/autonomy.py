@@ -33,22 +33,22 @@ def simulation_time(value):
     return value
 
 
-# The simulated Sentry is the 0.58 m square of urdf/sentry_dims.xacro, so its corners
-# sweep a 0.41 m circle. The pinned Controls profile plans for a 0.5334 m operator
-# estimate and 0.65 m inflation, which closes the lanes of the simulated arenas.
-# Costmaps and collision zones are built for the simulated body instead. Inflation
-# never exceeds the profile's. Every other Nav2 parameter is the profile's, unchanged.
-SIM_FOOTPRINT_RADIUS_M = 0.41
-SIM_INFLATION_RADIUS_M = 0.50
-SIM_FOOTPRINT_SIDES = 16
+# The simulated Sentry is the 0.58 m square of urdf/sentry_dims.xacro. The pinned Controls
+# profile plans for a 0.5334 m circle with 0.65 m inflation, which closes the lanes of the
+# simulated arenas (a 0.8 m gap is narrower than any circle round the body). Costmaps and
+# collision zones are built for the square itself, so the planner uses its 0.29 m half
+# width. Inflation and the stop margin never exceed the profile's. Every other Nav2
+# parameter is the profile's, unchanged.
+SIM_FOOTPRINT_HALF_M = 0.29
+SIM_FOOTPRINT_RADIUS_M = round(math.hypot(SIM_FOOTPRINT_HALF_M, SIM_FOOTPRINT_HALF_M), 2)   # corners
+SIM_INFLATION_RADIUS_M = 0.40
+SIM_STOP_MARGIN_M = 0.04
 COLLISION_ZONES = ('stop_zone', 'slowdown_zone', 'approach_zone')
 
 
 def simulation_footprint():
-    step = 2 * math.pi / SIM_FOOTPRINT_SIDES
-    return [[round(SIM_FOOTPRINT_RADIUS_M * math.cos(i * step), 4),
-             round(SIM_FOOTPRINT_RADIUS_M * math.sin(i * step), 4)]
-            for i in range(SIM_FOOTPRINT_SIDES)]
+    h = SIM_FOOTPRINT_HALF_M
+    return [[h, h], [-h, h], [-h, -h], [h, -h]]
 
 
 def simulation_nav_overlay(profile):
@@ -56,14 +56,17 @@ def simulation_nav_overlay(profile):
     overlay = profile.nav2_overlay()
     robot, nav2 = profile.data['robot'], profile.data['nav2']
     footprint, inflation = robot['footprint_m'], nav2['inflation_radius_m']
+    margin = nav2['collision_stop_margin_m']
     if max(math.hypot(x, y) for x, y in footprint) <= SIM_FOOTPRINT_RADIUS_M:
         return overlay  # the profile already fits the simulated body
     robot['footprint_m'] = simulation_footprint()
     nav2['inflation_radius_m'] = min(inflation, SIM_INFLATION_RADIUS_M)
+    nav2['collision_stop_margin_m'] = min(margin, SIM_STOP_MARGIN_M)
     try:
         sized = profile.nav2_overlay()
     finally:
         robot['footprint_m'], nav2['inflation_radius_m'] = footprint, inflation
+        nav2['collision_stop_margin_m'] = margin
     for name in ('local_costmap', 'global_costmap'):
         if name not in overlay:
             continue

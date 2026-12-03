@@ -183,6 +183,9 @@
     font-size: 12px; flex: none; }
   .rules-upload.dragover { border-color: var(--accent); background: var(--select); }
   #rules-upload-status { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+  #route-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 0 100%; margin-top: 6px; }
+  #route-status { flex: 1 0 100%; color: var(--muted); }
+  #route-status.bad { color: var(--danger); }
 </style>
 <style id="v2-style">
   /* ---- the redesigned layout. Every rule is scoped to body.layout-v2, so ?classic=1
@@ -613,6 +616,12 @@
             <label><input id="nav-click" type="checkbox"> Click map to navigate</label>
             <div id="nav-feedback" role="status">Choose a clear destination. Final heading: +X.</div>
             <small id="nav-status">Simulated position</small>
+            <span id="route-controls">
+              <button id="route-localize" title="Drive the whole arena until the map is filled, then hold position">Start localization</button>
+              <button id="route-patrol" title="Loop round the arena until stopped">Patrol</button>
+              <button id="route-stop" title="Stop the sweep or the patrol and hold position">Stop</button>
+              <div id="route-status" role="status">Start localization drives the whole arena until the map is filled, then holds. Patrol loops the arena.</div>
+            </span>
           </span>
           <button id="practice-fire">Fire (F)</button>
           <button id="use-browser-keyboard">Browser WASD</button>
@@ -857,6 +866,11 @@
       <h2>1. Where and what</h2>
       <div class="cards">
         <div id="scenario-cards" class="cards" role="radiogroup" aria-label="Where and what" style="display:contents"></div>
+        <button id="pick-localization" class="pick" type="button">
+          <b>Localization</b>
+          <span>The robot drives the whole arena until the map is filled, then holds. Press Start localization once it runs, then Patrol to loop the arena.</span>
+          <em>Uses the world picked here, with Nav2 driving</em>
+        </button>
         <div id="p-allscenarios" class="pick">
           <b>All scenarios</b>
           <span>Engineering tests and the other practice worlds.</span>
@@ -1334,6 +1348,12 @@ function renderSetup() {
 
   byId("p-allscenarios").classList.toggle("chosen", !!scenario && !featured.includes(scenario));
   const modes = (scenario && scenario.control_modes) || [], mode = byId("control-mode").value;
+  // Localization is Click to go with the route buttons; it needs a scenario Nav2 can drive in.
+  const navMode = modes.find((m) => m.id === "nav");
+  byId("pick-localization").disabled = !navMode || !navMode.supported || byId("control-mode").disabled;
+  const localizing = mode === "nav" && storageGet("arcLocalization") === "1";
+  byId("pick-localization").setAttribute("aria-pressed", String(localizing));
+  byId("pick-localization").classList.toggle("chosen", localizing);
   const fixed = modes.length === 1 && modes[0].id === "configured";
   byId("driver-cards").hidden = fixed || !scenario;
   byId("driver-note").hidden = !fixed;
@@ -1527,7 +1547,16 @@ function startLayout() {
   byId("setup-map").addEventListener("change", () => choose("scenario", byId("setup-map").value));
   byId("driver-cards").addEventListener("click", (event) => {
     const card = event.target.closest("[data-mode]");
-    if (card && !card.disabled && card.dataset.mode) choose("control-mode", card.dataset.mode);
+    if (card && !card.disabled && card.dataset.mode) {
+      storageSet("arcLocalization", "");
+      choose("control-mode", card.dataset.mode);
+      renderSetup();
+    }
+  });
+  byId("pick-localization").addEventListener("click", () => {
+    storageSet("arcLocalization", "1");
+    choose("control-mode", "nav");
+    renderSetup();
   });
   byId("advanced").addEventListener("click", (event) => {
     const button = event.target.closest("[data-set], [data-radio]");
@@ -1955,7 +1984,7 @@ function togglePlay() {
 // ---- tactical map -------------------------------------------------------------
 let sceneData = null, live = null, matchData = null, liveBusy = false, povBusy = false, povUrl = null;
 let navigationGoal = null;       // { x, y, state: pending | sent | accepted | arrived | canceled | failed }, see sendNavigationGoal
-let goalCount = 0, goalProblem = "";
+let goalCount = 0, goalProblem = "", routeProblem = "";
 // The 12 x 8 m arenas' frame; a world that gives its own bounds in /api/scene replaces it.
 const DEFAULT_FIELD = { xmin: -6.3, xmax: 6.3, ymin: -4.3, ymax: 4.3 };
 let FIELD = DEFAULT_FIELD;
@@ -2035,6 +2064,15 @@ function drawMap() {
     ctx.fillText(label, gx + r * 2, gy + 4 * dpr);
   }
   if (!live || !live.available) return;
+  const routeTarget = live.autonomy && live.autonomy.route && live.autonomy.route.target;
+  if (routeTarget) {
+    // Where the localization sweep or the patrol is driving now.
+    const gx = X(routeTarget.x), gy = Y(routeTarget.y), r = 7 * dpr;
+    ctx.strokeStyle = ctx.fillStyle = css(GOAL_LOOK.accepted[1]); ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(gx, gy, r, 0, 2 * Math.PI); ctx.stroke();
+    ctx.font = `${12 * dpr}px system-ui`;
+    ctx.fillText(live.autonomy.route.mode === "patrolling" ? "patrol" : "sweep", gx + r * 2, gy + 4 * dpr);
+  }
   const truth = live.truth || {}, sentry = truth.sentry, opponent = truth.opponent;
   // Trails.
   for (const [name, color] of [["sentry", TEAM[teamOf("sentry")]], ["opponent", TEAM[teamOf("opponent_4plate")]]]) {
@@ -2263,6 +2301,15 @@ function renderPractice() {
   if (a && a.enabled) $("practice-input").textContent = "Navigation active · manual driving off";
   if (a && a.enabled && status?.run?.control_mode === "full") $("practice-input").textContent = "XML match tree owns navigation · manual goals off";
   if (a && a.enabled) $("nav-status").textContent = `Simulated position · ${a.map_cells ? "Map available" : "Waiting for map…"}`;
+  // Start localization / Patrol: the bridge runs the route (autonomy.route) and says where it is.
+  const route = a && a.route, routing = !!route && ["localizing", "patrolling"].includes(route.mode);
+  $("route-controls").hidden = !navRun || (!!(a && a.enabled) && !route);
+  $("route-localize").disabled = $("route-patrol").disabled = !canNavigate || !route;
+  $("route-stop").disabled = !canNavigate || !routing;
+  $("route-localize").setAttribute("aria-pressed", String(!!route && route.mode === "localizing"));
+  $("route-patrol").setAttribute("aria-pressed", String(!!route && route.mode === "patrolling"));
+  if (!routeProblem && route && route.text) $("route-status").textContent = route.text;
+  $("route-status").classList.toggle("bad", !!routeProblem);
   const s = live && live.available && live.shooting;
   $("practice-fire").disabled = !(s && s.enabled && status && status.active);
   $("opponent-motion").disabled = !(status && status.active && status.combined);
@@ -2897,6 +2944,21 @@ async function sendNavigationGoal(x, y) {
   if (navigationGoal === goal) { describeGoal(); drawMap(); }
 }
 $("nav-goal").addEventListener("click", () => sendNavigationGoal(Number($("nav-x").value), Number($("nav-y").value)));
+async function sendRoute(action) {
+  routeProblem = "";
+  try {
+    const reply = await api("/api/control", {kind: "route", action});
+    if (reply.message) $("route-status").textContent = reply.message;
+    if (action !== "stop") { navigationGoal = null; drawMap(); }     // the route's goals replace yours
+  } catch (error) {
+    routeProblem = error.message;
+    $("route-status").textContent = `Could not ${action === "stop" ? "stop" : "start"}: ${error.message}`;
+  }
+  renderPractice();
+}
+$("route-localize").addEventListener("click", () => sendRoute("localize"));
+$("route-patrol").addEventListener("click", () => sendRoute("patrol"));
+$("route-stop").addEventListener("click", () => sendRoute("stop"));
 $("nav-click").addEventListener("change", renderPractice);
 $("map").addEventListener("click", (event) => {
   if (!$("nav-click").checked) return;
