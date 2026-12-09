@@ -37,6 +37,22 @@ worlds:
       # of the Nav2 collision monitor's ~0.52 m stop zone.
       red_cover: {x: -1.36, y: 0.47, yaw: -0.785398}
       blue_cover: {x: 1.36, y: -0.47, yaw: 2.356194}
+  arc_2027_3v3:
+    # Frame: origin at the field centre, +X from the Red side to the Blue side
+    # (12 m), +Y from the Resupply Zone side (y = -4) to the Central High Ground
+    # side (y = +4), floor top at z = 0.012. Mirrored about x = 0.
+    # docs/fields-2027.md lists the field's dimensions.
+    description: ARC 2027 3v3 field, 12 x 8 m (ARCC Season 2 Events Manual v1.0)
+    gazebo_world: arc_2027_3v3        # simulation/sentry_sim/worlds/arc_2027_3v3.sdf
+    spawns:
+      # Starting / Resupply Zone centres, facing the field centre. WORLD_START_POSES
+      # in simulation/sentry_sim/launch/sim.launch.py holds the same two poses.
+      red_start: {x: -5.25, y: -3.0, yaw: 0.519146}
+      blue_start: {x: 5.25, y: -3.0, yaw: 2.622447}
+      # Open floor on each team's side, south of the Central Wall: more than 1 m
+      # from every wall and platform. Each faces the other across the centre line.
+      red_field: {x: -1.8, y: -2.6, yaw: 0.0}
+      blue_field: {x: 1.8, y: -2.6, yaw: 3.141593}
   test_arena:
     description: 12 x 8 m walled test room with obstacles and ramps
     gazebo_world: test_arena          # simulation/sentry_sim/worlds/test_arena.sdf

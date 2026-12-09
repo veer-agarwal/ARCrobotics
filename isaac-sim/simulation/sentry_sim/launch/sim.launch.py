@@ -24,8 +24,8 @@ Launch arguments
                                                                     body frame; swerve spawns from -topic robot_description.
   start       red | blue | custom                          (red)   red: x=-5.25 y=0 yaw=0
                                                                    blue: x=5.25 y=0 yaw=3.14159
-                                                                   (arc_sentry_tournament: its own Starting
-                                                                   Zones, WORLD_START_POSES)
+                                                                   (arc_sentry_tournament and arc_2027_3v3:
+                                                                   their own Starting Zones, WORLD_START_POSES)
   x y yaw     spawn pose, used only when start:=custom     (red pose)
   headless    true => gz server only with --headless-rendering, no GUI, no RViz   (false)
   gui         run the Gazebo GUI client                    (not headless)
@@ -123,6 +123,12 @@ WORLD_START_POSES = {
     'arc_sentry_tournament': {
         'red': (-2.0, 2.0, -math.pi / 4),
         'blue': (2.0, -2.0, 3 * math.pi / 4),
+    },
+    # worlds/arc_2027_3v3.sdf: the Starting / Resupply Zone centres, facing the field centre.
+    # (The 2026 poses above would put the robot on this field's Side Walls.)
+    'arc_2027_3v3': {
+        'red': (-5.25, -3.0, math.atan2(3.0, 5.25)),
+        'blue': (5.25, -3.0, math.pi - math.atan2(3.0, 5.25)),
     },
 }
 
